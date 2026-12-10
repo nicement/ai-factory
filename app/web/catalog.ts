@@ -1,0 +1,365 @@
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db.ts';
+import { validateSettingValue } from '../shared/settings.ts';
+import { newOperatorToken, setOperatorToken, OPERATOR_TOKEN_VALID_DAYS } from './auth.ts';
+import type { ApiResult } from './helpers.ts';
+import { ok, fail, asRecord, reqString, optInt, humanEvent, daysUntilExpiry } from './helpers.ts';
+
+export function listRules(db: DatabaseSync): ApiResult {
+  const rows = db
+    .prepare(
+      `SELECT id, scope, repo_id, topic_pattern, answer, enabled, created_by, created_at, updated_by, updated_at
+         FROM rules ORDER BY id`,
+    )
+    .all();
+  return ok({ rules: rows });
+}
+
+export function createRule(
+  db: DatabaseSync,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const topic = reqString(record, 'topic_pattern');
+  const answer = reqString(record, 'answer');
+  if (!topic) return fail(400, 'topic_pattern is required');
+  if (!answer) return fail(400, 'answer is required');
+  const scope = reqString(record, 'scope') ?? 'global';
+  if (scope !== 'global' && scope !== 'repo') return fail(400, 'scope must be global or repo');
+  const repoId = optInt(record, 'repo_id');
+  const row = db
+    .prepare(
+      `INSERT INTO rules (scope, repo_id, topic_pattern, answer, created_by) VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(scope, repoId, topic, answer, operatorId);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'rule_create',
+    message: `rule ${Number(row.lastInsertRowid)} created: ${topic}`,
+  });
+  return ok({ rule_id: Number(row.lastInsertRowid) }, 201);
+}
+
+export function patchRule(
+  db: DatabaseSync,
+  ruleId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const exists = db.prepare(`SELECT id FROM rules WHERE id = ?`).get(ruleId);
+  if (!exists) return fail(404, 'rule not found');
+  const enabled = record['enabled'];
+  const answer = reqString(record, 'answer');
+  const topic = reqString(record, 'topic_pattern');
+  if (typeof enabled === 'boolean') {
+    db.prepare(`UPDATE rules SET enabled = ? WHERE id = ?`).run(enabled ? 1 : 0, ruleId);
+  }
+  if (answer !== null) {
+    db.prepare(`UPDATE rules SET answer = ? WHERE id = ?`).run(answer, ruleId);
+  }
+  if (topic !== null) {
+    db.prepare(`UPDATE rules SET topic_pattern = ? WHERE id = ?`).run(topic, ruleId);
+  }
+  db.prepare(`UPDATE rules SET updated_by = ?, updated_at = datetime('now') WHERE id = ?`).run(
+    operatorId,
+    ruleId,
+  );
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'rule_update',
+    message: `rule ${ruleId} updated`,
+  });
+  return ok({ rule_id: ruleId });
+}
+
+export function listKnowledge(db: DatabaseSync): ApiResult {
+  const rows = db
+    .prepare(
+      `SELECT id, scope, repo_id, title, body, tags, status, source_goal_id, created_at, approved_at, retired_at
+         FROM knowledge ORDER BY created_at DESC`,
+    )
+    .all();
+  return ok({ knowledge: rows });
+}
+
+export function createKnowledge(
+  db: DatabaseSync,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const title = reqString(record, 'title');
+  const knowledgeBody = reqString(record, 'body');
+  if (!title) return fail(400, 'title is required');
+  if (!knowledgeBody) return fail(400, 'body is required');
+  const scope = reqString(record, 'scope') ?? 'global';
+  if (scope !== 'global' && scope !== 'repo') return fail(400, 'scope must be global or repo');
+  const repoId = optInt(record, 'repo_id');
+  const goalId = optInt(record, 'source_goal_id');
+  const row = db
+    .prepare(
+      `INSERT INTO knowledge (scope, repo_id, title, body, proposed_by, source_goal_id) VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(scope, repoId, title, knowledgeBody, operatorId, goalId);
+  return ok({ knowledge_id: Number(row.lastInsertRowid) }, 201);
+}
+
+export function knowledgeAction(
+  db: DatabaseSync,
+  knowledgeId: number,
+  action: string,
+  operatorId: number,
+): ApiResult {
+  const row = db
+    .prepare(`SELECT id, status FROM knowledge WHERE id = ?`)
+    .get(knowledgeId) as { id: number; status: string } | undefined;
+  if (!row) return fail(404, 'knowledge not found');
+  if (action === 'approve') {
+    if (row.status !== 'proposed') return fail(400, 'only proposed knowledge can be approved');
+    db.prepare(
+      `UPDATE knowledge SET status = 'approved', approved_by = ?, approved_at = datetime('now') WHERE id = ?`,
+    ).run(operatorId, knowledgeId);
+  } else if (action === 'retire') {
+    if (row.status === 'retired') return fail(400, 'already retired');
+    db.prepare(
+      `UPDATE knowledge SET status = 'retired', retired_at = datetime('now') WHERE id = ?`,
+    ).run(knowledgeId);
+  } else {
+    return fail(400, 'action must be approve or retire');
+  }
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'knowledge_update',
+    message: `knowledge ${knowledgeId} ${action}`,
+  });
+  return ok({ knowledge_id: knowledgeId, status: action === 'approve' ? 'approved' : 'retired' });
+}
+
+export function listRepos(db: DatabaseSync): ApiResult {
+  const rows = db.prepare(`SELECT id, name, default_branch, owner_factory_id, enabled FROM repos ORDER BY id`).all();
+  return ok({ repos: rows });
+}
+
+export function createRepo(
+  db: DatabaseSync,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const name = reqString(record, 'name');
+  if (!name) return fail(400, 'name is required');
+  const branch = reqString(record, 'default_branch') ?? 'main';
+  const factoryId = reqString(record, 'owner_factory_id');
+  try {
+    const row = db
+      .prepare(`INSERT INTO repos (name, default_branch, owner_factory_id) VALUES (?, ?, ?)`)
+      .run(name, branch, factoryId);
+    humanEvent(db, operatorId, {
+      goalId: null,
+      kind: 'repo_create',
+      message: `repo ${name} created`,
+    });
+    return ok({ repo_id: Number(row.lastInsertRowid) }, 201);
+  } catch {
+    return fail(400, 'repo name already exists');
+  }
+}
+
+export function patchRepo(
+  db: DatabaseSync,
+  repoId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const exists = db.prepare(`SELECT id FROM repos WHERE id = ?`).get(repoId);
+  if (!exists) return fail(404, 'repo not found');
+  const enabled = record['enabled'];
+  const factoryId = reqString(record, 'owner_factory_id');
+  if (typeof enabled === 'boolean') {
+    db.prepare(`UPDATE repos SET enabled = ? WHERE id = ?`).run(enabled ? 1 : 0, repoId);
+  }
+  if (factoryId !== null) {
+    db.prepare(`UPDATE repos SET owner_factory_id = ? WHERE id = ?`).run(factoryId, repoId);
+  }
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'repo_update',
+    message: `repo ${repoId} updated`,
+  });
+  return ok({ repo_id: repoId });
+}
+
+export function listOperators(db: DatabaseSync): ApiResult {
+  const rows = db
+    .prepare(
+      `SELECT id, display_name, login, role, created_at, disabled_at, token_set_at FROM operators ORDER BY id`,
+    )
+    .all() as Array<Record<string, unknown>>;
+  for (const row of rows) {
+    const setAt = row['token_set_at'] as string | null;
+    if (!setAt) {
+      row['token_expires_in_days'] = null;
+      continue;
+    }
+    const text = setAt.includes('T') ? setAt : `${setAt.replace(' ', 'T')}Z`;
+    const setMs = Date.parse(text);
+    row['token_expires_in_days'] = Number.isNaN(setMs)
+      ? null
+      : daysUntilExpiry(new Date(setMs + OPERATOR_TOKEN_VALID_DAYS * 86400000).toISOString());
+  }
+  return ok({ operators: rows });
+}
+
+export function rotateOperatorToken(
+  db: DatabaseSync,
+  targetId: number,
+  operatorId: number,
+): ApiResult {
+  const exists = db.prepare(`SELECT id, login FROM operators WHERE id = ?`).get(targetId) as
+    | { id: number; login: string }
+    | undefined;
+  if (!exists) return fail(404, 'operator not found');
+  const token = newOperatorToken();
+  setOperatorToken(db, targetId, token);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'operator_token_rotate',
+    message: `operator ${exists.login} token rotated`,
+  });
+  return ok({ operator_id: targetId, token });
+}
+
+export function createOperator(
+  db: DatabaseSync,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const login = reqString(record, 'login');
+  const displayName = reqString(record, 'display_name');
+  if (!login) return fail(400, 'login is required');
+  if (!displayName) return fail(400, 'display_name is required');
+  const role = reqString(record, 'role') ?? 'viewer';
+  if (role !== 'owner' && role !== 'viewer') return fail(400, 'role must be owner or viewer');
+  try {
+    const row = db
+      .prepare(`INSERT INTO operators (display_name, login, role) VALUES (?, ?, ?)`)
+      .run(displayName, login, role);
+    humanEvent(db, operatorId, {
+      goalId: null,
+      kind: 'operator_create',
+      message: `operator ${login} created`,
+    });
+    return ok({ operator_id: Number(row.lastInsertRowid) }, 201);
+  } catch {
+    return fail(400, 'login already exists');
+  }
+}
+
+export function patchOperator(
+  db: DatabaseSync,
+  targetId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const exists = db.prepare(`SELECT id FROM operators WHERE id = ?`).get(targetId);
+  if (!exists) return fail(404, 'operator not found');
+  const role = reqString(record, 'role');
+  const displayName = reqString(record, 'display_name');
+  const disable = record['disabled'];
+  if (role !== null) {
+    if (role !== 'owner' && role !== 'viewer') return fail(400, 'role must be owner or viewer');
+    db.prepare(`UPDATE operators SET role = ? WHERE id = ?`).run(role, targetId);
+  }
+  if (displayName !== null) {
+    db.prepare(`UPDATE operators SET display_name = ? WHERE id = ?`).run(displayName, targetId);
+  }
+  if (disable === true) {
+    db.prepare(`UPDATE operators SET disabled_at = datetime('now') WHERE id = ?`).run(targetId);
+  } else if (disable === false) {
+    db.prepare(`UPDATE operators SET disabled_at = NULL WHERE id = ?`).run(targetId);
+  }
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'operator_update',
+    message: `operator ${targetId} updated`,
+  });
+  return ok({ operator_id: targetId });
+}
+
+export function getSettings(db: DatabaseSync): ApiResult {
+  const rows = db.prepare(`SELECT key, value, updated_by, updated_at FROM settings ORDER BY key`).all();
+  const settings: Record<string, string> = {};
+  for (const row of rows as Array<{ key: string; value: string }>) {
+    settings[row.key] = row.value;
+  }
+  return ok({ settings });
+}
+
+export function patchSettings(
+  db: DatabaseSync,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const settings = asRecord(record['settings']);
+  if (!settings) return fail(400, 'settings object is required');
+  for (const [key, value] of Object.entries(settings)) {
+    if (typeof value !== 'string') return fail(400, `setting ${key} must be a string`);
+    const check = validateSettingValue(key, value);
+    if (!check.ok) return fail(400, check.reason);
+  }
+  withTransaction(db, () => {
+    for (const [key, value] of Object.entries(settings)) {
+      db.prepare(
+        `INSERT INTO settings (key, value, updated_by) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+      ).run(key, value as string, operatorId);
+    }
+    humanEvent(db, operatorId, {
+      goalId: null,
+      kind: 'settings_update',
+      message: `settings updated: ${Object.keys(settings).join(', ')}`,
+    });
+  });
+  return ok({ settings });
+}
+
+export function patchKnowledge(
+  db: DatabaseSync,
+  knowledgeId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const row = db
+    .prepare(`SELECT id, status FROM knowledge WHERE id = ?`)
+    .get(knowledgeId) as { id: number; status: string } | undefined;
+  if (!row) return fail(404, 'knowledge not found');
+  if (row.status !== 'proposed') return fail(400, 'only proposed knowledge can be edited');
+  const title = reqString(record, 'title');
+  const knowledgeBody = reqString(record, 'body');
+  const tags = reqString(record, 'tags');
+  db.prepare(
+    `UPDATE knowledge SET title = COALESCE(?, title), body = COALESCE(?, body), tags = COALESCE(?, tags) WHERE id = ?`,
+  ).run(title, knowledgeBody, tags, knowledgeId);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'knowledge_edit',
+    message: `knowledge ${knowledgeId} edited`,
+  });
+  return ok({ knowledge_id: knowledgeId });
+}

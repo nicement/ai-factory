@@ -31,11 +31,17 @@ export function buildWorktreeRemoveCommand(repoPath: string, worktree: string): 
   return ['git', '-C', repoPath, 'worktree', 'remove', '--force', worktree];
 }
 
-export function buildPushCommand(branch: string, caller: 'daemon' | 'session'): string[] {
+export function buildPushCommand(
+  branch: string,
+  caller: 'daemon' | 'session',
+  repoPath?: string,
+): string[] {
   if (caller !== 'daemon') {
     throw new Error('push is daemon-only: sessions must not call git push or gh');
   }
-  return ['git', 'push', 'origin', branch];
+  return repoPath
+    ? ['git', '-C', repoPath, 'push', 'origin', branch]
+    : ['git', 'push', 'origin', branch];
 }
 
 export function buildPrCreateCommand(
@@ -43,11 +49,14 @@ export function buildPrCreateCommand(
   body: string,
   baseBranch: string,
   caller: 'daemon' | 'session',
+  repo?: string,
 ): string[] {
   if (caller !== 'daemon') {
     throw new Error('open_pr is daemon-only: sessions must not call gh');
   }
-  return ['gh', 'pr', 'create', '--base', baseBranch, '--title', title, '--body', body];
+  return repo
+    ? ['gh', 'pr', 'create', '-R', repo, '--base', baseBranch, '--title', title, '--body', body]
+    : ['gh', 'pr', 'create', '--base', baseBranch, '--title', title, '--body', body];
 }
 
 export function buildPrViewCommand(prUrl: string): string[] {

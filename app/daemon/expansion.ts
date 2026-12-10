@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { getSetting } from './archive.ts';
+import { getSettingBoolean, FACTORY2_ENABLED_KEY } from '../shared/settings.ts';
 
 export const FACTORY_1_ID = 'f1';
 export const FACTORY_2_ID = 'f2';
@@ -7,7 +7,7 @@ export const PILOT_MAX_CONCURRENCY = 1;
 export const ACCOUNT_MAX_CONCURRENCY = 2;
 
 export function isFactory2Enabled(db: DatabaseSync): boolean {
-  return getSetting(db, 'factory2_enabled') === '1';
+  return getSettingBoolean(db, FACTORY2_ENABLED_KEY, false);
 }
 
 export function accountMaxConcurrency(db: DatabaseSync): number {

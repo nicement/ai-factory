@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import { openDatabase, applyMigration, getSchemaVersion } from '../shared/db.ts';
+import { openDatabase, applyPendingMigrations } from '../shared/db.ts';
 import { LATEST_SCHEMA_VERSION } from '../daemon/main.ts';
 import {
   checkWriteAuth,
@@ -68,30 +68,8 @@ export function publicDir(): string {
   return path.join(dir, 'public');
 }
 
-export function migrationPath(version: number): string {
-  return path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    '..',
-    'shared',
-    'schema',
-    'migrations',
-    `00${version}_init.sql`,
-  );
-}
-
 export function ensureWebMigration(db: DatabaseSync): number {
-  let version = getSchemaVersion(db);
-  if (version === LATEST_SCHEMA_VERSION) return version;
-  if (version < 0 || version > LATEST_SCHEMA_VERSION) {
-    throw new Error(`schema version mismatch: db=${version}, expected=${LATEST_SCHEMA_VERSION}`);
-  }
-  while (version < LATEST_SCHEMA_VERSION) {
-    const next = version + 1;
-    const sql = fs.readFileSync(migrationPath(next), 'utf-8');
-    applyMigration(db, next, sql);
-    version = next;
-  }
-  return version;
+  return applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
 }
 
 export function bootstrapOperatorToken(
@@ -125,7 +103,9 @@ export function parseQuery(raw: string): Record<string, string | undefined> {
   return out;
 }
 
-export function readBody(req: IncomingMessage, limit = 1024 * 1024): Promise<string> {
+export const BODY_LIMIT_BYTES = 1024 * 1024;
+
+export function readBody(req: IncomingMessage, limit = BODY_LIMIT_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -173,6 +153,7 @@ export function createWebServer(
   dirs: WebDirs = {},
 ): http.Server {
   const indexHtml = fs.readFileSync(path.join(publicDir(), 'index.html'), 'utf-8');
+  const appJs = fs.readFileSync(path.join(publicDir(), 'app.js'), 'utf-8');
   const webDirs: WebDirs = {
     transcriptsDir,
     attachmentsDir: dirs.attachmentsDir,
@@ -180,7 +161,7 @@ export function createWebServer(
     dbPath: dirs.dbPath,
   };
   return http.createServer((req, res) => {
-    void handleRequest(db, req, res, indexHtml, webDirs).catch((err: unknown) => {
+    void handleRequest(db, req, res, indexHtml, appJs, webDirs).catch((err: unknown) => {
       if (res.writableEnded) return;
       console.error(err instanceof Error ? (err.stack ?? err.message) : err);
       sendJson(res, { status: 500, body: { error: 'internal error' } });
@@ -193,6 +174,7 @@ async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
   indexHtml: string,
+  appJs: string,
   dirs: WebDirs,
 ): Promise<void> {
   const rawUrl = req.url ?? '/';
@@ -213,6 +195,15 @@ async function handleRequest(
     }
     res.writeHead(200, headers);
     res.end(indexHtml);
+    return;
+  }
+  if (method === 'GET' && pathname === '/app.js') {
+    res.writeHead(200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Content-Length': String(Buffer.byteLength(appJs, 'utf-8')),
+      ...SECURITY_HEADERS,
+    });
+    res.end(appJs);
     return;
   }
   if (method === 'GET' && pathname === '/favicon.ico') {

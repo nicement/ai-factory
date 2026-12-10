@@ -1,4 +1,21 @@
 import type { GoalStatus, TaskStatus } from '../shared/types.ts';
+import { parseJson } from '../shared/db.ts';
+
+export const MAX_FIX_ROUNDS = 2;
+
+export function dependenciesDone(
+  tasks: Array<{ key: string; status: string; depends_on: string | null }>,
+  task: { depends_on: string | null },
+): boolean {
+  if (!task.depends_on) return true;
+  const parsed = parseJson<string[]>(task.depends_on);
+  if (!parsed.ok) return false;
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  return parsed.value.every((depKey) => {
+    const dep = byKey.get(depKey);
+    return dep === undefined || dep.status === 'done';
+  });
+}
 
 export type GoalEvent =
   | 'start'
@@ -18,6 +35,7 @@ export type GoalEvent =
   | 'limit'
   | 'limit_recovered'
   | 'retry_exceeded'
+  | 'retry'
   | 'account_mismatch'
   | 'merged'
   | 'closed_without_merge';
@@ -69,7 +87,13 @@ export function transition(
   }
 
   if (event === 'limit') {
-    if (from === 'running' || from === 'reviewing' || from === 'fixing') {
+    if (
+      from === 'planning' ||
+      from === 'plan_review' ||
+      from === 'running' ||
+      from === 'reviewing' ||
+      from === 'fixing'
+    ) {
       return { ok: true, to: 'limited' };
     }
     return { ok: false, to: from, reason: 'limit_only_while_running' };
@@ -89,8 +113,24 @@ export function transition(
     return { ok: true, to: 'paused' };
   }
 
+  if (event === 'retry') {
+    if (from !== 'failed' && from !== 'waiting_human') {
+      return { ok: false, to: from, reason: 'retry_only_from_failed_or_waiting' };
+    }
+    if (!opts.resumeTo || !RESUMABLE.has(opts.resumeTo)) {
+      return { ok: false, to: from, reason: 'resume_to_missing' };
+    }
+    return { ok: true, to: opts.resumeTo };
+  }
+
   if (event === 'escalate') {
-    if (from === 'running' || from === 'reviewing' || from === 'fixing') {
+    if (
+      from === 'planning' ||
+      from === 'plan_review' ||
+      from === 'running' ||
+      from === 'reviewing' ||
+      from === 'fixing'
+    ) {
       return { ok: true, to: 'waiting_human' };
     }
     return { ok: false, to: from, reason: 'escalate_only_while_running' };
@@ -127,7 +167,7 @@ export function transition(
     case 'reviewing':
       if (event === 'review_pass') return { ok: true, to: 'ready_to_merge' };
       if (event === 'review_changes') {
-        return (opts.fixRounds ?? 0) >= 2
+        return (opts.fixRounds ?? 0) >= MAX_FIX_ROUNDS
           ? { ok: true, to: 'waiting_human' }
           : { ok: true, to: 'fixing' };
       }

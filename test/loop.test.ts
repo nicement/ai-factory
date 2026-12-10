@@ -151,11 +151,22 @@ function makePracticeRepo(dir: string): { repoRoot: string; origin: string; work
   return { repoRoot, origin, workRoot };
 }
 
+function makeRecordingExecuteGit(calls: string[][]): (argv: string[]) => void {
+  return (argv: string[]) => {
+    if (argv[0] === 'gh') {
+      calls.push(argv);
+      return;
+    }
+    execFileSync(argv[0], argv.slice(1), { stdio: 'pipe', env: GIT_ENV });
+  };
+}
+
 function makeDeps(
   repoRoot: string,
   workRoot: string,
   sdk: SdkQueryFactory,
   approvePlan: (goalId: number, planId: number) => boolean = () => true,
+  ghCalls: string[][] = [],
 ): LoopDeps {
   return {
     sdk,
@@ -163,6 +174,7 @@ function makeDeps(
     workRoot,
     expectedAccount: { email: 'owner@example.com', orgName: 'Owner Org', claudeAccountId: 1 },
     approvePlan,
+    executeGit: makeRecordingExecuteGit(ghCalls),
   };
 }
 
@@ -178,7 +190,8 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
     applyMigration(db, 1, MIGRATION);
     seedDb(db);
     const { repoRoot, origin, workRoot } = makePracticeRepo(dir);
-    const deps = makeDeps(repoRoot, workRoot, makeFakeSdk());
+    const ghCalls: string[][] = [];
+    const deps = makeDeps(repoRoot, workRoot, makeFakeSdk(), () => true, ghCalls);
     const summary = await runLoop(db, deps);
     assert.equal(summary.readyToMerge, 1);
     assert.equal(goalStatus(db), 'ready_to_merge');
@@ -200,9 +213,24 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
     const prEvent = db
       .prepare(`SELECT message, data FROM events WHERE goal_id = 1 AND kind = 'pr'`)
       .get() as { message: string; data: string };
-    assert.match(prEvent.message, /^gh pr create --base main --title README 한 줄 수정 --body /);
+    assert.match(prEvent.message, /^gh pr create -R practice\/repo --base main --title README 한 줄 수정 --body /);
     const prData = JSON.parse(prEvent.data) as { base: string };
     assert.equal(prData.base, 'main');
+    assert.deepEqual(ghCalls, [
+      [
+        'gh',
+        'pr',
+        'create',
+        '-R',
+        'practice/repo',
+        '--base',
+        'main',
+        '--title',
+        'README 한 줄 수정',
+        '--body',
+        'Goal 1: README 한 줄 수정\nBranch: factory/f1/g1-readme-line\nBase: main',
+      ],
+    ]);
     const runs = db
       .prepare(`SELECT role, account_verified FROM runs WHERE goal_id = 1 ORDER BY id`)
       .all() as Array<{ role: string; account_verified: number }>;
@@ -218,7 +246,41 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
     const originBranches = execFileSync('git', ['-C', origin, 'branch', '--format=%(refname:short)'])
       .toString()
       .trim();
-    assert.equal(originBranches, 'main');
+    assert.equal(originBranches, 'factory/f1/g1-readme-line\nmain');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('push가 실패하면 pr artifact가 없고 목표가 waiting_human이 된다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db);
+    const { repoRoot, workRoot } = makePracticeRepo(dir);
+    const deps = makeDeps(repoRoot, workRoot, makeFakeSdk());
+    deps.executeGit = (argv: string[]) => {
+      if (argv.includes('push')) throw new Error('push failed: remote rejected');
+      if (argv[0] === 'gh') return;
+      execFileSync(argv[0], argv.slice(1), { stdio: 'pipe', env: GIT_ENV });
+    };
+    const summary = await runLoop(db, deps);
+    assert.equal(goalStatus(db), 'waiting_human');
+    const pr = db
+      .prepare(`SELECT COUNT(*) AS c FROM artifacts WHERE goal_id = 1 AND kind = 'pr'`)
+      .get() as { c: number };
+    assert.equal(pr.c, 0);
+    const branch = db
+      .prepare(`SELECT COUNT(*) AS c FROM artifacts WHERE goal_id = 1 AND kind = 'branch'`)
+      .get() as { c: number };
+    assert.equal(branch.c, 0);
+    const err = db
+      .prepare(`SELECT message FROM events WHERE goal_id = 1 AND kind = 'error' ORDER BY id DESC LIMIT 1`)
+      .get() as { message: string };
+    assert.match(err.message, /push\/pr failed/);
+    assert.equal(summary.waitingHuman, 1);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

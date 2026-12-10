@@ -101,7 +101,7 @@ npm install
 
 Run `npm install` on the iMac. The only runtime dependency is `@anthropic-ai/claude-agent-sdk` 0.3.337. There is no build step; TypeScript is used for type checking only.
 
-The database is created automatically on first run. Migrations live in `app/shared/schema/migrations/` and apply in order (001, 002). If the schema version does not match, the daemon and dashboard refuse to start.
+The database is created automatically on first run. Migrations live in `app/shared/schema/migrations/` and apply in order (001–004). If the schema version does not match, the daemon and dashboard refuse to start.
 
 The iMac install paths follow the plan (`/Users/Shared/factory/app`, `data/factory.db`, and so on).
 
@@ -167,17 +167,22 @@ npm run typecheck  # tsc --noEmit — type checking only, no build
 
 ```text
 app/
-  shared/  db.ts, account.ts, types.ts, schema/migrations/001_init.sql, 002_init.sql
-  daemon/  main.ts, machine.ts, dispatcher.ts, sessions.ts, tools.ts,
+  shared/  db.ts, account.ts, types.ts, settings.ts,
+           schema/migrations/001_init.sql, 002_init.sql, 003_init.sql, 004_init.sql
+  daemon/  main.ts, core.ts, runsession.ts, stages.ts, loopops.ts, sdk.ts,
+           machine.ts, dispatcher.ts, sessions.ts, tools.ts,
            git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts,
            archive.ts, merge.ts, questions.ts, backup.ts, launchd.ts,
            expansion.ts, ops.ts
-  web/     server.ts, api.ts, sse.ts, auth.ts, public/index.html
+  web/     server.ts, api.ts, helpers.ts, goals.ts, plans.ts, usage.ts,
+           catalog.ts, kanban.ts, ops.ts, sse.ts, auth.ts,
+           public/index.html, public/app.js
 test/      machine, redact, migration, sessions, tools, limits, git, cleanup,
            run_messages, main, loop, dashboard, archive, merge, questions,
-           ops, resume, dispatcher, expansion, m5 tests
+           ops, resume, dispatcher, expansion, m5, phase-b tests
 docs/
-  agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md
+  agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md,
+           advancement-a.md, advancement-b.md
   ai-factory-plan.md
 ```
 

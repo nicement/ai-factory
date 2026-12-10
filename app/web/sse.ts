@@ -2,6 +2,8 @@ import type { ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { getAttention } from './api.ts';
 
+export const SSE_POLL_MS = 1000;
+
 export function writeSseEvent(
   res: ServerResponse,
   event: string,
@@ -17,7 +19,7 @@ export function handleStream(
   db: DatabaseSync,
   res: ServerResponse,
   after: number,
-  pollMs = 1000,
+  pollMs = SSE_POLL_MS,
 ): () => void {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',

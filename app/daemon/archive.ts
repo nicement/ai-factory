@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import type { DatabaseSync } from 'node:sqlite';
 import { REDACTION_RULES_VERSION } from './redact.ts';
+import { getSettingNumber, TRANSCRIPT_QUOTA_GB_KEY } from '../shared/settings.ts';
 
 export const ARCHIVE_AFTER_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_TRANSCRIPT_QUOTA_GB = 20;
@@ -51,20 +52,6 @@ export function parseSqliteTs(value: string): number {
   return Date.parse(value.replace(' ', 'T') + 'Z');
 }
 
-export function getSetting(db: DatabaseSync, key: string): string | null {
-  const row = db.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as
-    | { value: string }
-    | undefined;
-  return row?.value ?? null;
-}
-
-export function getSettingNumber(db: DatabaseSync, key: string, fallback: number): number {
-  const raw = getSetting(db, key);
-  if (raw === null) return fallback;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
 export function resolveContainedPath(baseDir: string, relPath: string): string | null {
   const base = path.resolve(baseDir);
   const resolved = path.resolve(base, relPath);
@@ -100,7 +87,7 @@ export function transcriptQuota(
   level: QuotaLevel;
   quotaGb: number;
 } {
-  const quotaGb = getSettingNumber(db, 'transcript_quota_gb', DEFAULT_TRANSCRIPT_QUOTA_GB);
+  const quotaGb = getSettingNumber(db, TRANSCRIPT_QUOTA_GB_KEY, DEFAULT_TRANSCRIPT_QUOTA_GB);
   const quotaBytes = quotaGb * 1024 * 1024 * 1024;
   const gzBytes = dirSizeBytes(transcriptsDir);
   const live = db

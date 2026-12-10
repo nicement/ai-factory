@@ -9,10 +9,6 @@ export interface AccountInfo {
   tokenSource?: string | null;
 }
 
-export function accountKey(email: string, orgId: string): string {
-  return `${email.toLowerCase()}|${orgId}`;
-}
-
 export function verifyAccountInfo(
   info: AccountInfo,
   expected: { email: string; orgName: string },

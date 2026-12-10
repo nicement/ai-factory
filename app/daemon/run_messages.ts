@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { REDACTION_RULES_VERSION, redact } from './redact.ts';
 
+export const MESSAGE_PREVIEW_CHARS = 300;
+
 export interface StoredMessageInput {
   type: string;
   subtype?: string;
@@ -26,7 +28,7 @@ export function storeRunMessage(
 ): StoredMessage {
   const raw = JSON.stringify(input.body ?? null);
   const redacted = redact(raw, knownSecrets);
-  const preview = redacted.text.slice(0, 300);
+  const preview = redacted.text.slice(0, MESSAGE_PREVIEW_CHARS);
   const row = db
     .prepare(
       `INSERT INTO run_messages
@@ -84,10 +86,6 @@ export function markRunHot(db: DatabaseSync, runId: number): void {
   db.prepare(
     `UPDATE runs SET transcript_state = 'hot' WHERE id = ? AND transcript_state = 'live'`,
   ).run(runId);
-}
-
-export function archiveRun(_db: DatabaseSync, _runId: number): { ok: boolean; reason: string } {
-  return { ok: false, reason: 'm3_todo' };
 }
 
 export function listRunMessages(

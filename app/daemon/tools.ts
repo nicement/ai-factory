@@ -243,10 +243,6 @@ export function validateBranchForPush(
   return { ok: true };
 }
 
-export function prBaseBranch(defaultBranch: string): string {
-  return defaultBranch;
-}
-
 export function checkOnePrPerGoal(existingPrCount: number): { ok: boolean; reason?: string } {
   if (existingPrCount >= 1) {
     return { ok: false, reason: 'one PR per goal: a PR already exists' };
@@ -293,9 +289,3 @@ export const BLOCK_TOPICS: readonly string[] = [
   'new_dependency',
   'contradictory_acceptance',
 ];
-
-export function isBlockTopic(topic: string): boolean {
-  return BLOCK_TOPICS.some(
-    (t) => topic === t || topic.startsWith(`${t}/`) || topic.startsWith(`${t}:`),
-  );
-}

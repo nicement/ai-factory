@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { getSettingNumber } from './archive.ts';
+import { getSettingNumber, BLOCK_BATCH_MINUTES_KEY } from '../shared/settings.ts';
 import { taskTransition } from './machine.ts';
 
 export const DEFAULT_BLOCK_BATCH_MINUTES = 10;
@@ -216,7 +216,7 @@ export function shouldRunBlockBatch(
   opts: { reviewFinished?: boolean } = {},
 ): { due: boolean; reason?: string } {
   if (opts.reviewFinished) return { due: true, reason: 'review_finished' };
-  const batchMinutes = getSettingNumber(db, 'block_batch_minutes', DEFAULT_BLOCK_BATCH_MINUTES);
+  const batchMinutes = getSettingNumber(db, BLOCK_BATCH_MINUTES_KEY, DEFAULT_BLOCK_BATCH_MINUTES);
   const oldest = db
     .prepare(
       `SELECT MIN(created_at) AS t FROM blocks WHERE goal_id = ? AND status = 'open'`,

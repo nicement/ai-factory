@@ -232,6 +232,19 @@ export interface SdkQueryFactory {
   query(request: QueryRequest): QueryHandle;
 }
 
+export interface LoopDeps {
+  sdk: SdkQueryFactory;
+  repoRoot: string;
+  workRoot: string;
+  transcriptsDir?: string;
+  viewPr?: (branch: string) => string;
+  expectedAccount: { email: string; orgName: string; claudeAccountId: number };
+  approvePlan?: (goalId: number, planId: number) => boolean;
+  executeGit?: (argv: string[]) => void;
+  verify?: (cmd: string, cwd: string) => boolean;
+  knownSecrets?: ReadonlyArray<{ name: string; value: string }>;
+}
+
 export interface RunOutcome {
   sessionId: string | null;
   result: ResultLike | null;

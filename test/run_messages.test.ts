@@ -6,7 +6,6 @@ import path from 'node:path';
 import {
   storeRunMessage,
   markRunHot,
-  archiveRun,
   listRunMessages,
 } from '../app/daemon/run_messages.ts';
 import { openDatabase, applyMigration } from '../app/shared/db.ts';
@@ -72,16 +71,6 @@ test('run이 끝나면 transcript_state가 live에서 hot으로 바뀐다', () =
       transcript_state: string;
     };
     assert.equal(after.transcript_state, 'hot');
-  } finally {
-    db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('보관 처리(gz)는 M3다. 지금은 m3_todo를 돌려준다', () => {
-  const { db, dir, runId } = setup();
-  try {
-    assert.deepEqual(archiveRun(db, runId), { ok: false, reason: 'm3_todo' });
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -14,6 +14,14 @@ export type GoalStatus =
   | 'failed'
   | 'cancelled';
 
+export const ACTIVE_GOAL_STATUSES: readonly GoalStatus[] = [
+  'planning',
+  'plan_review',
+  'running',
+  'reviewing',
+  'fixing',
+];
+
 export type TaskStatus = 'todo' | 'running' | 'blocked' | 'done' | 'failed' | 'cancelled';
 export type TaskKind = 'implement' | 'fix' | 'review' | 'verify';
 export type SessionRole = 'planner' | 'implement' | 'fix' | 'review' | 'verify';

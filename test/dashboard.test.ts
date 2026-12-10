@@ -854,8 +854,69 @@ test('계정 로그인 만료 3일 전이면 개요에 일수가 나오고 경�
       'utf-8',
     );
     assert.match(html, /expiry-warn/);
-    assert.match(html, /login_expires_in_days/);
-    assert.match(html, /일 남음/);
+    const js = fs.readFileSync(
+      new URL('../app/web/public/app.js', import.meta.url),
+      'utf-8',
+    );
+    assert.match(js, /login_expires_in_days/);
+    assert.match(js, /일 남음/);
+    const appJs = await fetch(`${t.base}/app.js`);
+    assert.equal(appJs.status, 200);
+    assert.match(appJs.headers.get('content-type') ?? '', /javascript/);
+    const appJsText = await appJs.text();
+    assert.match(appJsText, /login_expires_in_days/);
+  } finally {
+    await t.close();
+  }
+});
+
+test('B12: unauthenticated read returns 401, wrong token login fails', async () => {
+  const t = await makeServer();
+  try {
+    const anon = await fetch(`${t.base}/api/overview`);
+    assert.equal(anon.status, 401);
+    const stream = await fetch(`${t.base}/api/stream`);
+    assert.equal(stream.status, 401);
+    await stream.text();
+    const bad = await loginAs(t, 'owner', 'wrong-token');
+    assert.equal(bad.status, 401);
+    const good = await get(t, '/api/overview');
+    assert.equal(good.status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('B12: write without CSRF token returns 403, with CSRF succeeds', async () => {
+  const t = await makeServer();
+  try {
+    const noCsrf = await fetch(`${t.base}/api/goals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: t.cookies },
+      body: JSON.stringify({ title: 'x', body: 'y', repo_id: 1 }),
+    });
+    assert.equal(noCsrf.status, 403);
+    await noCsrf.text();
+    const withCsrf = await authed(t, '/api/goals', 'POST', { title: 'x', body: 'y', repo_id: 1 });
+    assert.equal(withCsrf.status, 201);
+  } finally {
+    await t.close();
+  }
+});
+
+test('B12: invalid status and date filters return 400', async () => {
+  const t = await makeServer();
+  try {
+    const badStatus = await get(t, '/api/goals?status=bogus');
+    assert.equal(badStatus.status, 400);
+    const badFrom = await get(t, '/api/events?from=not-a-date');
+    assert.equal(badFrom.status, 400);
+    const badTo = await get(t, '/api/accounts/1/usage?to=garbage');
+    assert.equal(badTo.status, 400);
+    const okStatus = await get(t, '/api/goals?status=queued');
+    assert.equal(okStatus.status, 200);
+    const okFrom = await get(t, '/api/events?from=2026-01-01');
+    assert.equal(okFrom.status, 200);
   } finally {
     await t.close();
   }

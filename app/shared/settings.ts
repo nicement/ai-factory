@@ -1,0 +1,78 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+export type SettingType = 'boolean' | 'number';
+
+export interface SettingDefinition {
+  key: string;
+  type: SettingType;
+  default: string;
+  min?: number;
+  max?: number;
+}
+
+export const SETTING_REGISTRY: readonly SettingDefinition[] = [
+  { key: 'transcript_quota_gb', type: 'number', default: '20', min: 1, max: 1000 },
+  { key: 'block_batch_minutes', type: 'number', default: '10', min: 1, max: 1440 },
+  { key: 'factory2_enabled', type: 'boolean', default: '0' },
+  { key: 'daemon_poll_ms', type: 'number', default: '30000', min: 5000, max: 600000 },
+];
+
+export const TRANSCRIPT_QUOTA_GB_KEY = 'transcript_quota_gb';
+export const BLOCK_BATCH_MINUTES_KEY = 'block_batch_minutes';
+export const FACTORY2_ENABLED_KEY = 'factory2_enabled';
+export const DAEMON_POLL_MS_KEY = 'daemon_poll_ms';
+
+export function settingDefinition(key: string): SettingDefinition | null {
+  return SETTING_REGISTRY.find((d) => d.key === key) ?? null;
+}
+
+export function validateSettingValue(
+  key: string,
+  value: string,
+): { ok: true } | { ok: false; reason: string } {
+  const def = settingDefinition(key);
+  if (!def) return { ok: false, reason: `unknown setting: ${key}` };
+  if (def.type === 'boolean') {
+    if (value !== '0' && value !== '1') {
+      return { ok: false, reason: `setting ${key} must be '0' or '1'` };
+    }
+    return { ok: true };
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return { ok: false, reason: `setting ${key} must be a number` };
+  }
+  if (def.min !== undefined && parsed < def.min) {
+    return { ok: false, reason: `setting ${key} must be at least ${def.min}` };
+  }
+  if (def.max !== undefined && parsed > def.max) {
+    return { ok: false, reason: `setting ${key} must be at most ${def.max}` };
+  }
+  return { ok: true };
+}
+
+export function getSetting(db: DatabaseSync, key: string): string | null {
+  const row = db.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as
+    | { value: string }
+    | undefined;
+  return row?.value ?? null;
+}
+
+export function getSettingNumber(db: DatabaseSync, key: string, fallback: number): number {
+  const raw = getSetting(db, key);
+  if (raw === null) return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+export function getSettingBoolean(db: DatabaseSync, key: string, fallback: boolean): boolean {
+  const raw = getSetting(db, key);
+  if (raw === null) return fallback;
+  if (raw === '1') return true;
+  if (raw === '0') return false;
+  return fallback;
+}
+
+export function settingDefault(key: string): string | null {
+  return settingDefinition(key)?.default ?? null;
+}

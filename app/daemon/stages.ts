@@ -1,0 +1,523 @@
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
+import { transition, dependenciesDone, MAX_FIX_ROUNDS } from './machine.ts';
+import type { GoalStatus, TaskStatus, SessionRole, RunTrigger } from '../shared/types.ts';
+import { dispatch } from './dispatcher.ts';
+import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
+import {
+  validatePlanSubmission,
+  normalizePlanTasks,
+  validateBranchForPush,
+  checkOnePrPerGoal,
+  validateReviewSubmission,
+} from './tools.ts';
+import type { PlanSubmissionDraft } from './tools.ts';
+import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand } from './git.ts';
+import {
+  recordAssumption,
+  resolveBlock,
+  judgeAssumptions,
+  shouldRunBlockBatch,
+} from './questions.ts';
+import {
+  ensureFactories,
+  enabledFactoryIds,
+  canStartRunAccountWide,
+  canStartRunInFactory,
+  knowledgePrompt,
+} from './expansion.ts';
+import {
+  insertEvent,
+  getGoal,
+  setGoalStatus,
+  spentTodayUsd,
+  approvePlan,
+  rejectPlan,
+  buildSessionPrompt,
+  defaultExecuteGit,
+  defaultVerify,
+  dispatchQueuedGoals,
+  applyPendingControls,
+  applyPendingFactoryControls,
+  extractToolCalls,
+  LATEST_SCHEMA_VERSION,
+  CURRENT_SDK_VERSION,
+  LOOP_NOT_CONFIGURED,
+  MAX_GOAL_STEPS,
+  MAX_TASK_ATTEMPTS,
+  EVENT_DATA_MAX_BYTES,
+  DEFAULT_DAEMON_POLL_MS,
+  resolveDbPath,
+  ensureUserEnv,
+  checkSchemaVersion,
+  collectDaemonKnownSecrets,
+} from './core.ts';
+import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
+import { runSession } from './runsession.ts';
+import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
+
+export async function runGoalStep(
+  db: DatabaseSync,
+  deps: LoopDeps,
+  goalId: number,
+): Promise<{ goalId: number; status: GoalStatus; prBranch: string | null }> {
+  let prBranch: string | null = null;
+  for (let step = 0; step < MAX_GOAL_STEPS; step += 1) {
+    const goal = getGoal(db, goalId);
+    if (!goal) throw new Error(`goal not found: ${goalId}`);
+    const status = goal.status;
+    if (
+      status === 'done' ||
+      status === 'cancelled' ||
+      status === 'failed' ||
+      status === 'waiting_human' ||
+      status === 'limited' ||
+      status === 'paused' ||
+      status === 'ready_to_merge'
+    ) {
+      return { goalId, status, prBranch };
+    }
+    if (status === 'draft') {
+      setGoalStatus(db, goal, 'start');
+      continue;
+    }
+    if (status === 'queued') {
+      dispatchQueuedGoals(db);
+      const after = getGoal(db, goalId);
+      if (!after) return { goalId, status: 'queued', prBranch };
+      if (after.status === 'queued' && after.factory_id) {
+        setGoalStatus(db, after, 'dispatch');
+        continue;
+      }
+      if (after.status === 'queued') return { goalId, status: 'queued', prBranch };
+      continue;
+    }
+    if (status === 'planning') {
+      const knowledge = knowledgePrompt(db, goal.repo_id);
+      const outcome = await runSession(db, deps, {
+        goalId,
+        taskId: null,
+        role: 'planner',
+        factoryId: goal.factory_id ?? '',
+        trigger: 'start',
+        prompt: buildSessionPrompt('Plan', goal, knowledge),
+      });
+      if (outcome.concurrencyBlocked) {
+        return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+      }
+      if (!outcome.accountOk) {
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'account_mismatch');
+        return { goalId, status: getGoal(db, goalId)?.status ?? 'failed', prBranch };
+      }
+      if (outcome.limited) {
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'limit');
+        return { goalId, status: 'limited', prBranch };
+      }
+      if (outcome.error) {
+        insertEvent(db, {
+          actorType: 'daemon',
+          runId: outcome.runId,
+          factoryId: goal.factory_id,
+          goalId,
+          kind: 'error',
+          message: `planner session failed: ${outcome.error}`,
+        });
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { goalId, status: 'waiting_human', prBranch };
+      }
+      const call = outcome.toolCalls.find((c) => c.name === 'submit_plan');
+      if (!call) {
+        insertEvent(db, {
+          actorType: 'daemon',
+          runId: outcome.runId,
+          factoryId: goal.factory_id,
+          goalId,
+          kind: 'error',
+          message: 'planner finished without submit_plan',
+        });
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { goalId, status: 'waiting_human', prBranch };
+      }
+      const draft = call.input as PlanSubmissionDraft;
+      const errors = validatePlanSubmission(draft);
+      if (errors.length > 0) {
+        insertEvent(db, {
+          actorType: 'daemon',
+          runId: outcome.runId,
+          factoryId: goal.factory_id,
+          goalId,
+          kind: 'error',
+          message: `plan validation failed: ${errors.join('; ')}`,
+        });
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { goalId, status: 'waiting_human', prBranch };
+      }
+      const versionRow = db
+        .prepare(`SELECT COALESCE(MAX(version), 0) AS v FROM plans WHERE goal_id = ?`)
+        .get(goalId) as { v: number };
+      const version = versionRow.v + 1;
+      const planRow = db
+        .prepare(
+          `INSERT INTO plans (goal_id, version, summary, body, run_id, status) VALUES (?, ?, ?, ?, ?, 'proposed')`,
+        )
+        .run(goalId, version, draft.summary ?? '', JSON.stringify(draft), outcome.runId);
+      const planId = Number(planRow.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO human_requests (goal_id, kind, prompt, plan_id, created_run_id) VALUES (?, 'plan_approval', ?, ?, ?)`,
+      ).run(goalId, draft.summary ?? '', planId, outcome.runId);
+      const current = getGoal(db, goalId);
+      if (current) setGoalStatus(db, current, 'submit_plan');
+      continue;
+    }
+    if (status === 'plan_review') {
+      const plan = db
+        .prepare(
+          `SELECT id, body FROM plans WHERE goal_id = ? AND status = 'proposed' ORDER BY version DESC LIMIT 1`,
+        )
+        .get(goalId) as { id: number; body: string } | undefined;
+      if (!plan) return { goalId, status, prBranch };
+      const approve = deps.approvePlan ? deps.approvePlan(goalId, plan.id) : false;
+      const current = getGoal(db, goalId);
+      if (!current) return { goalId, status, prBranch };
+      if (!approve) {
+        rejectPlan(db, plan.id, current.created_by, null);
+        return { goalId, status: 'planning', prBranch };
+      }
+      approvePlan(db, plan.id, current.created_by);
+      continue;
+    }
+    if (status === 'running' || status === 'fixing') {
+      const kind = status === 'running' ? 'implement' : 'fix';
+      const done = await runTaskStage(db, deps, goal, kind);
+      if (!done.ok) {
+        return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+      }
+      if (status === 'running') {
+        const verifiedStage = await runTaskStage(db, deps, goal, 'verify');
+        if (!verifiedStage.ok) {
+          return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+        }
+        const pr = buildPrPayload(db, deps, goal);
+        if (!pr.ok) {
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'escalate');
+          return { goalId, status: 'waiting_human', prBranch };
+        }
+        prBranch = pr.branch;
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'all_done_pr');
+        continue;
+      }
+      const current = getGoal(db, goalId);
+      if (current) setGoalStatus(db, current, 'fix_done');
+      continue;
+    }
+    if (status === 'reviewing') {
+      const knowledge = knowledgePrompt(db, goal.repo_id);
+      const outcome = await runSession(db, deps, {
+        goalId,
+        taskId: null,
+        role: 'review',
+        factoryId: goal.factory_id ?? '',
+        trigger: 'start',
+        prompt: buildSessionPrompt('Review', goal, knowledge),
+      });
+      if (outcome.concurrencyBlocked) {
+        return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+      }
+      if (!outcome.accountOk) {
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'account_mismatch');
+        return { goalId, status: getGoal(db, goalId)?.status ?? 'failed', prBranch };
+      }
+      if (outcome.limited) {
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'limit');
+        return { goalId, status: 'limited', prBranch };
+      }
+      if (outcome.error) {
+        insertEvent(db, {
+          actorType: 'daemon',
+          runId: outcome.runId,
+          factoryId: goal.factory_id,
+          goalId,
+          kind: 'error',
+          message: `review session failed: ${outcome.error}`,
+        });
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { goalId, status: 'waiting_human', prBranch };
+      }
+      const call = outcome.toolCalls.find((c) => c.name === 'submit_review');
+      if (!call) {
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { goalId, status: 'waiting_human', prBranch };
+      }
+      const review = call.input as {
+        verdict?: string;
+        findings?: Array<{ summary?: string }>;
+        assumptions?: Array<{ decision_id?: number; verdict?: string; reason?: string }>;
+      };
+      const errors = validateReviewSubmission(review);
+      if (errors.length > 0) {
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { goalId, status: 'waiting_human', prBranch };
+      }
+      db.prepare(
+        `INSERT INTO artifacts (goal_id, run_id, kind, ref, note) VALUES (?, ?, 'review', ?, ?)`,
+      ).run(goalId, outcome.runId, `review:${outcome.runId}`, review.verdict ?? '');
+      if (review.verdict === 'pass') {
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'review_pass');
+        db.prepare(
+          `INSERT INTO human_requests (goal_id, kind, prompt, created_run_id) VALUES (?, 'merge_ready', ?, ?)`,
+        ).run(goalId, `PR ready for goal ${goalId}`, outcome.runId);
+        return { goalId, status: 'ready_to_merge', prBranch };
+      }
+      const rounds = goal.fix_rounds + 1;
+      db.prepare(`UPDATE goals SET fix_rounds = ? WHERE id = ?`).run(rounds, goalId);
+      judgeAssumptions(db, goalId, outcome.runId, review.assumptions ?? []);
+      const current = getGoal(db, goalId);
+      if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: rounds });
+      return { goalId, status: getGoal(db, goalId)?.status ?? 'fixing', prBranch };
+    }
+    return { goalId, status, prBranch };
+  }
+  const final = getGoal(db, goalId);
+  return { goalId, status: final?.status ?? 'failed', prBranch };
+}
+
+export interface TaskStageResult {
+  ok: boolean;
+}
+
+export async function runTaskStage(
+  db: DatabaseSync,
+  deps: LoopDeps,
+  goal: GoalRow,
+  kind: 'implement' | 'fix' | 'verify',
+): Promise<TaskStageResult> {
+  const tasks = db
+    .prepare(
+      `SELECT id, key, title, contract, depends_on, status, attempts FROM tasks WHERE goal_id = ? AND kind = ? ORDER BY id ASC`,
+    )
+    .all(goal.id, kind) as Array<{
+    id: number;
+    key: string;
+    title: string;
+    contract: string;
+    depends_on: string;
+    status: TaskStatus;
+    attempts: number;
+  }>;
+  const executeGit = deps.executeGit ?? defaultExecuteGit;
+  const verify = deps.verify ?? defaultVerify;
+  for (const task of tasks) {
+    if (task.status === 'done') continue;
+    if (task.status === 'failed' || task.status === 'cancelled') {
+      return { ok: false };
+    }
+    if (!dependenciesDone(tasks, task)) continue;
+    if (task.attempts >= MAX_TASK_ATTEMPTS) {
+      withTransaction(db, () => {
+        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        const current = getGoal(db, goal.id);
+        if (current) setGoalStatus(db, current, 'escalate');
+      });
+      return { ok: false };
+    }
+    const contractParsed = parseJson<{ verify_cmd: string }>(task.contract);
+    if (!contractParsed.ok) {
+      insertEvent(db, {
+        actorType: 'daemon',
+        factoryId: goal.factory_id,
+        goalId: goal.id,
+        taskId: task.id,
+        kind: 'error',
+        message: `task contract is not valid JSON: ${contractParsed.error}`,
+      });
+      withTransaction(db, () => {
+        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        const current = getGoal(db, goal.id);
+        if (current) setGoalStatus(db, current, 'escalate');
+      });
+      return { ok: false };
+    }
+    const contract = contractParsed.value;
+    db.prepare(`UPDATE tasks SET status = 'running', attempts = attempts + 1, started_at = datetime('now') WHERE id = ?`).run(
+      task.id,
+    );
+    const factoryId = goal.factory_id ?? '';
+    let branch = branchName(factoryId, goal.id, task.key);
+    let worktreeRel = worktreePath(factoryId, goal.id, task.id);
+    if (kind === 'verify') {
+      const impl = db
+        .prepare(
+          `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+        )
+        .get(goal.id) as { branch: string; worktree_path: string } | undefined;
+      if (!impl) {
+        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        const current = getGoal(db, goal.id);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { ok: false };
+      }
+      branch = impl.branch;
+      worktreeRel = impl.worktree_path;
+    }
+    const worktreeAbs = path.join(deps.workRoot, worktreeRel);
+    const repo = db
+      .prepare(`SELECT default_branch FROM repos WHERE id = ?`)
+      .get(goal.repo_id) as { default_branch: string };
+    if (kind !== 'verify') {
+      try {
+        executeGit(buildFetchCommand(deps.repoRoot));
+        executeGit(buildWorktreeAddCommand(deps.repoRoot, worktreeAbs, branch, repo.default_branch));
+      } catch {
+        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        const current = getGoal(db, goal.id);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { ok: false };
+      }
+    }
+    db.prepare(`UPDATE tasks SET worktree_path = ?, branch = ? WHERE id = ?`).run(
+      worktreeRel,
+      branch,
+      task.id,
+    );
+    const knowledge = knowledgePrompt(db, goal.repo_id);
+    const outcome = await runSession(db, deps, {
+      goalId: goal.id,
+      taskId: task.id,
+      role: kind === 'fix' ? 'fix' : kind === 'verify' ? 'verify' : 'implement',
+      factoryId,
+      trigger: kind === 'fix' ? 'resume_fix' : 'start',
+      prompt: `${kind} task ${task.key}: ${task.title}${knowledge ? `\n${knowledge}` : ''}`,
+      cwd: worktreeAbs,
+    });
+    if (outcome.concurrencyBlocked) {
+      db.prepare(`UPDATE tasks SET status = 'todo' WHERE id = ?`).run(task.id);
+      return { ok: false };
+    }
+    if (!outcome.accountOk) {
+      const current = getGoal(db, goal.id);
+      if (current) setGoalStatus(db, current, 'account_mismatch');
+      return { ok: false };
+    }
+    if (outcome.limited) {
+      const current = getGoal(db, goal.id);
+      if (current) setGoalStatus(db, current, 'limit');
+      return { ok: false };
+    }
+    if (outcome.error) {
+      withTransaction(db, () => {
+        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        const current = getGoal(db, goal.id);
+        if (current) setGoalStatus(db, current, 'escalate');
+      });
+      return { ok: false };
+    }
+    const verified = verify(contract.verify_cmd, worktreeAbs);
+    let headOk = false;
+    try {
+      executeGit(['git', '-C', worktreeAbs, 'rev-parse', 'HEAD']);
+      headOk = true;
+    } catch {
+      headOk = false;
+    }
+    if (verified && headOk) {
+      db.prepare(`UPDATE tasks SET status = 'done', finished_at = datetime('now') WHERE id = ?`).run(
+        task.id,
+      );
+      task.status = 'done';
+      continue;
+    }
+    withTransaction(db, () => {
+      db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+      const current = getGoal(db, goal.id);
+      if (current) setGoalStatus(db, current, 'escalate');
+    });
+    return { ok: false };
+  }
+  const remaining = db
+    .prepare(`SELECT COUNT(*) AS c FROM tasks WHERE goal_id = ? AND kind = ? AND status != 'done'`)
+    .get(goal.id, kind) as { c: number };
+  return { ok: remaining.c === 0 };
+}
+
+export function buildPrPayload(
+  db: DatabaseSync,
+  deps: LoopDeps,
+  goal: GoalRow,
+): { ok: boolean; branch: string; title: string; body: string; pushCommand: string[]; prCommand: string[] } {
+  const task = db
+    .prepare(`SELECT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`)
+    .get(goal.id) as { branch: string | null } | undefined;
+  const branch = task?.branch ?? '';
+  const factoryId = goal.factory_id ?? '';
+  const branchCheck = validateBranchForPush(branch, factoryId, goal.id);
+  if (!branchCheck.ok) return { ok: false, branch, title: '', body: '', pushCommand: [], prCommand: [] };
+  const existing = db
+    .prepare(`SELECT COUNT(*) AS c FROM artifacts WHERE goal_id = ? AND kind = 'pr'`)
+    .get(goal.id) as { c: number };
+  if (!checkOnePrPerGoal(existing.c).ok) {
+    return { ok: false, branch, title: '', body: '', pushCommand: [], prCommand: [] };
+  }
+  const repo = db
+    .prepare(`SELECT name, default_branch FROM repos WHERE id = ?`)
+    .get(goal.repo_id) as { name: string; default_branch: string };
+  const title = goal.title;
+  const body = `Goal ${goal.id}: ${goal.title}\nBranch: ${branch}\nBase: ${repo.default_branch}`;
+  const pushCommand = buildPushCommand(branch, 'daemon', deps.repoRoot);
+  const prCommand = buildPrCreateCommand(title, body, repo.default_branch, 'daemon', repo.name);
+  const executeGit = deps.executeGit ?? defaultExecuteGit;
+  try {
+    executeGit(pushCommand);
+    executeGit(prCommand);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'push or pr create failed';
+    insertEvent(db, {
+      actorType: 'daemon',
+      factoryId,
+      goalId: goal.id,
+      kind: 'error',
+      message: `push/pr failed for ${branch}: ${message}`,
+      data: { pushCommand: pushCommand.join(' '), prCommand: prCommand.join(' ') },
+    });
+    return { ok: false, branch, title, body, pushCommand, prCommand };
+  }
+  withTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO artifacts (goal_id, kind, ref, note) VALUES (?, 'branch', ?, ?)`,
+    ).run(goal.id, branch, title);
+    db.prepare(`INSERT INTO artifacts (goal_id, kind, ref, note) VALUES (?, 'pr', ?, ?)`).run(
+      goal.id,
+      `pr:${branch}`,
+      title,
+    );
+    insertEvent(db, {
+      actorType: 'daemon',
+      factoryId,
+      goalId: goal.id,
+      kind: 'push',
+      message: pushCommand.join(' '),
+    });
+    insertEvent(db, {
+      actorType: 'daemon',
+      factoryId,
+      goalId: goal.id,
+      kind: 'pr',
+      message: prCommand.join(' '),
+      data: { title, body, base: repo.default_branch },
+    });
+  });
+  return { ok: true, branch, title, body, pushCommand, prCommand };
+}

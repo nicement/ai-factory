@@ -1,0 +1,591 @@
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import type { DatabaseSync } from 'node:sqlite';
+import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
+import { transition, dependenciesDone, MAX_FIX_ROUNDS } from './machine.ts';
+import type { TransitionResult } from './machine.ts';
+import type { GoalStatus, TaskStatus, SessionRole, RunTrigger } from '../shared/types.ts';
+import { dispatch } from './dispatcher.ts';
+import type { FactoryLoad } from './dispatcher.ts';
+import { collectKnownSecrets } from './redact.ts';
+import { loadOAuthTokenFile } from './launchd.ts';
+import {
+  parseVerifyCommand,
+  VERIFY_TIMEOUT_MS,
+} from './tools.ts';
+import {
+  validatePlanSubmission,
+  normalizePlanTasks,
+  validateBranchForPush,
+  checkOnePrPerGoal,
+  validateReviewSubmission,
+} from './tools.ts';
+import type { PlanSubmissionDraft } from './tools.ts';
+import {
+  ensureFactories,
+  enabledFactoryIds,
+  canStartRunAccountWide,
+  canStartRunInFactory,
+  knowledgePrompt,
+} from './expansion.ts';
+
+export const LATEST_SCHEMA_VERSION = 4;
+export const CURRENT_SDK_VERSION = '0.3.337';
+export const LOOP_NOT_CONFIGURED = 'not_configured';
+export const MAX_GOAL_STEPS = 12;
+export const MAX_TASK_ATTEMPTS = 2;
+export const EVENT_DATA_MAX_BYTES = 4096;
+export const DEFAULT_DAEMON_POLL_MS = 30000;
+
+export interface DaemonOptions {
+  dbPath?: string;
+}
+
+export function resolveDbPath(
+  options: DaemonOptions,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return options.dbPath ?? env['FACTORY_DB_PATH'] ?? 'data/factory.db';
+}
+
+export function ensureUserEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  if (env['USER']) return env;
+  return { ...env, USER: os.userInfo().username };
+}
+
+export function checkSchemaVersion(
+  db: DatabaseSync,
+  expected: number = LATEST_SCHEMA_VERSION,
+): { ok: boolean; version: number } {
+  const version = getSchemaVersion(db);
+  return { ok: version === expected, version };
+}
+
+export function collectDaemonKnownSecrets(
+  env: Record<string, string | undefined> = process.env,
+): Array<{ name: string; value: string }> {
+  const secrets = collectKnownSecrets(env);
+  const tokenFile = env['CLAUDE_CODE_OAUTH_TOKEN_FILE'];
+  if (tokenFile) {
+    const token = loadOAuthTokenFile(tokenFile);
+    if (token) secrets.push({ name: 'CLAUDE_CODE_OAUTH_TOKEN', value: token });
+  }
+  return secrets;
+}
+
+export interface GoalRow {
+  id: number;
+  factory_id: string | null;
+  repo_id: number;
+  title: string;
+  body: string;
+  priority: number;
+  status: GoalStatus;
+  budget_usd: number | null;
+  fix_rounds: number;
+  created_by: number;
+}
+
+export function defaultExecuteGit(argv: string[]): void {
+  execFileSync(argv[0], argv.slice(1), { stdio: 'pipe' });
+}
+
+export function scrubbedVerifyEnv(
+  env: Record<string, string | undefined> = process.env,
+): Record<string, string | undefined> {
+  const out = { ...env };
+  for (const key of Object.keys(out)) {
+    if (key.startsWith('CLAUDE_CODE_OAUTH_TOKEN') || key === 'GH_TOKEN' || key.startsWith('GH_TOKEN_')) {
+      delete out[key];
+    }
+  }
+  return out;
+}
+
+export function runVerifyCommand(
+  cmd: string,
+  cwd: string,
+): { ok: boolean; exitCode: number | null; argv: string[] } {
+  const parsed = parseVerifyCommand(cmd);
+  if (!parsed.ok) {
+    console.log(`verify rejected: ${cmd} (${parsed.reason})`);
+    return { ok: false, exitCode: null, argv: [] };
+  }
+  try {
+    execFileSync(parsed.argv[0], parsed.argv.slice(1), {
+      cwd,
+      stdio: 'pipe',
+      timeout: VERIFY_TIMEOUT_MS,
+      env: scrubbedVerifyEnv(),
+    });
+    console.log(`verify: ${parsed.argv.join(' ')} exit=0`);
+    return { ok: true, exitCode: 0, argv: parsed.argv };
+  } catch (err) {
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? (err as { status: unknown }).status
+        : null;
+    const exitCode = typeof status === 'number' ? status : null;
+    console.log(`verify: ${parsed.argv.join(' ')} exit=${exitCode ?? 'signal/timeout'}`);
+    return { ok: false, exitCode, argv: parsed.argv };
+  }
+}
+
+export function defaultVerify(cmd: string, cwd: string): boolean {
+  return runVerifyCommand(cmd, cwd).ok;
+}
+
+export function buildSessionPrompt(role: string, goal: GoalRow, knowledge: string): string {
+  const base = `${role} goal ${goal.id}: ${goal.title}`;
+  return knowledge ? `${base}\n${knowledge}` : base;
+}
+
+export function insertEvent(
+  db: DatabaseSync,
+  input: {
+    actorType: 'agent' | 'daemon' | 'human';
+    operatorId?: number | null;
+    runId?: number | null;
+    claudeAccountId?: number | null;
+    factoryId?: string | null;
+    goalId?: number | null;
+    taskId?: number | null;
+    kind: string;
+    message: string;
+    data?: unknown;
+  },
+): number {
+  let dataJson: string | null = null;
+  if (input.data !== undefined) {
+    const text = JSON.stringify(input.data);
+    dataJson =
+      text.length > EVENT_DATA_MAX_BYTES
+        ? text.slice(0, EVENT_DATA_MAX_BYTES)
+        : text;
+  }
+  const row = db
+    .prepare(
+      `INSERT INTO events (actor_type, operator_id, run_id, claude_account_id, factory_id, goal_id, task_id, kind, message, data)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.actorType,
+      input.operatorId ?? null,
+      input.runId ?? null,
+      input.claudeAccountId ?? null,
+      input.factoryId ?? null,
+      input.goalId ?? null,
+      input.taskId ?? null,
+      input.kind,
+      input.message,
+      dataJson,
+    );
+  return Number(row.lastInsertRowid);
+}
+
+export function getGoal(db: DatabaseSync, goalId: number): GoalRow | null {
+  const row = db
+    .prepare(
+      `SELECT id, factory_id, repo_id, title, body, priority, status, budget_usd, fix_rounds, created_by
+       FROM goals WHERE id = ?`,
+    )
+    .get(goalId) as GoalRow | undefined;
+  return row ?? null;
+}
+
+export function setGoalStatus(
+  db: DatabaseSync,
+  goal: GoalRow,
+  event: Parameters<typeof transition>[1],
+  opts: { fixRounds?: number; resumeTo?: GoalStatus } = {},
+): TransitionResult {
+  const result = transition(goal.status, event, opts);
+  if (!result.ok) return result;
+  db.prepare(`UPDATE goals SET status = ? WHERE id = ?`).run(result.to, goal.id);
+  insertEvent(db, {
+    actorType: 'daemon',
+    factoryId: goal.factory_id,
+    goalId: goal.id,
+    kind: 'state',
+    message: `${goal.status} -> ${result.to} (${event})`,
+  });
+  return result;
+}
+
+export function dispatchQueuedGoals(db: DatabaseSync): { dispatched: number; skipped: number } {
+  const queued = db
+    .prepare(
+      `SELECT id, repo_id FROM goals WHERE status = 'queued' AND factory_id IS NULL ORDER BY priority DESC, id ASC`,
+    )
+    .all() as Array<{ id: number; repo_id: number }>;
+  let dispatched = 0;
+  let skipped = 0;
+  for (const goal of queued) {
+    const factories = db
+      .prepare(`SELECT id, status, expected_account_id, max_concurrency FROM factories`)
+      .all() as Array<{
+      id: string;
+      status: string;
+      expected_account_id: number;
+      max_concurrency: number;
+    }>;
+    const enabled = new Set(enabledFactoryIds(db));
+    const loads: FactoryLoad[] = factories.map((f) => {
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM goals WHERE factory_id = ? AND status IN (${ACTIVE_GOAL_STATUS_SQL})`,
+        )
+        .get(f.id) as { c: number };
+      return {
+        id: f.id,
+        status: f.status,
+        activeGoals: row.c,
+        maxConcurrency: f.max_concurrency,
+        enabled: enabled.has(f.id),
+      };
+    });
+    const repo = db
+      .prepare(`SELECT owner_factory_id FROM repos WHERE id = ?`)
+      .get(goal.repo_id) as { owner_factory_id: string | null } | undefined;
+    const locked = db
+      .prepare(
+        `SELECT factory_id FROM goals WHERE repo_id = ? AND status IN (${ACTIVE_GOAL_STATUS_SQL}) AND factory_id IS NOT NULL ORDER BY id LIMIT 1`,
+      )
+      .get(goal.repo_id) as { factory_id: string } | undefined;
+    const limitedRow = db
+      .prepare(
+        `SELECT COUNT(*) AS c FROM claude_accounts WHERE limit_status = 'limited' AND id IN (SELECT expected_account_id FROM factories)`,
+      )
+      .get() as { c: number };
+    const picked = dispatch({
+      repoId: goal.repo_id,
+      repoLockedFactoryId: locked?.factory_id ?? null,
+      ownerFactoryId: repo?.owner_factory_id ?? null,
+      accountLimited: limitedRow.c > 0,
+      factories: loads,
+    });
+    const full = getGoal(db, goal.id);
+    if (!full) {
+      skipped += 1;
+      continue;
+    }
+    if (!picked) {
+      skipped += 1;
+      insertEvent(db, {
+        actorType: 'daemon',
+        goalId: goal.id,
+        kind: 'dispatch',
+        message: 'no factory available',
+        data: { repo_id: goal.repo_id },
+      });
+      continue;
+    }
+    db.prepare(`UPDATE goals SET factory_id = ? WHERE id = ?`).run(picked.factoryId, goal.id);
+    const updated = getGoal(db, goal.id);
+    if (updated) setGoalStatus(db, updated, 'dispatch');
+    insertEvent(db, {
+      actorType: 'daemon',
+      factoryId: picked.factoryId,
+      goalId: goal.id,
+      kind: 'dispatch',
+      message: `dispatched to ${picked.factoryId}`,
+      data: { factory_id: picked.factoryId, reason: picked.reason },
+    });
+    dispatched += 1;
+  }
+  return { dispatched, skipped };
+}
+
+export function deriveRetryTarget(
+  db: DatabaseSync,
+  goal: GoalRow,
+  payload: Record<string, unknown>,
+): GoalStatus {
+  const requested = typeof payload['resume_to'] === 'string' ? payload['resume_to'] : null;
+  const resumable: GoalStatus[] = [
+    'queued',
+    'planning',
+    'plan_review',
+    'running',
+    'reviewing',
+    'fixing',
+    'ready_to_merge',
+  ];
+  if (requested && (resumable as string[]).includes(requested)) return requested as GoalStatus;
+  const hasTasks = db
+    .prepare(`SELECT COUNT(*) AS c FROM tasks WHERE goal_id = ?`)
+    .get(goal.id) as { c: number };
+  if (hasTasks.c > 0) return 'running';
+  const plan = db
+    .prepare(`SELECT status FROM plans WHERE goal_id = ? ORDER BY version DESC LIMIT 1`)
+    .get(goal.id) as { status: string } | undefined;
+  if (plan?.status === 'approved') return 'running';
+  if (plan) return 'planning';
+  return 'queued';
+}
+
+export function applyPendingControls(
+  db: DatabaseSync,
+  goalId: number,
+): { paused: boolean; cancelled: boolean } {
+  const goal = getGoal(db, goalId);
+  if (!goal) return { paused: false, cancelled: false };
+  const controls = db
+    .prepare(
+      `SELECT id, action, payload, requested_by FROM controls WHERE goal_id = ? AND applied_at IS NULL ORDER BY id ASC`,
+    )
+    .all(goalId) as Array<{ id: number; action: string; payload: string | null; requested_by: number }>;
+  let paused = goal.status === 'paused';
+  let cancelled = goal.status === 'cancelled';
+  for (const control of controls) {
+    let payload: Record<string, unknown> = {};
+    let payloadError = false;
+    if (control.payload) {
+      const parsed = parseJson<Record<string, unknown>>(control.payload);
+      if (parsed.ok) payload = parsed.value;
+      else payloadError = true;
+    }
+    let result = 'applied';
+    const current = getGoal(db, goalId);
+    if (!current) break;
+    if (payloadError) {
+      result = 'ignored: invalid payload JSON';
+    } else if (control.action === 'pause') {
+      const r = setGoalStatus(db, current, 'pause');
+      if (r.ok) paused = true;
+      else result = 'ignored: cannot pause';
+    } else if (control.action === 'cancel') {
+      const r = setGoalStatus(db, current, 'cancel');
+      if (r.ok) cancelled = true;
+      else result = 'ignored: cannot cancel';
+    } else if (control.action === 'retry') {
+      const resumeTo = deriveRetryTarget(db, current, payload);
+      const check = transition(current.status, 'retry', { resumeTo });
+      if (!check.ok) {
+        result = 'ignored: cannot retry';
+      } else {
+        withTransaction(db, () => {
+          db.prepare(
+            `UPDATE tasks SET status = 'todo', attempts = 0 WHERE goal_id = ? AND status = 'failed'`,
+          ).run(goalId);
+          setGoalStatus(db, current, 'retry', { resumeTo });
+        });
+        result = 'retried';
+      }
+    } else if (control.action === 'resume') {
+      const resumeTo = typeof payload['resume_to'] === 'string' ? (payload['resume_to'] as GoalStatus) : undefined;
+      if (!resumeTo) {
+        result = 'ignored: resume_to missing';
+      } else {
+        const r = setGoalStatus(db, current, 'resume', { resumeTo });
+        if (r.ok) paused = false;
+        else result = 'ignored: cannot resume';
+      }
+    } else if (control.action === 'reassign') {
+      const target = typeof payload['factory_id'] === 'string' ? payload['factory_id'] : null;
+      if (current.status !== 'queued' || !target) {
+        result = 'ignored: reassign only while queued';
+      } else {
+        db.prepare(`UPDATE goals SET factory_id = ? WHERE id = ?`).run(target, goalId);
+        result = 'reassigned';
+      }
+    } else if (control.action === 'reprioritize') {
+      const priority = typeof payload['priority'] === 'number' ? payload['priority'] : null;
+      if (priority === null) result = 'ignored: priority missing';
+      else db.prepare(`UPDATE goals SET priority = ? WHERE id = ?`).run(priority, goalId);
+    } else if (control.action === 'start') {
+      setGoalStatus(db, current, 'start');
+    } else {
+      result = 'noted';
+    }
+    db.prepare(`UPDATE controls SET applied_at = datetime('now'), result = ? WHERE id = ?`).run(
+      result,
+      control.id,
+    );
+    insertEvent(db, {
+      actorType: 'human',
+      operatorId: control.requested_by,
+      goalId,
+      kind: 'human_action',
+      message: `control ${control.action}: ${result}`,
+    });
+  }
+  return { paused, cancelled };
+}
+
+export function applyPendingFactoryControls(db: DatabaseSync): { applied: number } {
+  const controls = db
+    .prepare(
+      `SELECT id, factory_id, action, requested_by FROM controls
+        WHERE factory_id IS NOT NULL AND goal_id IS NULL AND applied_at IS NULL ORDER BY id ASC`,
+    )
+    .all() as Array<{ id: number; factory_id: string; action: string; requested_by: number }>;
+  let applied = 0;
+  for (const control of controls) {
+    let result = 'applied';
+    const factory = db
+      .prepare(`SELECT id, status FROM factories WHERE id = ?`)
+      .get(control.factory_id) as { id: string; status: string } | undefined;
+    if (!factory) {
+      result = 'ignored: factory not found';
+    } else if (control.action === 'pause') {
+      db.prepare(`UPDATE factories SET status = 'paused' WHERE id = ?`).run(control.factory_id);
+    } else if (control.action === 'resume') {
+      db.prepare(`UPDATE factories SET status = 'idle' WHERE id = ?`).run(control.factory_id);
+    } else if (control.action === 'stop') {
+      withTransaction(db, () => {
+        db.prepare(`UPDATE factories SET status = 'paused' WHERE id = ?`).run(control.factory_id);
+        const active = db
+          .prepare(
+            `SELECT id FROM goals WHERE factory_id = ? AND status IN (${ACTIVE_GOAL_STATUS_SQL})`,
+          )
+          .all(control.factory_id) as Array<{ id: number }>;
+        for (const row of active) {
+          const full = getGoal(db, row.id);
+          if (full) setGoalStatus(db, full, 'cancel');
+        }
+      });
+    } else {
+      result = 'noted';
+    }
+    db.prepare(`UPDATE controls SET applied_at = datetime('now'), result = ? WHERE id = ?`).run(
+      result,
+      control.id,
+    );
+    insertEvent(db, {
+      actorType: 'human',
+      operatorId: control.requested_by,
+      factoryId: control.factory_id,
+      kind: 'human_action',
+      message: `factory control ${control.action}: ${result}`,
+    });
+    if (result === 'applied') applied += 1;
+  }
+  return { applied };
+}
+
+export interface ToolCall {
+  name: string;
+  input: unknown;
+}
+
+export function extractToolCalls(message: unknown): ToolCall[] {
+  if (typeof message !== 'object' || message === null) return [];
+  const record = message as Record<string, unknown>;
+  if (record['type'] === 'tool_use' && typeof record['tool_name'] === 'string') {
+    return [{ name: record['tool_name'], input: record['input'] }];
+  }
+  if (record['type'] === 'assistant' && typeof record['tool_name'] === 'string') {
+    return [{ name: record['tool_name'], input: record['input'] }];
+  }
+  if (Array.isArray(record['tool_calls'])) {
+    const out: ToolCall[] = [];
+    for (const call of record['tool_calls']) {
+      if (typeof call === 'object' && call !== null) {
+        const c = call as Record<string, unknown>;
+        if (typeof c['name'] === 'string') out.push({ name: c['name'], input: c['input'] });
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+export function spentTodayUsd(db: DatabaseSync, factoryId: string): number {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(cost_usd), 0) AS s FROM runs WHERE factory_id = ? AND date(started_at) = date('now')`,
+    )
+    .get(factoryId) as { s: number };
+  return row.s;
+}
+
+export function approvePlan(
+  db: DatabaseSync,
+  planId: number,
+  operatorId: number,
+): { ok: boolean; reason?: string } {
+  const plan = db
+    .prepare(`SELECT id, goal_id, body, status FROM plans WHERE id = ?`)
+    .get(planId) as { id: number; goal_id: number; body: string; status: string } | undefined;
+  if (!plan) return { ok: false, reason: 'plan not found' };
+  if (plan.status !== 'proposed') return { ok: false, reason: 'plan not proposed' };
+  const goal = getGoal(db, plan.goal_id);
+  if (!goal) return { ok: false, reason: 'goal not found' };
+  if (goal.status !== 'plan_review') return { ok: false, reason: 'goal not in plan_review' };
+  const parsed = parseJson<PlanSubmissionDraft>(plan.body);
+  if (!parsed.ok) return { ok: false, reason: `plan body is not valid JSON: ${parsed.error}` };
+  const draft = parsed.value;
+  const result = withTransaction(db, () => {
+    db.prepare(
+      `UPDATE plans SET status = 'approved', decided_by = ?, decided_at = datetime('now') WHERE id = ?`,
+    ).run(operatorId, planId);
+    db.prepare(
+      `UPDATE human_requests SET status = 'answered', answer = 'approved', answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
+    ).run(operatorId, planId);
+    const tasks = normalizePlanTasks(draft.tasks ?? []);
+    for (const task of tasks) {
+      db.prepare(
+        `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'todo')`,
+      ).run(
+        plan.goal_id,
+        plan.id,
+        task.key,
+        task.kind,
+        task.title,
+        JSON.stringify(task.contract),
+        JSON.stringify(task.depends_on),
+      );
+    }
+    for (const decision of draft.decisions ?? []) {
+      if (!decision.topic || !decision.choice) continue;
+      db.prepare(
+        `INSERT INTO decisions (goal_id, topic, choice, rationale, source, status) VALUES (?, ?, ?, ?, 'plan', 'active')`,
+      ).run(plan.goal_id, decision.topic, decision.choice, decision.rationale ?? null);
+    }
+    return setGoalStatus(db, goal, 'approve');
+  });
+  insertEvent(db, {
+    actorType: 'human',
+    operatorId,
+    goalId: plan.goal_id,
+    kind: 'plan_approve',
+    message: `plan ${planId} approved`,
+  });
+  return { ok: result.ok, reason: result.reason };
+}
+
+export function rejectPlan(
+  db: DatabaseSync,
+  planId: number,
+  operatorId: number,
+  note: string | null,
+): { ok: boolean; reason?: string } {
+  const plan = db
+    .prepare(`SELECT id, goal_id, body, status FROM plans WHERE id = ?`)
+    .get(planId) as { id: number; goal_id: number; body: string; status: string } | undefined;
+  if (!plan) return { ok: false, reason: 'plan not found' };
+  if (plan.status !== 'proposed') return { ok: false, reason: 'plan not proposed' };
+  const goal = getGoal(db, plan.goal_id);
+  if (!goal) return { ok: false, reason: 'goal not found' };
+  if (goal.status !== 'plan_review') return { ok: false, reason: 'goal not in plan_review' };
+  const result = withTransaction(db, () => {
+    db.prepare(
+      `UPDATE plans SET status = 'rejected', decided_by = ?, decided_note = ?, decided_at = datetime('now') WHERE id = ?`,
+    ).run(operatorId, note, planId);
+    db.prepare(
+      `UPDATE human_requests SET status = 'answered', answer = ?, answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
+    ).run(note ? `rejected: ${note}` : 'rejected', operatorId, planId);
+    return setGoalStatus(db, goal, 'reject');
+  });
+  insertEvent(db, {
+    actorType: 'human',
+    operatorId,
+    goalId: plan.goal_id,
+    kind: 'plan_reject',
+    message: `plan ${planId} rejected`,
+  });
+  return { ok: result.ok, reason: result.reason };
+}
