@@ -3,12 +3,13 @@ set -euo pipefail
 
 DRY_RUN=0
 WITH_TAILSCALE=0
+WITH_SKILLS=0
 FAILURES=0
 REPO_DIR=""
 MANUAL_STEPS=()
 
 print_usage() {
-  printf 'Usage: bash scripts/install.sh [--dry-run] [--with-tailscale] [--help]\n'
+  printf 'Usage: bash scripts/install.sh [--dry-run] [--with-tailscale] [--with-skills] [--help]\n'
   printf '\n'
   printf 'Installs and onboards ai-factory on macOS, one command at a time.\n'
   printf 'Everything already installed is skipped. Nothing is installed twice.\n'
@@ -20,6 +21,9 @@ print_usage() {
   printf '  --with-tailscale  Also set up Tailscale access to the dashboard.\n'
   printf '                    The dashboard stays bound to 127.0.0.1 and is\n'
   printf '                    exposed only inside the tailnet via tailscale serve.\n'
+  printf '  --with-skills     Also install Claude Code skills from skills/.\n'
+  printf '                    Copies each skills/<name>/ except _template into\n'
+  printf '                    ~/.claude/skills/<name>/. See skills/README.md.\n'
   printf '  --help            Print this help.\n'
   printf '\n'
   printf 'Environment:\n'
@@ -70,6 +74,9 @@ while [ $# -gt 0 ]; do
       ;;
     --with-tailscale)
       WITH_TAILSCALE=1
+      ;;
+    --with-skills)
+      WITH_SKILLS=1
       ;;
     --help)
       print_usage
@@ -306,6 +313,61 @@ else
         fi
       fi
     fi
+  fi
+fi
+
+SKILLS_INSTALLED=0
+SKILLS_SKIPPED=0
+SKILLS_PLANNED=0
+
+step 'Claude Code skills (optional, --with-skills only)'
+if [ "$WITH_SKILLS" -eq 0 ]; then
+  skip_msg 'Skill install is off. Run with --with-skills to install skills from skills/.'
+elif [ ! -d "$REPO_DIR/skills" ]; then
+  skip_msg 'No skills directory in the repo. Nothing to install.'
+else
+  SKILLS_TARGET="$HOME/.claude/skills"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] would run: mkdir -p %s\n' "$SKILLS_TARGET"
+  else
+    mkdir -p "$SKILLS_TARGET"
+  fi
+  for skill_dir in "$REPO_DIR/skills"/*/; do
+    [ -d "$skill_dir" ] || continue
+    SKILL_NAME="$(basename "$skill_dir")"
+    if [ "$SKILL_NAME" = "_template" ]; then
+      continue
+    fi
+    if [ ! -f "$skill_dir/SKILL.md" ]; then
+      warn_msg "Skill $SKILL_NAME has no SKILL.md. Skipping it."
+      continue
+    fi
+    SKILL_TARGET="$SKILLS_TARGET/$SKILL_NAME"
+    if [ -f "$SKILL_TARGET/SKILL.md" ] && cmp -s "$skill_dir/SKILL.md" "$SKILL_TARGET/SKILL.md"; then
+      skip_msg "Skill $SKILL_NAME is already installed and identical"
+      SKILLS_SKIPPED=$((SKILLS_SKIPPED + 1))
+      continue
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+      printf '[dry-run] would copy: %s -> %s\n' "$skill_dir" "$SKILL_TARGET"
+      SKILLS_PLANNED=$((SKILLS_PLANNED + 1))
+    else
+      mkdir -p "$SKILL_TARGET"
+      if cp -R "$skill_dir/." "$SKILL_TARGET/" && [ -f "$SKILL_TARGET/SKILL.md" ]; then
+        ok_msg "Skill $SKILL_NAME installed"
+        SKILLS_INSTALLED=$((SKILLS_INSTALLED + 1))
+      else
+        fail_msg "Skill $SKILL_NAME copy failed."
+        FAILURES=1
+      fi
+    fi
+  done
+  if [ "$SKILLS_INSTALLED" -eq 0 ] && [ "$SKILLS_SKIPPED" -eq 0 ] && [ "$SKILLS_PLANNED" -eq 0 ]; then
+    say 'No skills found in skills/ besides the template. Nothing to install.'
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    say "Skills: $SKILLS_PLANNED would be installed or updated, $SKILLS_SKIPPED already up to date."
+  else
+    say "Skills: $SKILLS_INSTALLED installed or updated, $SKILLS_SKIPPED already up to date."
   fi
 fi
 

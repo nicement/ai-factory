@@ -77,6 +77,16 @@ Create the auth key in the Tailscale admin console. The script never prints or s
 
 Manual steps that remain outside the script: approving the device in the Tailscale admin console when approval is required, and installing Tailscale on the other devices (phone, laptop) that will open the dashboard.
 
+### Claude Code skills (optional)
+
+Claude Code skills are user-configurable. Add your own in `skills/<name>/SKILL.md` — start from `skills/_template/SKILL.md` and see `skills/README.md` — then install them with:
+
+```sh
+bash scripts/install.sh --with-skills
+```
+
+The installer copies each `skills/<name>/` directory except `_template` into `~/.claude/skills/<name>/`. A skill only shapes how a role does its work; it never pushes, creates PRs, asks the owner questions, or changes the dashboard binding (127.0.0.1 only).
+
 The script does not install launchd. The non-login auth branch (A/A', B, C, D) is still TBD: before installing launchd, reboot with no one logged in and check which branch works.
 
 Manual install, as a fallback:
