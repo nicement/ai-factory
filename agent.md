@@ -1,35 +1,35 @@
 # AI Factory — agent.md
 
-> 최종 계획서: `docs/ai-factory-plan.md` (직접 구현안, 개정 3)
-> 이 파일은 계획서를 실행 지침으로 줄인 것이다. 계획서와 다르면 계획서가 맞다.
-> 이 파일은 200줄을 넘지 않는다. 자세한 내용은 `docs/agent/`에 있고, 아래에서 링크한다.
+> Final plan: `docs/ai-factory-plan.md` (direct implementation, revision 3; in Korean)
+> This file condenses the plan into execution instructions. If it disagrees with the plan, the plan is right.
+> This file stays under 200 lines. Details live in `docs/agent/`, linked below.
 
-## 이 프로젝트가 뭔가
+## What this project is
 
-- Orca 없이 직접 구현하는 개인용 AI 에이전트 공장. 대시보드 웹 + SQLite + Claude Code 계정.
-- 주인이 대시보드에 목표를 등록하면 데몬이 규칙대로 공장을 고르고, 플래너가 계획을 세우고, 주인이 승인해야 실행한다.
-- 자동 범위는 작업 브랜치 push와 PR 생성까지. merge는 주인이 GitHub에서 직접 한다. 배포는 범위 밖이다.
-- 스택: TypeScript, Node 24 LTS, `@anthropic-ai/claude-agent-sdk` 0.3.337 고정, `node:sqlite`.
-- 계정: 주인 본인의 Claude 계정 하나, 개인 구독 로그인. 다른 사람에게 제공하는 제품이 아니다 (계획서 13장).
+- A personal AI agent factory, implemented directly without Orca. Dashboard web + SQLite + Claude Code account.
+- The owner registers a goal in the dashboard, the daemon picks a factory by its rules, the planner writes a plan, and the owner must approve it before it runs.
+- The automation scope ends at work branch push and PR creation. Merging is done by the owner directly on GitHub. Deployment is out of scope.
+- Stack: TypeScript, Node 24 LTS, `@anthropic-ai/claude-agent-sdk` 0.3.337 pinned, `node:sqlite`.
+- Account: the owner's single Claude account, personal subscription login. This is not a product for other people (plan chapter 13).
 
-## 현재 상태
+## Current status
 
-- M0 사전 확인: 다른 Mac에서 완료. 아이맥은 Apple M4, 24GB 메모리 확인됨.
-- 아이맥 나머지 확인(디스크, macOS/Node 버전, 비로그인 launchd 인증, pmset)은 확인 불가로 남음. launchd 분기는 TBD — 어느 분기(A~D)도 가정하지 않는다.
-- M1 완료, GitHub에 push됨 (2026-12-10, 커밋 e4292346de6362693b84a5b9642dfa3788e4e570).
-  데몬 핵심과 배분·실행 루프, 가짜 SDK 통합 검증을 마쳤다. 자세한 내용은 [docs/agent/m1.md](docs/agent/m1.md).
-- M2 대시보드 MVP 완료, GitHub에 push됨 (2026-12-10, 커밋 cf2b6fef21d8635e6f525c4d46e1d2c69540378a).
-  자세한 내용은 [docs/agent/m2.md](docs/agent/m2.md).
-- M3 질문 줄이기와 운영 완료, GitHub에 push됨 (2026-12-10, 커밋 2ee83db2719f591b28f7578ba4918e762826ed98).
-  자세한 내용은 [docs/agent/m3.md](docs/agent/m3.md).
-- M4 확장 완료, GitHub에 push됨 (2026-12-10, 커밋 473a89d97ec34a75e17681d71ec31c0c4f8033c1).
-  자세한 내용은 [docs/agent/m4.md](docs/agent/m4.md).
-- M5 대시보드 다음 단계 완료, GitHub에 push됨 (2026-12-10, 커밋 d5831051c936328b03f6141c35c488544372d452).
-  자세한 내용은 [docs/agent/m5.md](docs/agent/m5.md).
-- 시범은 공장 1개로 시작한다. 24GB(16GB 이상 분기)라 공장 2개, 계정 전체 동시 실행 2개까지는 갈 수 있고, 공장 2는 설정(`factory2_enabled`)으로 켠다.
-- 남은 것: 실제 SDK 연결, 진짜 PR, 아이맥 설치.
+- M0 pre-checks: done on another Mac. The iMac is Apple M4 with 24GB memory, confirmed.
+- The remaining iMac checks (disk, macOS/Node versions, non-login launchd authentication, pmset) could not be confirmed. The launchd branch is TBD — no branch (A–D) is assumed.
+- M1 complete, pushed to GitHub (2026-12-10, commit e4292346de6362693b84a5b9642dfa3788e4e570).
+  Daemon core, dispatch and execution loop, and integration verification with a fake SDK. Details: [docs/agent/m1.md](docs/agent/m1.md).
+- M2 dashboard MVP complete, pushed to GitHub (2026-12-10, commit cf2b6fef21d8635e6f525c4d46e1d2c69540378a).
+  Details: [docs/agent/m2.md](docs/agent/m2.md).
+- M3 question reduction and operations complete, pushed to GitHub (2026-12-10, commit 2ee83db2719f591b28f7578ba4918e762826ed98).
+  Details: [docs/agent/m3.md](docs/agent/m3.md).
+- M4 expansion complete, pushed to GitHub (2026-12-10, commit 473a89d97ec34a75e17681d71ec31c0c4f8033c1).
+  Details: [docs/agent/m4.md](docs/agent/m4.md).
+- M5 dashboard next stage complete, pushed to GitHub (2026-12-10, commit d5831051c936328b03f6141c35c488544372d452).
+  Details: [docs/agent/m5.md](docs/agent/m5.md).
+- The pilot starts with one factory. With 24GB (the 16GB+ branch), two factories and account-wide concurrency of 2 are possible, and factory 2 is enabled with the `factory2_enabled` setting.
+- Still to do: live SDK connection, a real PR, iMac install.
 
-## 디렉터리 (계획서 3.1)
+## Layout (plan 3.1)
 
 ```text
 app/
@@ -48,52 +48,52 @@ docs/
   agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md
 ```
 
-아이맥 설치 경로는 계획서 3.1을 따른다 (`/Users/Shared/factory/app`, `data/factory.db` 등). 이 워크스페이스는 스캐폴드만 둔다.
+The iMac install paths follow plan 3.1 (`/Users/Shared/factory/app`, `data/factory.db`, and so on). This workspace holds only the scaffold.
 
-## 마일스톤 (계획서 14장)
+## Milestones (plan chapter 14)
 
-- [x] M0 사전 확인 — 다른 Mac에서 완료, 아이맥 확인 반나절 남음
-- [x] M1 데몬 핵심 (4일) — 완료 기준 달성, GitHub push됨. 상세: [docs/agent/m1.md](docs/agent/m1.md)
-- [x] M2 대시보드 MVP (3일) — 통합 개입함, 주의 신호, 계획 검토, run 원문 화면, 목표 목록·등록·상세, 개요 카드, 설정 최소, API, SSE, 운영자 인증. 상세: [docs/agent/m2.md](docs/agent/m2.md)
-- [x] M3 질문 줄이기와 운영 (4일) — decisions, 가정, block, rules, 묶음 처리, 리뷰의 가정 판정, fix 루프, merge 감지, 한도 처리, 재시작 resume, launchd, 백업, 정리, 원문 보관 처리(gz). GitHub push됨. 상세: [docs/agent/m3.md](docs/agent/m3.md)
-- [x] M4 확장 (3일) — 자동 배분 규칙 전체, 공장 2, knowledge 주입, verify 역할. GitHub push됨. 상세: [docs/agent/m4.md](docs/agent/m4.md)
-- [x] M5 대시보드 다음 단계 (5~6일) — 칸반, PR 카드와 merge 준비 배지, diff 미리보기, 부분 수정 후 승인, 가정 판정 덮어쓰기, 묶음 처리, 사용량·한도 화면, 활동 기록, 운영 카드와 버튼, 템플릿·첨부, 규칙·knowledge 화면, 반응형, 원문 수동 정리. GitHub push됨. 상세: [docs/agent/m5.md](docs/agent/m5.md)
+- [x] M0 pre-checks — done on another Mac, half a day of iMac checks remaining
+- [x] M1 daemon core (4 days) — completion criteria met, pushed to GitHub. Details: [docs/agent/m1.md](docs/agent/m1.md)
+- [x] M2 dashboard MVP (3 days) — integrated inbox, attention signals, plan review, run transcript view, goal list/registration/detail, overview cards, minimal settings, API, SSE, operator auth. Details: [docs/agent/m2.md](docs/agent/m2.md)
+- [x] M3 question reduction and operations (4 days) — decisions, assumptions, blocks, rules, batching, assumption verdicts in review, fix loop, merge detection, limit handling, restart resume, launchd, backup, cleanup, transcript archiving (gz). Pushed to GitHub. Details: [docs/agent/m3.md](docs/agent/m3.md)
+- [x] M4 expansion (3 days) — full auto-dispatch rules, factory 2, knowledge injection, verify role. Pushed to GitHub. Details: [docs/agent/m4.md](docs/agent/m4.md)
+- [x] M5 dashboard next stage (5–6 days) — kanban, PR cards and merge-ready badges, diff preview, partial plan edit then approve, assumption verdict overrides, batch handling, usage/limits view, activity log, ops card and buttons, templates/attachments, rules/knowledge screens, responsive layout, manual transcript cleanup. Pushed to GitHub. Details: [docs/agent/m5.md](docs/agent/m5.md)
 
-MVP는 M0~M3, 약 2.5주이다.
+The MVP is M0–M3, about 2.5 weeks.
 
-## 최소 코드로 더 나은 성능
+## Better performance with less code
 
-작게 만드는 것이 곧 빠르게 만드는 것이다. 9개 항목 전문은 [docs/agent/performance.md](docs/agent/performance.md)에 있다.
+Small is fast. The full 9 items are in [docs/agent/performance.md](docs/agent/performance.md).
 
-1. 결정은 데몬이, LLM은 생각만 한다
-2. 의존성은 Agent SDK 하나만. 빌드도, 프레임워크도 없다
-3. 도구는 역할별로 좁게, 프롬프트는 작게
-4. 같은 질문은 두 번 하지 않는다
-5. 비용은 run 몫만 저장한다. 누적값을 합산하면 두 배가 된다
-6. "끝났다"는 말은 믿지 않는다. verify_cmd로 확인한다
-7. SQLite는 작게, 한 곳에서만 만진다
-8. 원문은 저장 전에 가리고, 뜨거운 DB에는 오래 두지 않는다
-9. 모델 선택만으로 성능이 정해지지 않는다
+1. The daemon decides; the LLM only thinks
+2. One dependency only: the Agent SDK. No build, no framework
+3. Narrow tools per role, small prompts
+4. Never ask the same question twice
+5. Store only each run's share of cost. Summing cumulative values doubles it
+6. Do not trust "done". Verify with verify_cmd
+7. Keep SQLite small and touch it in one place only
+8. Redact transcripts before storing, and do not leave them in the hot DB for long
+9. Model choice alone does not determine performance
 
-## 작업 규칙 (요약)
+## Working rules (summary)
 
-전문은 [docs/agent/rules.md](docs/agent/rules.md)에 있다.
+The full text is in [docs/agent/rules.md](docs/agent/rules.md).
 
-- 코드 파일(`app/`과 `test/`의 `.ts`, `001_init.sql`, `app/web/public/index.html`)에는 주석을 남기지 않는다. `//`, `/* */`, `--`, `<!-- -->` 주석 금지. 문자열 안에 있는 `//`는 주석이 아니므로 둔다.
-- 커밋 메시지와 PR 본문에는 AI가 썼다는 표시를 넣지 않는다. "Generated by", "Written by AI", "Co-Authored-By" AI 등 AI 작성 표시 금지.
-- 무인 연속 실행 금지. 목표는 주인이 "시작"을 누르고 계획을 승인해야 실행되고, 끝나면 멈춘다.
-- `bypassPermissions` 금지. 비밀 파일(`.env*`, `*.pem`, `*.key` 등)을 읽지 않는다.
-- 다른 계정으로 넘기지 않는다. 한도에 걸리면 정지하고, 자동 재개는 최대 3회, 그 뒤에는 `waiting_human`이다.
-- `main`/배포 브랜치에 직접 push하지 않는다. merge는 사람이 GitHub에서 직접 한다.
+- No comments in code files (`app/` and `test/` `.ts` files, `001_init.sql`, `app/web/public/index.html`). `//`, `/* */`, `--`, and `<!-- -->` comments are banned. `//` inside a string is not a comment, so it stays.
+- No AI-authorship statement in commit messages or PR bodies. "Generated by", "Written by AI", "Co-Authored-By" an AI, and similar attributions are banned.
+- No unattended continuous execution. A goal runs only after the owner presses "start" and approves the plan, and it stops when it finishes.
+- `bypassPermissions` is banned. Never read secret files (`.env*`, `*.pem`, `*.key`, and so on).
+- Never hand off to another account. On a limit, stop; auto-resume at most 3 times, then `waiting_human`.
+- Never push directly to `main` or a deployment branch. Merging is done by a human directly on GitHub.
 
-## 검증 방법
+## Verification
 
 ```sh
-npm test        # node --test — 상태 머신, 가리기, 루프, 대시보드 테스트
-npm run typecheck  # tsc --noEmit — 타입 검사만, 빌드 없음
-npm run start:web  # node app/web/server.ts — 대시보드 (127.0.0.1:8787)
-npm run start:daemon  # node app/daemon/main.ts — 데몬
+npm test        # node --test — state machine, redaction, loop, and dashboard tests
+npm run typecheck  # tsc --noEmit — type checking only, no build
+npm run start:web  # node app/web/server.ts — dashboard (127.0.0.1:8787)
+npm run start:daemon  # node app/daemon/main.ts — daemon
 ```
 
-- `npm install`은 아이맥에서 한다. SDK 0.3.337이 고정되어 있다.
-- 통합 검증은 연습용 레포에서 "README 한 줄 수정" 목표를 계획 승인부터 PR까지 돌려서 한다. 완료 확인은 화면과 PR로 한다. API 200만으로 완료로 보지 않는다 (계획서 15장).
+- Run `npm install` on the iMac. The SDK 0.3.337 is pinned.
+- Integration verification runs a "one-line README change" goal from plan approval to PR in a practice repo. Completion is confirmed on screen and in the PR. A 200 from the API alone does not count as done (plan chapter 15).
