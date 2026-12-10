@@ -35,6 +35,13 @@ import {
   judgeAssumptions,
   shouldRunBlockBatch,
 } from './questions.ts';
+import {
+  ensureFactories,
+  enabledFactoryIds,
+  canStartRunAccountWide,
+  canStartRunInFactory,
+  knowledgePrompt,
+} from './expansion.ts';
 
 export const LATEST_SCHEMA_VERSION = 1;
 export const CURRENT_SDK_VERSION = '0.3.337';
@@ -188,15 +195,27 @@ export function dispatchQueuedGoals(db: DatabaseSync): { dispatched: number; ski
   let skipped = 0;
   for (const goal of queued) {
     const factories = db
-      .prepare(`SELECT id, status, expected_account_id FROM factories`)
-      .all() as Array<{ id: string; status: string; expected_account_id: number }>;
+      .prepare(`SELECT id, status, expected_account_id, max_concurrency FROM factories`)
+      .all() as Array<{
+      id: string;
+      status: string;
+      expected_account_id: number;
+      max_concurrency: number;
+    }>;
+    const enabled = new Set(enabledFactoryIds(db));
     const loads: FactoryLoad[] = factories.map((f) => {
       const row = db
         .prepare(
           `SELECT COUNT(*) AS c FROM goals WHERE factory_id = ? AND status IN ('planning','plan_review','running','reviewing','fixing')`,
         )
         .get(f.id) as { c: number };
-      return { id: f.id, status: f.status, activeGoals: row.c };
+      return {
+        id: f.id,
+        status: f.status,
+        activeGoals: row.c,
+        maxConcurrency: f.max_concurrency,
+        enabled: enabled.has(f.id),
+      };
     });
     const repo = db
       .prepare(`SELECT owner_factory_id FROM repos WHERE id = ?`)
@@ -371,6 +390,7 @@ export interface RunSessionOutcome {
   accountReason: string;
   costUsd: number | null;
   quotaBlocked: boolean;
+  concurrencyBlocked: boolean;
 }
 
 export async function runSession(
@@ -408,6 +428,7 @@ export async function runSession(
         accountReason: 'ok',
         costUsd: null,
         quotaBlocked: true,
+        concurrencyBlocked: false,
       };
     }
   }
@@ -430,6 +451,29 @@ export async function runSession(
       accountReason: 'ok',
       costUsd: null,
       quotaBlocked: false,
+      concurrencyBlocked: false,
+    };
+  }
+  if (!canStartRunAccountWide(db) || !canStartRunInFactory(db, input.factoryId)) {
+    insertEvent(db, {
+      actorType: 'daemon',
+      factoryId: input.factoryId,
+      goalId: input.goalId,
+      taskId: input.taskId,
+      kind: 'concurrency',
+      message: 'concurrency cap reached, run deferred to next loop',
+    });
+    return {
+      runId: 0,
+      sessionId: null,
+      result: null,
+      toolCalls: [],
+      limited: false,
+      accountOk: true,
+      accountReason: 'ok',
+      costUsd: null,
+      quotaBlocked: false,
+      concurrencyBlocked: true,
     };
   }
   const runId = insertRun(db, {
@@ -480,6 +524,7 @@ export async function runSession(
       accountReason: account.reason,
       costUsd: null,
       quotaBlocked: false,
+      concurrencyBlocked: false,
     };
   }
   const outcome = await drainQuery(handle);
@@ -583,6 +628,7 @@ export async function runSession(
     accountReason: 'ok',
     costUsd: cost.costUsd,
     quotaBlocked: false,
+    concurrencyBlocked: false,
   };
 }
 
@@ -714,14 +760,18 @@ export async function runGoalStep(
       continue;
     }
     if (status === 'planning') {
+      const knowledge = knowledgePrompt(db, goal.repo_id);
       const outcome = await runSession(db, deps, {
         goalId,
         taskId: null,
         role: 'planner',
         factoryId: goal.factory_id ?? '',
         trigger: 'start',
-        prompt: `Plan goal ${goalId}: ${goal.title}`,
+        prompt: `Plan goal ${goalId}: ${goal.title}${knowledge ? `\n${knowledge}` : ''}`,
       });
+      if (outcome.concurrencyBlocked) {
+        return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+      }
       if (!outcome.accountOk) {
         const current = getGoal(db, goalId);
         if (current) setGoalStatus(db, current, 'account_mismatch');
@@ -794,6 +844,10 @@ export async function runGoalStep(
         return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
       }
       if (status === 'running') {
+        const verifiedStage = await runTaskStage(db, deps, goal, 'verify');
+        if (!verifiedStage.ok) {
+          return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+        }
         const pr = buildPrPayload(db, deps, goal);
         if (!pr.ok) {
           const current = getGoal(db, goalId);
@@ -810,14 +864,18 @@ export async function runGoalStep(
       continue;
     }
     if (status === 'reviewing') {
+      const knowledge = knowledgePrompt(db, goal.repo_id);
       const outcome = await runSession(db, deps, {
         goalId,
         taskId: null,
         role: 'review',
         factoryId: goal.factory_id ?? '',
         trigger: 'start',
-        prompt: `Review goal ${goalId}: ${goal.title}`,
+        prompt: `Review goal ${goalId}: ${goal.title}${knowledge ? `\n${knowledge}` : ''}`,
       });
+      if (outcome.concurrencyBlocked) {
+        return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+      }
       if (!outcome.accountOk) {
         const current = getGoal(db, goalId);
         if (current) setGoalStatus(db, current, 'account_mismatch');
@@ -877,7 +935,7 @@ export async function runTaskStage(
   db: DatabaseSync,
   deps: LoopDeps,
   goal: GoalRow,
-  kind: 'implement' | 'fix',
+  kind: 'implement' | 'fix' | 'verify',
 ): Promise<TaskStageResult> {
   const tasks = db
     .prepare(
@@ -922,35 +980,57 @@ export async function runTaskStage(
       task.id,
     );
     const factoryId = goal.factory_id ?? '';
-    const branch = branchName(factoryId, goal.id, task.key);
-    const worktreeRel = worktreePath(factoryId, goal.id, task.id);
+    let branch = branchName(factoryId, goal.id, task.key);
+    let worktreeRel = worktreePath(factoryId, goal.id, task.id);
+    if (kind === 'verify') {
+      const impl = db
+        .prepare(
+          `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+        )
+        .get(goal.id) as { branch: string; worktree_path: string } | undefined;
+      if (!impl) {
+        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        const current = getGoal(db, goal.id);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { ok: false };
+      }
+      branch = impl.branch;
+      worktreeRel = impl.worktree_path;
+    }
     const worktreeAbs = path.join(deps.workRoot, worktreeRel);
     const repo = db
       .prepare(`SELECT default_branch FROM repos WHERE id = ?`)
       .get(goal.repo_id) as { default_branch: string };
-    try {
-      executeGit(buildFetchCommand(deps.repoRoot));
-      executeGit(buildWorktreeAddCommand(deps.repoRoot, worktreeAbs, branch, repo.default_branch));
-    } catch {
-      db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
-      const current = getGoal(db, goal.id);
-      if (current) setGoalStatus(db, current, 'escalate');
-      return { ok: false };
+    if (kind !== 'verify') {
+      try {
+        executeGit(buildFetchCommand(deps.repoRoot));
+        executeGit(buildWorktreeAddCommand(deps.repoRoot, worktreeAbs, branch, repo.default_branch));
+      } catch {
+        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        const current = getGoal(db, goal.id);
+        if (current) setGoalStatus(db, current, 'escalate');
+        return { ok: false };
+      }
     }
     db.prepare(`UPDATE tasks SET worktree_path = ?, branch = ? WHERE id = ?`).run(
       worktreeRel,
       branch,
       task.id,
     );
+    const knowledge = knowledgePrompt(db, goal.repo_id);
     const outcome = await runSession(db, deps, {
       goalId: goal.id,
       taskId: task.id,
-      role: kind === 'fix' ? 'fix' : 'implement',
+      role: kind === 'fix' ? 'fix' : kind === 'verify' ? 'verify' : 'implement',
       factoryId,
       trigger: kind === 'fix' ? 'resume_fix' : 'start',
-      prompt: `${kind} task ${task.key}: ${task.title}`,
+      prompt: `${kind} task ${task.key}: ${task.title}${knowledge ? `\n${knowledge}` : ''}`,
       cwd: worktreeAbs,
     });
+    if (outcome.concurrencyBlocked) {
+      db.prepare(`UPDATE tasks SET status = 'todo' WHERE id = ?`).run(task.id);
+      return { ok: false };
+    }
     if (!outcome.accountOk) {
       const current = getGoal(db, goal.id);
       if (current) setGoalStatus(db, current, 'account_mismatch');
@@ -1320,6 +1400,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
   };
   await resumeInterrupted(db, deps);
   await probeLimitedGoals(db, deps);
+  ensureFactories(db, deps.expectedAccount.claudeAccountId);
   const dispatchResult = dispatchQueuedGoals(db);
   summary.dispatched = dispatchResult.dispatched;
   summary.skipped = dispatchResult.skipped;

@@ -167,7 +167,8 @@ function overviewHtml(o) {
     '<div class="card"><div class="num">' + esc(a.total) + '</div><div>처리할 일</div>' +
     '<div class="muted">계획 승인 ' + esc(a.plan_approval) + ' · 질문 ' + esc(a.question) + ' · 막힘 ' + esc(a.block) + ' · merge 준비 ' + esc(a.merge_ready) + ' · 경고 ' + esc(a.warning) + ' · knowledge ' + esc(a.knowledge) + '</div></div>' +
     '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div>가장 오래 기다린 요청</div></div>' +
-    '<div class="card"><div class="num">' + esc(o.factories.length) + '</div><div>공장</div></div></div>' +
+    '<div class="card"><div class="num">' + esc(o.factories.length) + '</div><div>공장</div></div>' +
+    '<div class="card"><div class="num">' + esc(o.account.active_runs) + ' / ' + esc(o.account.max_concurrency) + '</div><div>계정 동시 실행</div><div class="muted">공장 2 ' + (o.account.factory2_enabled ? '켜짐' : '꺼짐') + '</div></div></div>' +
     '<section><h2>공장</h2><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + factoryRows + '</table></section>' +
     '<section><h2>계정</h2><table><tr><th>이름</th><th>한도</th><th>로그인 만료</th><th>오늘 run</th></tr>' + accountRows + '</table></section>' +
     '<section><h2>목표 상태</h2><table><tr><th>상태</th><th>개수</th></tr>' + statusRows + '</table></section>';

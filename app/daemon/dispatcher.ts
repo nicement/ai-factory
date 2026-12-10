@@ -1,19 +1,15 @@
 export interface FactoryLoad {
   id: string;
-
   status: string;
-
   activeGoals: number;
+  maxConcurrency: number;
+  enabled: boolean;
 }
 
 export interface DispatchInput {
-
   repoId: number;
-
   repoLockedFactoryId: string | null;
-
   ownerFactoryId: string | null;
-
   accountLimited: boolean;
   factories: FactoryLoad[];
 }
@@ -30,7 +26,8 @@ export function dispatch(input: DispatchInput): DispatchResult | null {
   const usable = (id: string | null): FactoryLoad | null => {
     if (!id) return null;
     const f = byId.get(id);
-    if (!f || f.status === 'paused' || f.status === 'offline') return null;
+    if (!f || !f.enabled) return null;
+    if (f.status === 'paused' || f.status === 'offline' || f.status === 'limited') return null;
     return f;
   };
 
@@ -41,7 +38,12 @@ export function dispatch(input: DispatchInput): DispatchResult | null {
   if (owner) return { factoryId: owner.id, reason: 'owner_factory' };
 
   const candidates = input.factories
-    .filter((f) => f.status !== 'running' && f.status !== 'paused')
+    .filter(
+      (f) =>
+        f.enabled &&
+        (f.status === 'idle' || f.status === 'running') &&
+        f.activeGoals < (f.maxConcurrency ?? 1),
+    )
     .sort((a, b) => a.activeGoals - b.activeGoals || (a.id < b.id ? -1 : 1));
 
   const pick = candidates[0];

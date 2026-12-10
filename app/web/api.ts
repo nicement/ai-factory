@@ -10,6 +10,12 @@ import { validatePlanSubmission } from '../daemon/tools.ts';
 import type { PlanSubmissionDraft } from '../daemon/tools.ts';
 import type { GoalStatus } from '../shared/types.ts';
 import { readArchivedRun, transcriptQuota } from '../daemon/archive.ts';
+import {
+  accountMaxConcurrency,
+  countActiveRuns,
+  enabledFactoryIds,
+  isFactory2Enabled,
+} from '../daemon/expansion.ts';
 
 export interface ApiResult {
   status: number;
@@ -127,6 +133,11 @@ export function getAttention(db: DatabaseSync): {
 export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResult {
   const attention = getAttention(db);
   const quota = transcriptsDir ? transcriptQuota(db, transcriptsDir) : null;
+  const account = {
+    max_concurrency: accountMaxConcurrency(db),
+    active_runs: countActiveRuns(db),
+    factory2_enabled: isFactory2Enabled(db),
+  };
   const factories = db
     .prepare(
       `SELECT f.id, f.label, f.status, f.max_concurrency, f.daily_budget_usd, f.heartbeat_at,
@@ -163,6 +174,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
     attention,
     oldest_open_minutes: oldestMinutes,
     transcript_quota: quota,
+    account,
     factories,
     accounts,
     goals_by_status: goalsByStatus,
@@ -287,17 +299,20 @@ export function listInbox(
 }
 
 export function listFactories(db: DatabaseSync): ApiResult {
+  const enabled = new Set(enabledFactoryIds(db));
   const rows = db
     .prepare(
       `SELECT f.id, f.label, f.status, f.max_concurrency, f.daily_budget_usd, f.heartbeat_at,
               f.expected_account_id,
               (SELECT COUNT(*) FROM goals g WHERE g.factory_id = f.id
                 AND g.status IN ('planning','plan_review','running','reviewing','fixing')) AS active_goals,
+              (SELECT COUNT(*) FROM runs r WHERE r.factory_id = f.id AND r.ended_at IS NULL) AS active_runs,
               (SELECT COALESCE(SUM(cost_usd), 0) FROM runs r WHERE r.factory_id = f.id
                 AND date(r.started_at) = date('now')) AS today_cost_usd
          FROM factories f ORDER BY f.id`,
     )
-    .all();
+    .all() as Array<Record<string, unknown>>;
+  for (const row of rows) row['enabled'] = enabled.has(String(row['id']));
   return ok({ factories: rows });
 }
 

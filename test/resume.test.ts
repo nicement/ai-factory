@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, applyMigration } from '../app/shared/db.ts';
-import { insertRun } from '../app/daemon/sessions.ts';
+import { insertRun, finishRun, computeRunCost } from '../app/daemon/sessions.ts';
 import {
   resumeInterrupted,
   probeLimitedGoals,
@@ -197,6 +197,13 @@ test('막힘 묶음 처리: 규칙으로 안 풀리는 오래된 막힘은 플�
     db.prepare(
       `INSERT INTO blocks (task_id, goal_id, topic, detail, run_id, created_at) VALUES (?, 1, 'public_api', 'API를 바꿔야 한다', ?, '2020-01-01 00:00:00')`,
     ).run(taskId, runId);
+    finishRun(db, runId, {
+      sessionId: null,
+      claudeAccountId: 1,
+      accountVerified: true,
+      cost: computeRunCost(null, null),
+      result: null,
+    });
     const prompts: string[] = [];
     const result = await drainBlocks(db, makeDeps(prompts), 1, Date.parse('2020-01-01T00:11:00Z'));
     assert.deepEqual(result, { resolved: 0, batched: true });
