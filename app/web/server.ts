@@ -9,17 +9,30 @@ import { LATEST_SCHEMA_VERSION } from '../daemon/main.ts';
 import {
   checkWriteAuth,
   findOperatorByLogin,
-  hashToken,
+  loginAllowed,
   newCsrfToken,
   operatorCookieHeader,
+  operatorFromRequest,
   csrfCookieHeader,
+  recordLoginFailure,
+  resetLoginAttempts,
   setOperatorToken,
   parseCookies,
+  validCsrfPair,
+  verifyOperatorToken,
+  OPERATOR_TOKEN_MIN_LENGTH,
   CSRF_COOKIE,
   OPERATOR_COOKIE,
 } from './auth.ts';
 import { handleStream } from './sse.ts';
 import * as api from './api.ts';
+
+export const SECURITY_HEADERS: Record<string, string> = {
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+};
 
 export const DEFAULT_WEB_PORT = 8787;
 export const DEFAULT_WEB_HOST = '127.0.0.1';
@@ -87,8 +100,13 @@ export function bootstrapOperatorToken(
 ): boolean {
   const token = env['FACTORY_OPERATOR_TOKEN'];
   if (!token) return false;
+  if (token.length < OPERATOR_TOKEN_MIN_LENGTH) {
+    throw new Error(
+      `FACTORY_OPERATOR_TOKEN must be at least ${OPERATOR_TOKEN_MIN_LENGTH} characters`,
+    );
+  }
   const operator = findOperatorByLogin(db, 'owner');
-  if (!operator || operator.token_hash) return false;
+  if (!operator || (operator.token_hash && operator.token_salt)) return false;
   setOperatorToken(db, operator.id, token);
   return true;
 }
@@ -130,6 +148,7 @@ export function sendJson(res: ServerResponse, result: api.ApiResult): void {
   res.writeHead(result.status, {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body, 'utf-8'),
+    ...SECURITY_HEADERS,
   });
   res.end(body);
 }
@@ -163,8 +182,8 @@ export function createWebServer(
   return http.createServer((req, res) => {
     void handleRequest(db, req, res, indexHtml, webDirs).catch((err: unknown) => {
       if (res.writableEnded) return;
-      const message = err instanceof Error ? err.message : 'internal error';
-      sendJson(res, { status: 500, body: { error: message } });
+      console.error(err instanceof Error ? (err.stack ?? err.message) : err);
+      sendJson(res, { status: 500, body: { error: 'internal error' } });
     });
   });
 }
@@ -187,6 +206,7 @@ async function handleRequest(
     const headers: Record<string, string> = {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Length': String(Buffer.byteLength(indexHtml, 'utf-8')),
+      ...SECURITY_HEADERS,
     };
     if (!cookies[CSRF_COOKIE]) {
       headers['Set-Cookie'] = csrfCookieHeader(newCsrfToken());
@@ -205,6 +225,14 @@ async function handleRequest(
     return;
   }
   if (method === 'GET' && segments[1] === 'stream') {
+    const reader = operatorFromRequest(db, req.headers as Record<string, string | string[] | undefined>);
+    if (!reader) {
+      sendJson(res, { status: 401, body: { error: 'operator login required' } });
+      return;
+    }
+    res.setHeader('X-Frame-Options', SECURITY_HEADERS['X-Frame-Options'] as string);
+    res.setHeader('Content-Security-Policy', SECURITY_HEADERS['Content-Security-Policy'] as string);
+    res.setHeader('X-Content-Type-Options', SECURITY_HEADERS['X-Content-Type-Options'] as string);
     const after = Number.parseInt(query['after'] ?? '0', 10);
     const stop = handleStream(db, res, Number.isFinite(after) ? after : 0);
     req.on('close', stop);
@@ -230,20 +258,31 @@ async function handleRequest(
       sendJson(res, { status: 400, body: { error: 'login and token are required' } });
       return;
     }
-    const operator = findOperatorByLogin(db, login);
-    if (!operator || !operator.token_hash || operator.token_hash !== hashToken(token)) {
+    const ip = req.socket.remoteAddress ?? '';
+    if (!loginAllowed(login, ip)) {
+      sendJson(res, { status: 429, body: { error: 'too many login attempts' } });
+      return;
+    }
+    if (!verifyOperatorToken(db, login, token)) {
+      recordLoginFailure(login, ip);
       sendJson(res, { status: 401, body: { error: 'invalid login' } });
       return;
     }
+    resetLoginAttempts(login, ip);
+    const operator = findOperatorByLogin(db, login);
     const csrf = newCsrfToken();
     res.setHeader('Set-Cookie', [operatorCookieHeader(token), csrfCookieHeader(csrf)]);
     sendJson(res, {
       status: 200,
-      body: { operator_id: operator.id, login: operator.login, role: operator.role },
+      body: { operator_id: operator?.id, login: operator?.login, role: operator?.role },
     });
     return;
   }
   if (method === 'POST' && segments[1] === 'auth' && segments[2] === 'logout') {
+    if (!validCsrfPair(req.headers as Record<string, string | string[] | undefined>)) {
+      sendJson(res, { status: 403, body: { error: 'csrf token required' } });
+      return;
+    }
     res.setHeader('Set-Cookie', [
       `${OPERATOR_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
       `${CSRF_COOKIE}=; SameSite=Strict; Path=/; Max-Age=0`,
@@ -252,13 +291,29 @@ async function handleRequest(
     return;
   }
   if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
-    const auth = checkWriteAuth(db, req.headers as Record<string, string | string[] | undefined>);
+    const ownerOnly =
+      segments[1] === 'settings' ||
+      segments[1] === 'operators' ||
+      segments[1] === 'transcripts' ||
+      (segments[1] === 'ops' && segments[2] === 'backup');
+    const auth = checkWriteAuth(
+      db,
+      req.headers as Record<string, string | string[] | undefined>,
+      ownerOnly,
+    );
     if (!auth.ok) {
       sendJson(res, { status: auth.status, body: { error: auth.message } });
       return;
     }
     sendJson(res, await routeWrite(db, method, segments, query, parsedBody, auth.operatorId, dirs));
     return;
+  }
+  if (method === 'GET') {
+    const reader = operatorFromRequest(db, req.headers as Record<string, string | string[] | undefined>);
+    if (!reader) {
+      sendJson(res, { status: 401, body: { error: 'operator login required' } });
+      return;
+    }
   }
   sendJson(res, routeRead(db, method, segments, query, dirs));
 }
@@ -492,6 +547,11 @@ async function routeWrite(
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid repo id' } };
     return api.patchRepo(db, id, body, operatorId);
+  }
+  if (segments[1] === 'operators' && method === 'POST' && segments.length === 4 && segments[3] === 'token') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid operator id' } };
+    return api.rotateOperatorToken(db, id, operatorId);
   }
   if (segments[1] === 'operators' && method === 'POST' && segments.length === 2) {
     return api.createOperator(db, body, operatorId);

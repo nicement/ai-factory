@@ -8,11 +8,13 @@ import {
   backupDatabase,
   pruneBackups,
   buildRsyncCommand,
-  buildTranscriptBackupPlan,
   BACKUP_EXCLUSIONS,
   BACKUP_KEEP_DAYS,
 } from '../app/daemon/backup.ts';
-import { launchdPlist, loadOAuthTokenFile, validateBranch } from '../app/daemon/launchd.ts';
+import { launchdPlist, loadOAuthTokenFile, validateBranch, escapeXml } from '../app/daemon/launchd.ts';
+import { purgeTranscripts, attachmentPath } from '../app/daemon/ops.ts';
+import { readArchivedRun } from '../app/daemon/archive.ts';
+import { insertRun } from '../app/daemon/sessions.ts';
 
 const MIGRATION = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -55,18 +57,83 @@ test('백업: VACUUM INTO로 날짜 파일을 만들고 14일이 지난 파일�
   }
 });
 
-test('원문 백업: rsync 증분 명령이고 ~/.claude는 제외한다', () => {
+test('transcript backup: rsync command carries the exclusions as --exclude flags', () => {
   assert.deepEqual(buildRsyncCommand('data/transcripts', '/Volumes/backup/transcripts'), [
     'rsync',
     '-a',
+    '--exclude',
+    '.claude/projects',
+    '--exclude',
+    '.claude/.credentials.json',
+    '--exclude',
+    '/private/tmp/claude-*',
     'data/transcripts/',
     '/Volumes/backup/transcripts/',
   ]);
-  const plan = buildTranscriptBackupPlan('data/transcripts', '/Volumes/backup/transcripts');
-  assert.equal(plan.command[0], 'rsync');
   assert.ok(BACKUP_EXCLUSIONS.includes('.claude/projects'));
   assert.ok(BACKUP_EXCLUSIONS.includes('.claude/.credentials.json'));
-  assert.ok(plan.exclusions.includes('.claude/.credentials.json'));
+  assert.ok(BACKUP_EXCLUSIONS.includes('/private/tmp/claude-*'));
+  assert.equal(BACKUP_EXCLUSIONS.includes('claude-tmp'), false);
+  const argv = buildRsyncCommand('data/transcripts', '/Volumes/backup/transcripts');
+  assert.ok(argv.includes('--exclude'));
+  assert.ok(argv.includes('.claude/.credentials.json'));
+  assert.ok(argv.includes('/private/tmp/claude-*'));
+});
+
+test('backup dir and DB file are created with 0700/0600 permissions', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-perm-test-'));
+  try {
+    const dbPath = path.join(dir, 'test.db');
+    const db = openDatabase(dbPath);
+    try {
+      applyMigration(db, 1, MIGRATION);
+      assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
+      const backupsDir = path.join(dir, 'backups');
+      backupDatabase(db, backupsDir, new Date('2026-12-10T03:00:00Z'));
+      assert.equal(fs.statSync(backupsDir).mode & 0o777, 0o700);
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('path escape: a DB transcript_path outside the dir is neither read nor deleted', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-escape-test-'));
+  const transcriptsDir = path.join(dir, 'transcripts');
+  fs.mkdirSync(transcriptsDir, { recursive: true });
+  const outside = path.join(dir, 'secret.txt');
+  fs.writeFileSync(outside, 'do not touch');
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
+    db.prepare(`INSERT INTO claude_accounts (id, account_key, display_name) VALUES (1, 'k', 'hk')`).run();
+    db.prepare(`INSERT INTO factories (id, label, expected_account_id) VALUES ('f1', 'f1', 1)`).run();
+    db.prepare(`INSERT INTO repos (id, name) VALUES (1, 'nicement/ai-factory')`).run();
+    db.prepare(`INSERT INTO goals (id, repo_id, title, body, created_by) VALUES (1, 1, 't', 'b', 1)`).run();
+    const runId = insertRun(db, {
+      goalId: 1,
+      taskId: null,
+      role: 'implement',
+      factoryId: 'f1',
+      trigger: 'start',
+    });
+    db.prepare(
+      `UPDATE runs SET transcript_state = 'archived', transcript_path = '../secret.txt', archived_at = '2020-01-01 00:00:00' WHERE id = ?`,
+    ).run(runId);
+    assert.deepEqual(readArchivedRun(db, runId, transcriptsDir), { ok: false, reason: 'path_escape' });
+    const purged = purgeTranscripts(db, transcriptsDir, '2026-01-01 00:00:00');
+    assert.equal(purged.filesDeleted, 0);
+    assert.equal(fs.existsSync(outside), true);
+    assert.equal(fs.readFileSync(outside, 'utf-8'), 'do not touch');
+    assert.throws(() => attachmentPath(dir, 1, '../../secret.txt'), /not safe/);
+    assert.equal(attachmentPath(dir, 1, 'notes.txt'), path.join(dir, '1', 'notes.txt'));
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('launchd: 분기마다 plist 종류와 인증 방식이 다르다', () => {
@@ -88,6 +155,14 @@ test('launchd: 분기마다 plist 종류와 인증 방식이 다르다', () => {
   assert.ok(c.plist.includes('CLAUDE_CODE_OAUTH_TOKEN_FILE'));
   assert.ok(c.notes.some((n) => n.includes('0600')));
   assert.equal(validateBranch("A'"), "A'");
+});
+
+test('launchd: XML special characters in plist values are escaped', () => {
+  const base = { appPath: '/Users/Shared/factory', dbPath: '/Users/Shared/factory/data/factory.db' };
+  assert.equal(escapeXml('a & b <c> "d"'), 'a &amp; b &lt;c&gt; &quot;d&quot;');
+  const result = launchdPlist('A', { ...base, label: 'a & b <c>' });
+  assert.ok(result.plist.includes('a &amp; b &lt;c&gt;'));
+  assert.equal(result.plist.includes('a & b <c>'), false);
 });
 
 test('launchd C: 토큰 파일은 0600이 아니면 읽지 않는다', () => {

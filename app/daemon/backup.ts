@@ -6,7 +6,7 @@ export const BACKUP_KEEP_DAYS = 14;
 export const BACKUP_EXCLUSIONS: readonly string[] = [
   '.claude/projects',
   '.claude/.credentials.json',
-  'claude-tmp',
+  '/private/tmp/claude-*',
 ];
 
 export function backupFileName(now: Date = new Date()): string {
@@ -25,7 +25,7 @@ export function backupDatabase(
   backupsDir: string,
   now: Date = new Date(),
 ): { ok: boolean; path: string } {
-  fs.mkdirSync(backupsDir, { recursive: true });
+  fs.mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
   const file = backupFileName(now);
   const absPath = path.join(backupsDir, file);
   db.exec(buildVacuumIntoSql(absPath));
@@ -55,12 +55,8 @@ export function pruneBackups(
 export function buildRsyncCommand(sourceDir: string, destDir: string): string[] {
   const source = sourceDir.endsWith('/') ? sourceDir : `${sourceDir}/`;
   const dest = destDir.endsWith('/') ? destDir : `${destDir}/`;
-  return ['rsync', '-a', source, dest];
+  const excludes: string[] = [];
+  for (const pattern of BACKUP_EXCLUSIONS) excludes.push('--exclude', pattern);
+  return ['rsync', '-a', ...excludes, source, dest];
 }
 
-export function buildTranscriptBackupPlan(
-  transcriptsDir: string,
-  destDir: string,
-): { command: string[]; exclusions: readonly string[] } {
-  return { command: buildRsyncCommand(transcriptsDir, destDir), exclusions: BACKUP_EXCLUSIONS };
-}

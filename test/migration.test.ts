@@ -74,3 +74,29 @@ test('마이그레이션은 한 번만 적용한다. 두 번째 적용은 실패
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('003 마이그레이션이 v2 DB에 적용되고 operators에 salt·설정 시각 컬럼이 생긴다', () => {
+  const SQL2 = fs.readFileSync(
+    new URL('../app/shared/schema/migrations/002_init.sql', import.meta.url),
+    'utf-8',
+  );
+  const SQL3 = fs.readFileSync(
+    new URL('../app/shared/schema/migrations/003_init.sql', import.meta.url),
+    'utf-8',
+  );
+  const { db, dir } = tempDb();
+  try {
+    applyMigration(db, 1, SQL);
+    applyMigration(db, 2, SQL2);
+    assert.equal(getSchemaVersion(db), 2);
+    applyMigration(db, 3, SQL3);
+    assert.equal(getSchemaVersion(db), 3);
+    const cols = db.prepare('PRAGMA table_info(operators)').all() as Array<{ name: string }>;
+    const names = cols.map((c) => c.name);
+    assert.ok(names.includes('token_salt'));
+    assert.ok(names.includes('token_set_at'));
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

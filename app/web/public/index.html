@@ -26,6 +26,7 @@ button.primary { background: #222; color: #fff; border: 1px solid #222; border-r
 button.danger { background: #fff; color: #c0392b; border: 1px solid #c0392b; border-radius: 4px; }
 .old30 { background: #fff3e0; }
 .old120 { background: #ffebee; }
+.expiry-warn { color: #c0392b; font-weight: 700; }
 .flash { animation: flash 3s; }
 @keyframes flash { from { background: #fff9c4; } to { background: #fff; } }
 .muted { color: #777; font-size: 13px; }
@@ -86,6 +87,26 @@ function cookie(name) {
   }
   return '';
 }
+function daysUntil(value) {
+  if (!value) return null;
+  const t = Date.parse(String(value).includes('T') ? value : String(value).replace(' ', 'T') + 'Z');
+  if (Number.isNaN(t)) return null;
+  return Math.floor((t - Date.now()) / 86400000);
+}
+function expiryCell(value, days) {
+  const d = days === undefined || days === null ? daysUntil(value) : days;
+  const text = esc(value);
+  if (d === null) return text;
+  if (d < 0) return '<span class="expiry-warn">' + text + ' (만료됨)</span>';
+  if (d < 7) return '<span class="expiry-warn">' + text + ' (' + d + '일 남음)</span>';
+  return text + ' (' + d + '일 남음)';
+}
+function tokenExpiryCell(days) {
+  if (days === null || days === undefined) return '<span class="muted">미설정</span>';
+  if (days < 0) return '<span class="expiry-warn">만료됨</span>';
+  if (days < 7) return '<span class="expiry-warn">' + days + '일 남음</span>';
+  return days + '일 남음';
+}
 function ageMinutes(createdAt) {
   const t = Date.parse(createdAt.replace(' ', 'T') + 'Z');
   if (Number.isNaN(t)) return 0;
@@ -102,7 +123,7 @@ async function api(path, options) {
   opts.headers = opts.headers || {};
   if (opts.body !== undefined) opts.headers['Content-Type'] = 'application/json';
   const csrf = cookie('factory_csrf');
-  if (csrf && (opts.method === 'POST' || opts.method === 'PATCH')) opts.headers['x-csrf-token'] = csrf;
+  if (csrf && (opts.method === 'POST' || opts.method === 'PATCH' || opts.method === 'DELETE')) opts.headers['x-csrf-token'] = csrf;
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
@@ -143,7 +164,7 @@ async function refreshAttention() {
   drawFaviconDot();
 }
 function loginForm() {
-  return '<section><h1>로그인</h1><p class="muted">쓰기 작업에는 운영자 토큰이 필요합니다. 읽기 화면은 로그인 없이 볼 수 있습니다.</p>' +
+  return '<section><h1>로그인</h1><p class="muted">대시보드 모든 화면에 로그인이 필요합니다. 운영자 토큰을 입력하세요.</p>' +
     '<input id="login-id" placeholder="login" value="owner"> ' +
     '<input id="login-token" type="password" placeholder="operator token"> ' +
     '<button class="primary" id="login-btn">로그인</button> <span id="login-msg" class="muted"></span></section>';
@@ -172,7 +193,7 @@ function overviewHtml(o) {
     esc(f.heartbeat_at) + '</td></tr>').join('');
   const accountRows = o.accounts.map(c =>
     '<tr><td>' + esc(c.display_name) + '</td><td>' + esc(c.limit_status) + '</td><td>' +
-    esc(c.login_expires_at) + '</td><td>' + esc(c.runs_today) + '</td></tr>').join('');
+    expiryCell(c.login_expires_at, c.login_expires_in_days) + '</td><td>' + esc(c.runs_today) + '</td></tr>').join('');
   const statusRows = Object.entries(o.goals_by_status).map(([s, c]) =>
     '<tr><td>' + esc(s) + '</td><td>' + esc(c) + '</td></tr>').join('');
   return '<div class="cards">' +
@@ -307,7 +328,7 @@ function runHtml(run, messages) {
 }
 function accountsHtml(accounts) {
   const rows = accounts.map(a =>
-    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.email) + '</td><td>' + esc(a.org_name) + '</td><td>' + esc(a.subscription_type) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.login_expires_at) + '</td><td>' + esc(a.runs) + '</td><td>$' + esc(a.cost_usd) + '</td></tr>').join('');
+    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.email) + '</td><td>' + esc(a.org_name) + '</td><td>' + esc(a.subscription_type) + '</td><td>' + esc(a.limit_status) + '</td><td>' + expiryCell(a.login_expires_at, a.login_expires_in_days) + '</td><td>' + esc(a.runs) + '</td><td>$' + esc(a.cost_usd) + '</td></tr>').join('');
   return '<section><h1>계정</h1><table><tr><th>이름</th><th>이메일</th><th>조직</th><th>구독</th><th>한도</th><th>로그인 만료</th><th>run</th><th>비용</th></tr>' + rows + '</table></section>';
 }
 function kanbanHtml(data) {
@@ -353,7 +374,7 @@ function opsHtml(o) {
   const factoryRows = o.factories.map(f =>
     '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.status) + '</td><td>' + esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>' + esc(f.heartbeat_at) + '</td></tr>').join('');
   const accountRows = o.accounts.map(a =>
-    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + esc(a.login_expires_at) + '</td></tr>').join('');
+    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + expiryCell(a.login_expires_at) + '</td></tr>').join('');
   const backupRows = o.backups.map(b =>
     '<tr><td>' + esc(b.name) + '</td><td>' + esc(b.size_bytes) + '</td><td>' + esc(b.mtime) + '</td></tr>').join('');
   return '<section><h1>운영</h1><div class="cards">' +
@@ -405,13 +426,13 @@ function settingsHtml(settings, rules, repos, operators) {
   const repoRows = repos.map(r =>
     '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.default_branch) + '</td><td>' + esc(r.owner_factory_id) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td></tr>').join('');
   const opRows = operators.map(o =>
-    '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(o.role) + '</td><td>' + esc(o.disabled_at) + '</td></tr>').join('');
+    '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(o.role) + '</td><td>' + esc(o.disabled_at) + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
   const settingRows = Object.entries(settings.settings).map(([k, v]) =>
     '<tr><td>' + esc(k) + '</td><td>' + esc(v) + '</td></tr>').join('');
   return '<section><h1>설정</h1><h2>settings</h2><table><tr><th>키</th><th>값</th></tr>' + settingRows + '</table>' +
     '<h2>rules (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + ruleRows + '</table>' +
     '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th></tr>' + repoRows + '</table>' +
-    '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th></tr>' + opRows + '</table></section>';
+    '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th><th>토큰 만료</th></tr>' + opRows + '</table></section>';
 }
 async function render() {
   const hash = location.hash.slice(2) || '';

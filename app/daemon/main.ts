@@ -15,7 +15,14 @@ import {
   prevSessionCumUsd,
   computeRunCost,
   checkRunAccount,
+  buildSdkToolGuard,
 } from './sessions.ts';
+import { collectKnownSecrets } from './redact.ts';
+import { loadOAuthTokenFile } from './launchd.ts';
+import {
+  parseVerifyCommand,
+  VERIFY_TIMEOUT_MS,
+} from './tools.ts';
 import type { SdkQueryFactory, ResultLike } from './sessions.ts';
 import {
   validatePlanSubmission,
@@ -44,7 +51,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 2;
+export const LATEST_SCHEMA_VERSION = 3;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 
@@ -84,6 +91,19 @@ export interface LoopDeps {
   approvePlan?: (goalId: number, planId: number) => boolean;
   executeGit?: (argv: string[]) => void;
   verify?: (cmd: string, cwd: string) => boolean;
+  knownSecrets?: ReadonlyArray<{ name: string; value: string }>;
+}
+
+export function collectDaemonKnownSecrets(
+  env: Record<string, string | undefined> = process.env,
+): Array<{ name: string; value: string }> {
+  const secrets = collectKnownSecrets(env);
+  const tokenFile = env['CLAUDE_CODE_OAUTH_TOKEN_FILE'];
+  if (tokenFile) {
+    const token = loadOAuthTokenFile(tokenFile);
+    if (token) secrets.push({ name: 'CLAUDE_CODE_OAUTH_TOKEN', value: token });
+  }
+  return secrets;
 }
 
 export interface LoopSummary {
@@ -113,13 +133,49 @@ export function defaultExecuteGit(argv: string[]): void {
   execFileSync(argv[0], argv.slice(1), { stdio: 'pipe' });
 }
 
-export function defaultVerify(cmd: string, cwd: string): boolean {
-  try {
-    execFileSync('sh', ['-c', cmd], { cwd, stdio: 'pipe' });
-    return true;
-  } catch {
-    return false;
+export function scrubbedVerifyEnv(
+  env: Record<string, string | undefined> = process.env,
+): Record<string, string | undefined> {
+  const out = { ...env };
+  for (const key of Object.keys(out)) {
+    if (key.startsWith('CLAUDE_CODE_OAUTH_TOKEN') || key === 'GH_TOKEN' || key.startsWith('GH_TOKEN_')) {
+      delete out[key];
+    }
   }
+  return out;
+}
+
+export function runVerifyCommand(
+  cmd: string,
+  cwd: string,
+): { ok: boolean; exitCode: number | null; argv: string[] } {
+  const parsed = parseVerifyCommand(cmd);
+  if (!parsed.ok) {
+    console.log(`verify rejected: ${cmd} (${parsed.reason})`);
+    return { ok: false, exitCode: null, argv: [] };
+  }
+  try {
+    execFileSync(parsed.argv[0], parsed.argv.slice(1), {
+      cwd,
+      stdio: 'pipe',
+      timeout: VERIFY_TIMEOUT_MS,
+      env: scrubbedVerifyEnv(),
+    });
+    console.log(`verify: ${parsed.argv.join(' ')} exit=0`);
+    return { ok: true, exitCode: 0, argv: parsed.argv };
+  } catch (err) {
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? (err as { status: unknown }).status
+        : null;
+    const exitCode = typeof status === 'number' ? status : null;
+    console.log(`verify: ${parsed.argv.join(' ')} exit=${exitCode ?? 'signal/timeout'}`);
+    return { ok: false, exitCode, argv: parsed.argv };
+  }
+}
+
+export function defaultVerify(cmd: string, cwd: string): boolean {
+  return runVerifyCommand(cmd, cwd).ok;
 }
 
 export function insertEvent(
@@ -477,6 +533,7 @@ export async function runSession(
       concurrencyBlocked: true,
     };
   }
+  const knownSecrets = deps.knownSecrets ?? [];
   const runId = insertRun(db, {
     goalId: input.goalId,
     taskId: input.taskId,
@@ -486,10 +543,13 @@ export async function runSession(
     sessionId: input.sessionId ?? null,
     sdkVersion: CURRENT_SDK_VERSION,
   });
+  const guard = buildSdkToolGuard(input.cwd ?? deps.workRoot);
   const handle = deps.sdk.query({
     prompt: input.prompt,
     sessionId: input.sessionId,
     cwd: input.cwd,
+    allowedTools: guard.allowedTools,
+    canUseTool: guard.canUseTool,
   });
   const info = await handle.accountInfo();
   const account = checkRunAccount(info, {
@@ -551,7 +611,7 @@ export async function runSession(
       toolName:
         typeof record['tool_name'] === 'string' ? (record['tool_name'] as string) : undefined,
       body: message,
-    });
+    }, knownSecrets);
     seq += 1;
   }
   for (const call of toolCalls) {
@@ -606,7 +666,7 @@ export async function runSession(
     }
   }
   for (const file of input.toolResultFiles ?? []) {
-    mergeToolResultFile(db, runId, seq, { toolUseId: file.toolUseId, content: file.content });
+    mergeToolResultFile(db, runId, seq, { toolUseId: file.toolUseId, content: file.content }, knownSecrets);
     seq += 1;
   }
   const prev = outcome.sessionId ? prevSessionCumUsd(db, outcome.sessionId) : null;
@@ -1311,6 +1371,17 @@ export async function checkMergeReadyGoals(
       summary.unknown += 1;
       continue;
     }
+    if (branch.startsWith('-')) {
+      insertEvent(db, {
+        actorType: 'daemon',
+        factoryId: goal.factory_id,
+        goalId: goal.id,
+        kind: 'merge',
+        message: `PR branch rejected: starts with -: ${branch}`,
+      });
+      summary.unknown += 1;
+      continue;
+    }
     let view;
     try {
       view = parsePrView(viewPr(branch));
@@ -1452,6 +1523,7 @@ export async function startDaemon(
           `Refusing to start. Apply migrations with the web process first.`,
       );
     }
+    const knownSecrets = collectDaemonKnownSecrets(env);
     if (!loopDeps) {
       console.log(
         `factory-daemon ready: db=${dbPath} schema=${check.version} ` +
@@ -1459,7 +1531,7 @@ export async function startDaemon(
       );
       return;
     }
-    const summary = await runLoop(db, loopDeps);
+    const summary = await runLoop(db, { ...loopDeps, knownSecrets });
     console.log(
       `factory-daemon loop done: db=${dbPath} schema=${check.version} ` +
         `sdk=${CURRENT_SDK_VERSION} user=${env['USER']} summary=${JSON.stringify(summary)}`,

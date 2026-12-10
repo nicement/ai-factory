@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, applyMigration, getSchemaVersion } from '../app/shared/db.ts';
 import { createWebServer } from '../app/web/server.ts';
-import { hashToken } from '../app/web/auth.ts';
+import { setOperatorToken } from '../app/web/auth.ts';
 import { storeRunMessage } from '../app/daemon/run_messages.ts';
 import { archiveRun } from '../app/daemon/archive.ts';
 import type { Server } from 'node:http';
@@ -18,6 +18,11 @@ const MIGRATION1 = fs.readFileSync(
 
 const MIGRATION2 = fs.readFileSync(
   new URL('../app/shared/schema/migrations/002_init.sql', import.meta.url),
+  'utf-8',
+);
+
+const MIGRATION3 = fs.readFileSync(
+  new URL('../app/shared/schema/migrations/003_init.sql', import.meta.url),
   'utf-8',
 );
 
@@ -56,9 +61,8 @@ interface TestServer {
 }
 
 function seedBase(db: DatabaseSync): void {
-  db.prepare(`INSERT INTO operators (id, display_name, login, token_hash) VALUES (1, 'owner', 'owner', ?)`).run(
-    hashToken('test-token'),
-  );
+  db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
+  setOperatorToken(db, 1, 'test-token');
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name)
      VALUES (1, 'owner@example.com|org-1', 'owner', 'owner@example.com', 'Owner Org')`,
@@ -122,6 +126,7 @@ async function makeServer(): Promise<TestServer> {
   const db = openDatabase(dbPath);
   applyMigration(db, 1, MIGRATION1);
   applyMigration(db, 2, MIGRATION2);
+  applyMigration(db, 3, MIGRATION3);
   seedBase(db);
   const transcriptsDir = path.join(dir, 'transcripts');
   const attachmentsDir = path.join(dir, 'attachments');
@@ -200,9 +205,9 @@ test('002 마이그레이션: 템플릿·첨부 테이블과 purge_transcripts �
 test('칸반: 목표가 상태 열로 나뉜다', async (t) => {
   const s = await makeServer();
   t.after(() => s.close());
-  const res = await fetch(`${s.base}/api/kanban`);
+  const res = await authed(s, '/api/kanban', 'GET');
   assert.equal(res.status, 200);
-  const data = (await res.json()) as { columns: Array<{ status: string; goals: Array<{ id: number }> }> };
+  const data = res.data as { columns: Array<{ status: string; goals: Array<{ id: number }> }> };
   const byStatus = new Map(data.columns.map((c) => [c.status, c.goals.map((g) => g.id)]));
   assert.deepEqual(byStatus.get('plan_review'), [1]);
   assert.deepEqual(byStatus.get('queued'), [2]);
@@ -212,9 +217,9 @@ test('칸반: 목표가 상태 열로 나뉜다', async (t) => {
 test('PR 카드: PR 링크와 merge 준비 배지, CI는 추적하지 않는다', async (t) => {
   const s = await makeServer();
   t.after(() => s.close());
-  const res = await fetch(`${s.base}/api/goals/1/pr`);
+  const res = await authed(s, '/api/goals/1/pr', 'GET');
   assert.equal(res.status, 200);
-  const data = (await res.json()) as Record<string, unknown>;
+  const data = res.data as Record<string, unknown>;
   assert.equal((data['pr'] as Record<string, unknown>)['ref'], 'https://example.invalid/pr/1');
   assert.equal((data['branch'] as Record<string, unknown>)['ref'], 'factory/f1/g1-readme-line');
   assert.equal(data['merge_ready'], false);
@@ -222,17 +227,17 @@ test('PR 카드: PR 링크와 merge 준비 배지, CI는 추적하지 않는다'
   s.db.prepare(
     `INSERT INTO human_requests (goal_id, kind, prompt, status) VALUES (1, 'merge_ready', 'merge 준비', 'open')`,
   ).run();
-  const res2 = await fetch(`${s.base}/api/goals/1/pr`);
-  const data2 = (await res2.json()) as Record<string, unknown>;
+  const res2 = await authed(s, '/api/goals/1/pr', 'GET');
+  const data2 = res2.data as Record<string, unknown>;
   assert.equal(data2['merge_ready'], true);
 });
 
 test('diff 미리보기: Edit 도구 입력에서 파일별 변경을 뽑는다', async (t) => {
   const s = await makeServer();
   t.after(() => s.close());
-  const res = await fetch(`${s.base}/api/goals/1/diff`);
+  const res = await authed(s, '/api/goals/1/diff', 'GET');
   assert.equal(res.status, 200);
-  const data = (await res.json()) as {
+  const data = res.data as {
     available: boolean;
     entries: Array<{ file: string; oldText: string; newText: string }>;
   };
@@ -241,8 +246,8 @@ test('diff 미리보기: Edit 도구 입력에서 파일별 변경을 뽑는다'
   assert.equal(data.entries[0]?.file, 'README.md');
   assert.equal(data.entries[0]?.oldText, 'old line');
   assert.equal(data.entries[0]?.newText, 'new line');
-  const res2 = await fetch(`${s.base}/api/goals/2/diff`);
-  const data2 = (await res2.json()) as { available: boolean; entries: unknown[] };
+  const res2 = await authed(s, '/api/goals/2/diff', 'GET');
+  const data2 = res2.data as { available: boolean; entries: unknown[] };
   assert.equal(data2.available, false);
   assert.deepEqual(data2.entries, []);
 });
@@ -310,9 +315,9 @@ test('묶음 처리: 질문 두 개를 한 번에 답한다', async (t) => {
 test('사용량·한도 화면: 일별 사용량과 한도 상태가 나온다', async (t) => {
   const s = await makeServer();
   t.after(() => s.close());
-  const res = await fetch(`${s.base}/api/usage`);
+  const res = await authed(s, '/api/usage', 'GET');
   assert.equal(res.status, 200);
-  const data = (await res.json()) as {
+  const data = res.data as {
     daily: Array<{ runs: number; cost_usd: number }>;
     accounts: Array<{ limit_status: string }>;
     budgets: Array<{ id: string; daily_budget_usd: number }>;
@@ -327,9 +332,9 @@ test('사용량·한도 화면: 일별 사용량과 한도 상태가 나온다',
 test('운영 화면: 호스트 상태와 백업·보관 버튼이 동작한다', async (t) => {
   const s = await makeServer();
   t.after(() => s.close());
-  const res = await fetch(`${s.base}/api/ops`);
+  const res = await authed(s, '/api/ops', 'GET');
   assert.equal(res.status, 200);
-  const data = (await res.json()) as {
+  const data = res.data as {
     node_version: string;
     db_size_bytes: number;
     transcript_quota: { quotaGb: number };
@@ -341,7 +346,7 @@ test('운영 화면: 호스트 상태와 백업·보관 버튼이 동작한다',
   const backup = await authed(s, '/api/ops/backup', 'POST', {});
   assert.equal(backup.status, 200);
   assert.equal((backup.data['pruned'] as unknown[]).length, 0);
-  const ops2 = (await (await fetch(`${s.base}/api/ops`)).json()) as { backups: Array<{ name: string }> };
+  const ops2 = (await authed(s, '/api/ops', 'GET')).data as { backups: Array<{ name: string }> };
   assert.equal(ops2.backups.length, 1);
   assert.match(ops2.backups[0]?.name ?? '', /^factory-\d{8}\.db$/);
   const archived = await authed(s, '/api/ops/archive', 'POST', {});
@@ -368,7 +373,7 @@ test('템플릿: 만들고, 템플릿으로 목표를 등록하고, 지운다', 
   assert.equal(goal.status, 'queued');
   const deleted = await authed(s, `/api/templates/${templateId}`, 'DELETE');
   assert.equal(deleted.status, 200);
-  const gone = await fetch(`${s.base}/api/templates/${templateId}`);
+  const gone = await authed(s, `/api/templates/${templateId}`, 'GET');
   assert.equal(gone.status, 404);
 });
 
@@ -382,13 +387,13 @@ test('첨부: 1MB 이하 파일을 올리고 다시 받는다', async (t) => {
   });
   assert.equal(created.status, 201);
   const attId = created.data['attachment_id'] as number;
-  const list = await fetch(`${s.base}/api/goals/1/attachments`);
-  const listed = (await list.json()) as { attachments: Array<{ name: string }> };
+  const list = await authed(s, '/api/goals/1/attachments', 'GET');
+  const listed = list.data as { attachments: Array<{ name: string }> };
   assert.equal(listed.attachments.length, 1);
   assert.equal(listed.attachments[0]?.name, 'note.txt');
-  const got = await fetch(`${s.base}/api/goals/1/attachments/${attId}`);
+  const got = await authed(s, `/api/goals/1/attachments/${attId}`, 'GET');
   assert.equal(got.status, 200);
-  const data = (await got.json()) as { content_base64: string };
+  const data = got.data as { content_base64: string };
   assert.equal(Buffer.from(data.content_base64, 'base64').toString('utf-8'), '첨부 내용');
   const dup = await authed(s, '/api/goals/1/attachments', 'POST', { name: 'note.txt', content_base64: content });
   assert.equal(dup.status, 400);

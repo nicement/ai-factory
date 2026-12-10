@@ -51,5 +51,8 @@ export function buildPrCreateCommand(
 }
 
 export function buildPrViewCommand(prUrl: string): string[] {
-  return ['gh', 'pr', 'view', prUrl, '--json', 'state,mergedAt'];
+  if (prUrl.startsWith('-')) {
+    throw new Error('pr view target must not start with -');
+  }
+  return ['gh', 'pr', 'view', '--', prUrl, '--json', 'state,mergedAt'];
 }

@@ -27,6 +27,7 @@ import {
   enabledFactoryIds,
   isFactory2Enabled,
 } from '../daemon/expansion.ts';
+import { newOperatorToken, setOperatorToken, OPERATOR_TOKEN_VALID_DAYS } from './auth.ts';
 
 export interface ApiResult {
   status: number;
@@ -88,6 +89,22 @@ export function humanEvent(
     message: input.message,
     data: input.data,
   });
+}
+
+export function daysUntilExpiry(
+  expiresAt: string | null | undefined,
+  now = Date.now(),
+): number | null {
+  if (!expiresAt) return null;
+  const text = expiresAt.includes('T') ? expiresAt : `${expiresAt.replace(' ', 'T')}Z`;
+  const t = Date.parse(text);
+  if (Number.isNaN(t)) return null;
+  const startOfDay = (ms: number): number => {
+    const d = new Date(ms);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  return Math.round((startOfDay(t) - startOfDay(now)) / 86400000);
 }
 
 export function getAttention(db: DatabaseSync): {
@@ -167,6 +184,9 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
          FROM claude_accounts ORDER BY id`,
     )
     .all() as Array<Record<string, unknown>>;
+  for (const account of accounts) {
+    account['login_expires_in_days'] = daysUntilExpiry(account['login_expires_at'] as string | null);
+  }
   const goalCounts = db
     .prepare(`SELECT status, COUNT(*) AS c FROM goals GROUP BY status`)
     .all() as Array<{ status: string; c: number }>;
@@ -879,7 +899,10 @@ export function listAccounts(db: DatabaseSync): ApiResult {
               (SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE claude_account_id = claude_accounts.id) AS cost_usd
          FROM claude_accounts ORDER BY id`,
     )
-    .all();
+    .all() as Array<Record<string, unknown>>;
+  for (const row of rows) {
+    row['login_expires_in_days'] = daysUntilExpiry(row['login_expires_at'] as string | null);
+  }
   return ok({ accounts: rows });
 }
 
@@ -1195,10 +1218,41 @@ export function patchRepo(
 export function listOperators(db: DatabaseSync): ApiResult {
   const rows = db
     .prepare(
-      `SELECT id, display_name, login, role, created_at, disabled_at FROM operators ORDER BY id`,
+      `SELECT id, display_name, login, role, created_at, disabled_at, token_set_at FROM operators ORDER BY id`,
     )
-    .all();
+    .all() as Array<Record<string, unknown>>;
+  for (const row of rows) {
+    const setAt = row['token_set_at'] as string | null;
+    if (!setAt) {
+      row['token_expires_in_days'] = null;
+      continue;
+    }
+    const text = setAt.includes('T') ? setAt : `${setAt.replace(' ', 'T')}Z`;
+    const setMs = Date.parse(text);
+    row['token_expires_in_days'] = Number.isNaN(setMs)
+      ? null
+      : daysUntilExpiry(new Date(setMs + OPERATOR_TOKEN_VALID_DAYS * 86400000).toISOString());
+  }
   return ok({ operators: rows });
+}
+
+export function rotateOperatorToken(
+  db: DatabaseSync,
+  targetId: number,
+  operatorId: number,
+): ApiResult {
+  const exists = db.prepare(`SELECT id, login FROM operators WHERE id = ?`).get(targetId) as
+    | { id: number; login: string }
+    | undefined;
+  if (!exists) return fail(404, 'operator not found');
+  const token = newOperatorToken();
+  setOperatorToken(db, targetId, token);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'operator_token_rotate',
+    message: `operator ${exists.login} token rotated`,
+  });
+  return ok({ operator_id: targetId, token });
 }
 
 export function createOperator(
@@ -1772,6 +1826,19 @@ export function createAttachment(
   return ok({ attachment_id: Number(row.lastInsertRowid), name, size_bytes: bytes.length }, 201);
 }
 
+export function containedAttachmentPath(
+  attachmentsDir: string,
+  goalId: number,
+  name: string,
+): string | null {
+  const safe = safeAttachmentName(name);
+  if (!safe) return null;
+  const base = path.resolve(attachmentsDir, String(goalId));
+  const abs = path.resolve(attachmentPath(attachmentsDir, goalId, safe));
+  if (abs !== base && !abs.startsWith(base + path.sep)) return null;
+  return abs;
+}
+
 export function getAttachment(
   db: DatabaseSync,
   goalId: number,
@@ -1785,7 +1852,8 @@ export function getAttachment(
     | undefined;
   if (!row) return fail(404, 'attachment not found');
   if (!attachmentsDir) return fail(400, 'attachments not configured');
-  const filePath = attachmentPath(attachmentsDir, goalId, row.name);
+  const filePath = containedAttachmentPath(attachmentsDir, goalId, row.name);
+  if (!filePath) return fail(400, 'invalid attachment name');
   if (!fs.existsSync(filePath)) return fail(404, 'attachment file missing');
   const content = fs.readFileSync(filePath).toString('base64');
   return ok({ attachment_id: row.id, name: row.name, size_bytes: row.size_bytes, content_base64: content });
@@ -1803,7 +1871,8 @@ export function deleteAttachment(
     .get(attachmentId, goalId) as { id: number; goal_id: number; name: string } | undefined;
   if (!row) return fail(404, 'attachment not found');
   if (attachmentsDir) {
-    const filePath = attachmentPath(attachmentsDir, goalId, row.name);
+    const filePath = containedAttachmentPath(attachmentsDir, goalId, row.name);
+    if (!filePath) return fail(400, 'invalid attachment name');
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
   }
   db.prepare(`DELETE FROM goal_attachments WHERE id = ?`).run(attachmentId);

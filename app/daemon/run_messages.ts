@@ -68,13 +68,14 @@ export function mergeToolResultFile(
   runId: number,
   seq: number,
   input: { toolUseId: string; content: string },
+  knownSecrets: ReadonlyArray<{ name: string; value: string }> = [],
 ): StoredMessage {
   const truncated = truncateToolResultFile(input.content);
   const stored = storeRunMessage(db, runId, seq, {
     type: 'tool_result_file',
     toolUseId: input.toolUseId,
     body: truncated.text,
-  });
+  }, knownSecrets);
   db.prepare(`UPDATE runs SET tool_result_files = tool_result_files + 1 WHERE id = ?`).run(runId);
   return stored;
 }

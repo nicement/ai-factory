@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 export function openDatabase(path: string): DatabaseSync {
@@ -5,6 +6,9 @@ export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { timeout: 5000 });
 
   db.exec('PRAGMA foreign_keys = ON;');
+  if (path !== ':memory:' && fs.existsSync(path)) {
+    fs.chmodSync(path, 0o600);
+  }
   return db;
 }
 

@@ -5,13 +5,23 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, applyMigration } from '../app/shared/db.ts';
-import { createWebServer } from '../app/web/server.ts';
-import { hashToken } from '../app/web/auth.ts';
+import { createWebServer, bootstrapOperatorToken } from '../app/web/server.ts';
+import { setOperatorToken, clearLoginAttempts } from '../app/web/auth.ts';
 import { storeRunMessage } from '../app/daemon/run_messages.ts';
 import type { Server } from 'node:http';
 
 const MIGRATION = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
+  'utf-8',
+);
+
+const MIGRATION2 = fs.readFileSync(
+  new URL('../app/shared/schema/migrations/002_init.sql', import.meta.url),
+  'utf-8',
+);
+
+const MIGRATION3 = fs.readFileSync(
+  new URL('../app/shared/schema/migrations/003_init.sql', import.meta.url),
   'utf-8',
 );
 
@@ -46,13 +56,14 @@ interface TestServer {
   base: string;
   cookies: string;
   csrf: string;
+  dir: string;
+  attachmentsDir: string;
   close: () => Promise<void>;
 }
 
 function seedBase(db: DatabaseSync): void {
-  db.prepare(`INSERT INTO operators (id, display_name, login, token_hash) VALUES (1, 'owner', 'owner', ?)`).run(
-    hashToken('test-token'),
-  );
+  db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
+  setOperatorToken(db, 1, 'test-token');
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name)
      VALUES (1, 'owner@example.com|org-1', 'owner', 'owner@example.com', 'Owner Org')`,
@@ -70,12 +81,20 @@ async function makeServer(): Promise<TestServer> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   applyMigration(db, 1, MIGRATION);
+  applyMigration(db, 2, MIGRATION2);
+  applyMigration(db, 3, MIGRATION3);
   seedBase(db);
-  const server = createWebServer(db);
+  const attachmentsDir = path.join(dir, 'attachments');
+  const server = createWebServer(db, path.join(dir, 'transcripts'), {
+    dbPath: path.join(dir, 'test.db'),
+    attachmentsDir,
+    backupsDir: path.join(dir, 'backups'),
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (typeof address !== 'object' || address === null) throw new Error('server did not listen');
   const base = `http://127.0.0.1:${address.port}`;
+  clearLoginAttempts();
   const loginRes = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -97,12 +116,49 @@ async function makeServer(): Promise<TestServer> {
     base,
     cookies,
     csrf,
+    dir,
+    attachmentsDir,
     close: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       db.close();
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+async function loginAs(
+  t: TestServer,
+  login: string,
+  token: string,
+): Promise<{ status: number; cookies: string; csrf: string }> {
+  const res = await fetch(`${t.base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ login, token }),
+  });
+  const pairs: string[] = [];
+  let csrf = '';
+  for (const cookie of res.headers.getSetCookie()) {
+    const pair = cookie.split(';')[0] as string;
+    pairs.push(pair);
+    if (pair.startsWith('factory_csrf=')) csrf = decodeURIComponent(pair.slice('factory_csrf='.length));
+  }
+  return { status: res.status, cookies: pairs.join('; '), csrf };
+}
+
+async function get(
+  t: TestServer,
+  path: string,
+): Promise<{ status: number; data: Record<string, unknown>; text: string }> {
+  const res = await fetch(`${t.base}${path}`, { headers: { Cookie: t.cookies } });
+  const text = await res.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    data = {};
+  }
+  return { status: res.status, data, text };
 }
 
 async function authed(
@@ -175,8 +231,10 @@ test('대시보드 메인 페이지가 200을 주고 CSRF 쿠키를 심는다', 
 test('개요는 공장·계정·주의 개수를 돌려준다', async () => {
   const t = await makeServer();
   try {
-    const res = await fetch(`${t.base}/api/overview`);
+    const res = await fetch(`${t.base}/api/overview`, { headers: { Cookie: t.cookies } });
     assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.match(res.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
     const data = (await res.json()) as {
       attention: { total: number };
       factories: Array<{ id: string }>;
@@ -221,11 +279,11 @@ test('로그인 없이 쓰면 401, 로그인하면 목표를 등록하고 queued
       .prepare(`SELECT actor_type, kind FROM events WHERE goal_id = ? AND kind = 'goal_register'`)
       .get(goalId) as { actor_type: string; kind: string } | undefined;
     assert.equal(event?.actor_type, 'human');
-    const listed = await fetch(`${t.base}/api/goals?status=queued`);
-    const listedData = (await listed.json()) as { goals: Array<{ id: number }> };
+    const listed = await get(t, '/api/goals?status=queued');
+    const listedData = listed.data as { goals: Array<{ id: number }> };
     assert.equal(listedData.goals.length, 1);
-    const filtered = await fetch(`${t.base}/api/goals?status=queued&factory=f2`);
-    const filteredData = (await filtered.json()) as { goals: Array<unknown> };
+    const filtered = await get(t, '/api/goals?status=queued&factory=f2');
+    const filteredData = filtered.data as { goals: Array<unknown> };
     assert.equal(filteredData.goals.length, 0);
   } finally {
     await t.close();
@@ -267,8 +325,8 @@ test('개입함은 계획 승인·질문·막힘·knowledge를 합치고 주의 
     t.db.prepare(
       `INSERT INTO knowledge (scope, title, body, source_goal_id) VALUES ('global', 'README 규칙', 'README는 한 줄씩만 바꾼다', 1)`,
     ).run();
-    const attention = await fetch(`${t.base}/api/attention`);
-    const attentionData = (await attention.json()) as {
+    const attention = await get(t, '/api/attention');
+    const attentionData = attention.data as {
       total: number;
       plan_approval: number;
       question: number;
@@ -282,16 +340,16 @@ test('개입함은 계획 승인·질문·막힘·knowledge를 합치고 주의 
     assert.equal(attentionData.knowledge, 1);
     assert.equal(attentionData.total, 4);
     assert.ok(attentionData.oldest_open_at);
-    const inbox = await fetch(`${t.base}/api/inbox`);
-    const inboxData = (await inbox.json()) as {
+    const inbox = await get(t, '/api/inbox');
+    const inboxData = inbox.data as {
       items: Array<{ kind: string; source: string }>;
       total: number;
     };
     assert.equal(inboxData.total, 4);
     const kinds = inboxData.items.map((i) => i.kind).sort();
     assert.deepEqual(kinds, ['block', 'knowledge', 'plan_approval', 'question']);
-    const filtered = await fetch(`${t.base}/api/inbox?kind=question`);
-    const filteredData = (await filtered.json()) as { items: Array<{ kind: string }> };
+    const filtered = await get(t, '/api/inbox?kind=question');
+    const filteredData = filtered.data as { items: Array<{ kind: string }> };
     assert.equal(filteredData.items.length, 1);
     assert.equal(filteredData.items[0]?.kind, 'question');
   } finally {
@@ -303,8 +361,8 @@ test('계획을 승인하면 goal이 running이 되고 task와 decision이 생�
   const t = await makeServer();
   try {
     const { planId } = seedPlanReviewGoal(t.db);
-    const planBefore = await fetch(`${t.base}/api/plans/${planId}`);
-    const planData = (await planBefore.json()) as {
+    const planBefore = await get(t, `/api/plans/${planId}`);
+    const planData = planBefore.data as {
       plan: { status: string };
       validation: string[];
     };
@@ -397,20 +455,20 @@ test('run 원문은 가려진 채로 보이고 비밀은 남지 않는다', asyn
       body: { text: 'token sk-ant-abcdefghij1234567890 here' },
     });
     storeRunMessage(t.db, runId, 1, { type: 'result', body: { text: 'done' } });
-    const res = await fetch(`${t.base}/api/runs/${runId}`);
+    const res = await get(t, `/api/runs/${runId}`);
     assert.equal(res.status, 200);
-    const runData = (await res.json()) as { run: { role: string; stored_messages: number } };
+    const runData = res.data as { run: { role: string; stored_messages: number } };
     assert.equal(runData.run.role, 'implement');
     assert.equal(runData.run.stored_messages, 2);
-    const messages = await fetch(`${t.base}/api/runs/${runId}/messages`);
-    const messagesData = (await messages.json()) as {
+    const messages = await get(t, `/api/runs/${runId}/messages`);
+    const messagesData = messages.data as {
       messages: Array<{ seq: number; body: string }>;
     };
     assert.equal(messagesData.messages.length, 2);
     assert.equal(messagesData.messages[0]?.seq, 0);
     assert.doesNotMatch(messagesData.messages[0]?.body ?? '', /sk-ant-abcdefghij/);
-    const paged = await fetch(`${t.base}/api/runs/${runId}/messages?after=0`);
-    const pagedData = (await paged.json()) as { messages: Array<{ seq: number }> };
+    const paged = await get(t, `/api/runs/${runId}/messages?after=0`);
+    const pagedData = paged.data as { messages: Array<{ seq: number }> };
     assert.equal(pagedData.messages.length, 1);
     assert.equal(pagedData.messages[0]?.seq, 1);
   } finally {
@@ -429,16 +487,16 @@ test('계정 사용량은 뷰에서 일별로 나온다', async () => {
       `INSERT INTO runs (goal_id, role, factory_id, claude_account_id, trigger, cost_usd, cost_source, input_tokens, output_tokens)
        VALUES (1, 'implement', 'f1', 1, 'start', 0.05, 'first', 100, 50)`,
     ).run();
-    const res = await fetch(`${t.base}/api/accounts/1/usage`);
+    const res = await get(t, '/api/accounts/1/usage');
     assert.equal(res.status, 200);
-    const data = (await res.json()) as { usage: Array<{ runs: number; cost_usd: number }> };
+    const data = res.data as { usage: Array<{ runs: number; cost_usd: number }> };
     assert.equal(data.usage.length, 1);
     assert.equal(data.usage[0]?.runs, 1);
     assert.equal(data.usage[0]?.cost_usd, 0.05);
-    const byFactory = await fetch(`${t.base}/api/accounts/1/usage?group=factory`);
-    const byFactoryData = (await byFactory.json()) as { usage: Array<{ factory_id: string }> };
+    const byFactory = await get(t, '/api/accounts/1/usage?group=factory');
+    const byFactoryData = byFactory.data as { usage: Array<{ factory_id: string }> };
     assert.equal(byFactoryData.usage[0]?.factory_id, 'f1');
-    const missing = await fetch(`${t.base}/api/accounts/99/usage`);
+    const missing = await get(t, '/api/accounts/99/usage');
     assert.equal(missing.status, 404);
   } finally {
     await t.close();
@@ -451,7 +509,10 @@ test('SSE 스트림은 attention 이벤트를 바로 보낸다', async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const res = await fetch(`${t.base}/api/stream?after=0`, { signal: controller.signal });
+      const res = await fetch(`${t.base}/api/stream?after=0`, {
+        signal: controller.signal,
+        headers: { Cookie: t.cookies },
+      });
       assert.equal(res.status, 200);
       assert.match(res.headers.get('content-type') ?? '', /text\/event-stream/);
       const reader = res.body?.getReader();
@@ -507,6 +568,294 @@ test('목표 제어는 controls 행으로 기록되고 사람 이벤트가 남�
     assert.equal(bad.status, 400);
     const resumeMissing = await authed(t, `/api/goals/${goalId}/controls`, 'POST', { action: 'resume' });
     assert.equal(resumeMissing.status, 400);
+  } finally {
+    await t.close();
+  }
+});
+
+test('읽기 API와 SSE는 로그인 없이 401, 로그인하면 200', async () => {
+  const t = await makeServer();
+  try {
+    const overview = await fetch(`${t.base}/api/overview`);
+    assert.equal(overview.status, 401);
+    const stream = await fetch(`${t.base}/api/stream?after=0`);
+    assert.equal(stream.status, 401);
+    await stream.text().catch(() => undefined);
+    const authedOverview = await get(t, '/api/overview');
+    assert.equal(authedOverview.status, 200);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const authedStream = await fetch(`${t.base}/api/stream?after=0`, {
+        signal: controller.signal,
+        headers: { Cookie: t.cookies },
+      });
+      assert.equal(authedStream.status, 200);
+      const reader = authedStream.body?.getReader();
+      assert.ok(reader);
+      const { value } = await reader.read();
+      assert.match(new TextDecoder().decode(value), /event: attention/);
+      reader.cancel();
+    } finally {
+      clearTimeout(timer);
+    }
+  } finally {
+    await t.close();
+  }
+});
+
+test('viewer는 settings·operators·백업·원문 정리를 못 하고 owner만 된다', async () => {
+  const t = await makeServer();
+  try {
+    const created = await authed(t, '/api/operators', 'POST', {
+      login: 'viewer1',
+      display_name: 'Viewer One',
+      role: 'viewer',
+    });
+    assert.equal(created.status, 201);
+    const viewerId = created.data['operator_id'] as number;
+    const rotated = await authed(t, `/api/operators/${viewerId}/token`, 'POST', {});
+    assert.equal(rotated.status, 200);
+    const viewerToken = rotated.data['token'] as string;
+    assert.equal(typeof viewerToken, 'string');
+    assert.ok(viewerToken.length >= 32);
+    const viewerLogin = await loginAs(t, 'viewer1', viewerToken);
+    assert.equal(viewerLogin.status, 200);
+    const asViewer = async (path: string, method: string, body?: unknown) => {
+      const res = await fetch(`${t.base}${path}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: viewerLogin.cookies,
+          'x-csrf-token': viewerLogin.csrf,
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return res.status;
+    };
+    assert.equal(await asViewer('/api/settings', 'PATCH', { settings: { factory2_enabled: 'true' } }), 403);
+    assert.equal(
+      await asViewer('/api/operators', 'POST', { login: 'x', display_name: 'X', role: 'viewer' }),
+      403,
+    );
+    assert.equal(await asViewer('/api/ops/backup', 'POST', {}), 403);
+    assert.equal(await asViewer('/api/transcripts/purge', 'POST', { before: '2026-01-01' }), 403);
+    assert.equal(await asViewer('/api/rules/1', 'PATCH', { enabled: false }), 200);
+    const loggedIn = await loginAs(t, 'viewer1', viewerToken);
+    assert.equal(loggedIn.status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('짧은 FACTORY_OPERATOR_TOKEN은 시작 시 거부된다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-token-test-'));
+  try {
+    const db = openDatabase(path.join(dir, 'test.db'));
+    applyMigration(db, 1, MIGRATION);
+    applyMigration(db, 2, MIGRATION2);
+    applyMigration(db, 3, MIGRATION3);
+    db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
+    assert.throws(
+      () => bootstrapOperatorToken(db, { FACTORY_OPERATOR_TOKEN: 'too-short' }),
+      /at least 32 characters/,
+    );
+    assert.equal(
+      bootstrapOperatorToken(db, { FACTORY_OPERATOR_TOKEN: 'a'.repeat(32) }),
+      true,
+    );
+    const row = db.prepare(`SELECT token_hash, token_salt FROM operators WHERE id = 1`).get() as {
+      token_hash: string | null;
+      token_salt: string | null;
+    };
+    assert.ok(row.token_hash && row.token_hash.length === 128);
+    assert.ok(row.token_salt && row.token_salt.length === 32);
+    assert.equal(bootstrapOperatorToken(db, { FACTORY_OPERATOR_TOKEN: 'b'.repeat(32) }), false);
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('토큰을 교체하면 이전 토큰은 로그인이 안 되고 새 토큰은 된다', async () => {
+  const t = await makeServer();
+  try {
+    const before = await loginAs(t, 'owner', 'test-token');
+    assert.equal(before.status, 200);
+    assert.match(
+      (await fetch(`${t.base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ login: 'owner', token: 'test-token' }),
+      })).headers.getSetCookie().join('; '),
+      /factory_operator=[^;]+;.*Max-Age=2592000/,
+    );
+    const rotated = await authed(t, '/api/operators/1/token', 'POST', {});
+    assert.equal(rotated.status, 200);
+    const newToken = rotated.data['token'] as string;
+    assert.notEqual(newToken, 'test-token');
+    const oldLogin = await loginAs(t, 'owner', 'test-token');
+    assert.equal(oldLogin.status, 401);
+    const newLogin = await loginAs(t, 'owner', newToken);
+    assert.equal(newLogin.status, 200);
+    const ops = await get(t, '/api/operators');
+    assert.equal(ops.status, 401);
+    const opsAuthed = await fetch(`${t.base}/api/operators`, {
+      headers: { Cookie: newLogin.cookies },
+    });
+    assert.equal(opsAuthed.status, 200);
+    const opsData = (await opsAuthed.json()) as {
+      operators: Array<{ login: string; token_expires_in_days: number | null }>;
+    };
+    assert.equal(opsData.operators[0]?.token_expires_in_days, 30);
+  } finally {
+    await t.close();
+  }
+});
+
+test('로그인 6번 연속 실패하면 제한된다', async () => {
+  const t = await makeServer();
+  try {
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const attempt = await loginAs(t, 'owner', 'wrong-token');
+      statuses.push(attempt.status);
+    }
+    assert.deepEqual(statuses, [401, 401, 401, 401, 401, 429]);
+  } finally {
+    clearLoginAttempts();
+    await t.close();
+  }
+});
+
+test('로그아웃은 CSRF 없이 403, CSRF와 함께 200', async () => {
+  const t = await makeServer();
+  try {
+    const noCsrf = await fetch(`${t.base}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: t.cookies },
+    });
+    assert.equal(noCsrf.status, 403);
+    const withCsrf = await fetch(`${t.base}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: t.cookies, 'x-csrf-token': t.csrf },
+    });
+    assert.equal(withCsrf.status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('첨부 삭제는 CSRF와 함께 DELETE로 되고 없으면 403', async () => {
+  const t = await makeServer();
+  try {
+    const created = await authed(t, '/api/goals', 'POST', { title: 't', body: 'b', repo_id: 1 });
+    const goalId = created.data['goal_id'] as number;
+    const att = await authed(t, `/api/goals/${goalId}/attachments`, 'POST', {
+      name: 'note.txt',
+      content_base64: Buffer.from('hello').toString('base64'),
+    });
+    assert.equal(att.status, 201);
+    const attId = att.data['attachment_id'] as number;
+    const noCsrf = await fetch(`${t.base}/api/goals/${goalId}/attachments/${attId}`, {
+      method: 'DELETE',
+      headers: { Cookie: t.cookies },
+    });
+    assert.equal(noCsrf.status, 403);
+    const deleted = await authed(t, `/api/goals/${goalId}/attachments/${attId}`, 'DELETE');
+    assert.equal(deleted.status, 200);
+    const gone = await get(t, `/api/goals/${goalId}/attachments/${attId}`);
+    assert.equal(gone.status, 404);
+  } finally {
+    await t.close();
+  }
+});
+
+test('DB의 첨부 이름이 경로 탈출이면 읽기와 삭제가 거부된다', async () => {
+  const t = await makeServer();
+  try {
+    const created = await authed(t, '/api/goals', 'POST', { title: 't', body: 'b', repo_id: 1 });
+    const goalId = created.data['goal_id'] as number;
+    const outside = path.join(t.dir, 'outside.txt');
+    fs.writeFileSync(outside, 'do-not-touch');
+    const row = t.db
+      .prepare(`INSERT INTO goal_attachments (goal_id, name, size_bytes, created_by) VALUES (?, ?, ?, ?)`)
+      .run(goalId, '../../etc/passwd', 1, 1);
+    const attId = Number(row.lastInsertRowid);
+    const read = await get(t, `/api/goals/${goalId}/attachments/${attId}`);
+    assert.equal(read.status, 400);
+    const deleted = await authed(t, `/api/goals/${goalId}/attachments/${attId}`, 'DELETE');
+    assert.equal(deleted.status, 400);
+    assert.equal(fs.readFileSync(outside, 'utf-8'), 'do-not-touch');
+    const stillThere = t.db
+      .prepare(`SELECT COUNT(*) AS c FROM goal_attachments WHERE id = ?`)
+      .get(attId) as { c: number };
+    assert.equal(stillThere.c, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+test('깨진 % 쿠키는 요청을 죽이지 않고 401이 된다', async () => {
+  const t = await makeServer();
+  try {
+    const res = await fetch(`${t.base}/api/overview`, {
+      headers: { Cookie: 'factory_operator=%E0%A4%A' },
+    });
+    assert.equal(res.status, 401);
+  } finally {
+    await t.close();
+  }
+});
+
+test('500 응답은 내부 경로를 노출하지 않고 generic 오류만 준다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-500-test-'));
+  const dbPath = path.join(dir, 'test.db');
+  const db = openDatabase(dbPath);
+  applyMigration(db, 1, MIGRATION);
+  applyMigration(db, 2, MIGRATION2);
+  applyMigration(db, 3, MIGRATION3);
+  seedBase(db);
+  db.close();
+  const server = createWebServer(db);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    if (typeof address !== 'object' || address === null) throw new Error('server did not listen');
+    const res = await fetch(`http://127.0.0.1:${address.port}/api/overview`, {
+      headers: { Cookie: 'factory_operator=test-token' },
+    });
+    assert.equal(res.status, 500);
+    const text = await res.text();
+    assert.match(text, /internal error/);
+    assert.doesNotMatch(text, new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.doesNotMatch(text, /factory\.db|sqlite/i);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('계정 로그인 만료 3일 전이면 개요에 일수가 나오고 경고 문구가 있다', async () => {
+  const t = await makeServer();
+  try {
+    const expires = new Date(Date.now() + 3 * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+    t.db.prepare(`UPDATE claude_accounts SET login_expires_at = ? WHERE id = 1`).run(expires);
+    const overview = await get(t, '/api/overview');
+    assert.equal(overview.status, 200);
+    const accounts = overview.data['accounts'] as Array<{ login_expires_in_days: number | null }>;
+    assert.equal(accounts[0]?.login_expires_in_days, 3);
+    const list = await get(t, '/api/accounts');
+    assert.equal(list.status, 200);
+    const listed = list.data['accounts'] as Array<{ login_expires_in_days: number | null }>;
+    assert.equal(listed[0]?.login_expires_in_days, 3);
+    const html = fs.readFileSync(
+      new URL('../app/web/public/index.html', import.meta.url),
+      'utf-8',
+    );
+    assert.match(html, /expiry-warn/);
+    assert.match(html, /login_expires_in_days/);
+    assert.match(html, /일 남음/);
   } finally {
     await t.close();
   }

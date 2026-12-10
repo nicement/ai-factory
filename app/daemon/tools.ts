@@ -15,6 +15,125 @@ export const FACTORY_TOOLS: readonly string[] = [
   'submit_review',
 ];
 
+export const VERIFY_TIMEOUT_MS = 120000;
+
+export const VERIFY_ALLOWED_COMMANDS: readonly string[] = [
+  'npm test',
+  'npm run typecheck',
+  'pnpm test',
+  'pnpm run typecheck',
+  'node --test',
+  'grep',
+  'git status',
+  'git diff',
+  'git log',
+  'ls',
+  'cat',
+];
+
+const VERIFY_SHELL_META = /[|;&$`\\\n\r<>]/;
+
+export function splitArgv(text: string): string[] | null {
+  const argv: string[] = [];
+  let current = '';
+  let quote: string | null = null;
+  let hasToken = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string;
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"' && i + 1 < text.length) {
+        current += text[i + 1] as string;
+        i += 1;
+      } else current += ch;
+      hasToken = true;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t') {
+      if (hasToken) {
+        argv.push(current);
+        current = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+  if (quote) return null;
+  if (hasToken) argv.push(current);
+  return argv;
+}
+
+export function parseVerifyCommand(
+  cmd: string,
+): { ok: true; argv: string[] } | { ok: false; reason: string } {
+  const trimmed = cmd.trim();
+  if (!trimmed) return { ok: false, reason: 'verify_cmd: empty' };
+  if (VERIFY_SHELL_META.test(trimmed)) {
+    return { ok: false, reason: 'verify_cmd: shell metacharacters are not allowed' };
+  }
+  const argv = splitArgv(trimmed);
+  if (!argv || argv.length === 0) return { ok: false, reason: 'verify_cmd: could not parse' };
+  const head = argv[0] as string;
+  if (head.startsWith('-')) return { ok: false, reason: 'verify_cmd: command must not start with -' };
+  if (head === 'npm') {
+    const rest = argv.slice(1).join(' ');
+    if (rest === 'test' || rest.startsWith('test -- ') || rest === 'run typecheck') {
+      return { ok: true, argv };
+    }
+    return { ok: false, reason: 'verify_cmd: only "npm test" and "npm run typecheck" are allowed' };
+  }
+  if (head === 'pnpm') {
+    const script = argv[1] ?? '';
+    if (script === 'test' || script.startsWith('test:')) {
+      for (const arg of argv.slice(2)) {
+        if (arg.startsWith('-') && arg !== '--') {
+          return { ok: false, reason: 'verify_cmd: pnpm test takes only a -- filter' };
+        }
+      }
+      return { ok: true, argv };
+    }
+    if (script === 'run' && argv[2] === 'typecheck' && argv.length === 3) {
+      return { ok: true, argv };
+    }
+    return { ok: false, reason: 'verify_cmd: only "pnpm test" and "pnpm run typecheck" are allowed' };
+  }
+  if (head === 'node') {
+    if (argv[1] === '--test') {
+      for (const arg of argv.slice(2)) {
+        if (arg.startsWith('-')) return { ok: false, reason: 'verify_cmd: node --test takes no flags' };
+      }
+      return { ok: true, argv };
+    }
+    return { ok: false, reason: 'verify_cmd: only "node --test" is allowed' };
+  }
+  if (head === 'grep' || head === 'ls' || head === 'cat') {
+    return { ok: true, argv };
+  }
+  if (head === 'git') {
+    if (argv[1] === 'status' || argv[1] === 'diff' || argv[1] === 'log') {
+      for (const arg of argv.slice(2)) {
+        if (arg.startsWith('-') && arg !== '--stat' && arg !== '--oneline') {
+          return { ok: false, reason: 'verify_cmd: git read-only flags are limited to --stat and --oneline' };
+        }
+      }
+      return { ok: true, argv };
+    }
+    return { ok: false, reason: 'verify_cmd: only read-only git status, diff, and log are allowed' };
+  }
+  return { ok: false, reason: `verify_cmd: command not allowed: ${head}` };
+}
+
+export function isAllowedVerifyCommand(cmd: string): boolean {
+  return parseVerifyCommand(cmd).ok;
+}
+
 export interface PlanTaskDraft {
   key?: string;
   kind?: string;
@@ -41,6 +160,10 @@ export function validatePlanContract(contract: Partial<PlanContract> | undefined
   if (!contract.owned_paths?.length) errors.push('contract.owned_paths: empty');
   if (!contract.defaults?.length) errors.push('contract.defaults: empty');
   if (!contract.verify_cmd?.trim()) errors.push('contract.verify_cmd: missing');
+  else {
+    const parsed = parseVerifyCommand(contract.verify_cmd);
+    if (!parsed.ok) errors.push(`contract.verify_cmd: ${parsed.reason}`);
+  }
   if (!contract.topics?.length) errors.push('contract.topics: empty');
   return errors;
 }

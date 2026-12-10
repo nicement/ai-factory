@@ -13,7 +13,7 @@ import {
   dispatchQueuedGoals,
 } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
-import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
+import type { QueryHandle, QueryRequest, SdkQueryFactory } from '../app/daemon/sessions.ts';
 
 const MIGRATION = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -219,6 +219,98 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
       .toString()
       .trim();
     assert.equal(originBranches, 'main');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('SDK deny-list: the guard passed by runSession denies credential reads and printenv', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db);
+    let captured: QueryRequest[] = [];
+    const sdk: SdkQueryFactory = {
+      query(request) {
+        captured.push(request);
+        return fakeHandle([
+          { type: 'result', subtype: 'success', total_cost_usd: 0, session_id: 'fake-deny-1' },
+        ]);
+      },
+    };
+    const workDir = path.join(dir, 'work');
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'README.md'), '# work\n');
+    const deps = makeDeps(dir, dir, sdk);
+    await runSession(db, deps, {
+      goalId: 1,
+      taskId: null,
+      role: 'planner',
+      factoryId: 'f1',
+      trigger: 'start',
+      prompt: 'Plan goal 1',
+      cwd: workDir,
+    });
+    assert.equal(captured.length, 1);
+    const request = captured[0] as QueryRequest;
+    assert.ok(request.allowedTools?.includes('Read'));
+    assert.ok(request.canUseTool);
+    const guard = request.canUseTool;
+    assert.equal(
+      (await guard('Read', { file_path: path.join(os.homedir(), '.claude', '.credentials.json') })).behavior,
+      'deny',
+    );
+    assert.equal((await guard('Read', { file_path: '/etc/passwd' })).behavior, 'deny');
+    assert.equal((await guard('Bash', { command: 'printenv' })).behavior, 'deny');
+    assert.equal((await guard('Bash', { command: 'env | sort' })).behavior, 'deny');
+    assert.equal((await guard('Read', { file_path: path.join(workDir, 'README.md') })).behavior, 'allow');
+    assert.equal((await guard('Bash', { command: 'ls' })).behavior, 'allow');
+    assert.equal((await guard('UnknownTool', {})).behavior, 'deny');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('known secrets: knownSecrets passed to runSession redact stored messages', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db);
+    const sdk: SdkQueryFactory = {
+      query() {
+        return fakeHandle([
+          { type: 'system', subtype: 'init', session_id: 'fake-secret-1' },
+          { type: 'assistant', text: 'leaked planted-secret-value-123 here' },
+          { type: 'result', subtype: 'success', total_cost_usd: 0, session_id: 'fake-secret-1' },
+        ]);
+      },
+    };
+    const deps: LoopDeps = {
+      ...makeDeps(dir, dir, sdk),
+      knownSecrets: [{ name: 'FACTORY_TEST_TOKEN', value: 'planted-secret-value-123' }],
+    };
+    const outcome = await runSession(db, deps, {
+      goalId: 1,
+      taskId: null,
+      role: 'planner',
+      factoryId: 'f1',
+      trigger: 'start',
+      prompt: 'Plan goal 1',
+      toolResultFiles: [{ toolUseId: 'tool-1', content: 'also planted-secret-value-123' }],
+    });
+    assert.ok(outcome.runId > 0);
+    const rows = db
+      .prepare(`SELECT body FROM run_messages WHERE run_id = ? ORDER BY seq`)
+      .all(outcome.runId) as Array<{ body: string }>;
+    assert.ok(rows.length >= 2);
+    for (const row of rows) {
+      assert.equal(row.body.includes('planted-secret-value-123'), false);
+    }
+    assert.ok(rows.some((r) => r.body.includes('«REDACTED:env:FACTORY_TEST_TOKEN»')));
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

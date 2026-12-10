@@ -26,6 +26,15 @@ export interface LaunchdPlist {
   notes: string[];
 }
 
+export function escapeXml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
+
 function plistXml(opts: {
   label: string;
   user?: string;
@@ -33,14 +42,14 @@ function plistXml(opts: {
   environment: Record<string, string>;
   workingDirectory: string;
 }): string {
-  const args = opts.programArguments.map((a) => `    <string>${a}</string>`).join('\n');
+  const args = opts.programArguments.map((a) => `    <string>${escapeXml(a)}</string>`).join('\n');
   const env = Object.entries(opts.environment)
-    .map(([key, value]) => `      <key>${key}</key>\n      <string>${value}</string>`)
+    .map(([key, value]) => `      <key>${escapeXml(key)}</key>\n      <string>${escapeXml(value)}</string>`)
     .join('\n');
   const userBlock = opts.user
-    ? `  <key>UserName</key>\n  <string>${opts.user}</string>\n`
+    ? `  <key>UserName</key>\n  <string>${escapeXml(opts.user)}</string>\n`
     : '';
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>Label</key>\n  <string>${opts.label}</string>\n${userBlock}  <key>ProgramArguments</key>\n  <array>\n${args}\n  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n${env}\n  </dict>\n  <key>WorkingDirectory</key>\n  <string>${opts.workingDirectory}</string>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n</dict>\n</plist>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>Label</key>\n  <string>${escapeXml(opts.label)}</string>\n${userBlock}  <key>ProgramArguments</key>\n  <array>\n${args}\n  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n${env}\n  </dict>\n  <key>WorkingDirectory</key>\n  <string>${escapeXml(opts.workingDirectory)}</string>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n</dict>\n</plist>\n`;
 }
 
 export function launchdPlist(branch: string, opts: LaunchdOptions): LaunchdPlist {
@@ -58,7 +67,7 @@ export function launchdPlist(branch: string, opts: LaunchdOptions): LaunchdPlist
       throw new Error('branch C requires oauthTokenFile');
     }
     environment['CLAUDE_CODE_OAUTH_TOKEN_FILE'] = opts.oauthTokenFile;
-    notes.push('token file must be mode 0600 and readable only by factory');
+    notes.push('owner writes the token file with mode 0600, owned by the factory user; the daemon only reads it');
     notes.push('token value goes into the known-secrets redaction set');
   }
   if (resolved === 'B') {

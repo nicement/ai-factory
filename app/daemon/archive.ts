@@ -65,6 +65,13 @@ export function getSettingNumber(db: DatabaseSync, key: string, fallback: number
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+export function resolveContainedPath(baseDir: string, relPath: string): string | null {
+  const base = path.resolve(baseDir);
+  const resolved = path.resolve(base, relPath);
+  if (resolved === base || resolved.startsWith(base + path.sep)) return resolved;
+  return null;
+}
+
 function archivePath(transcriptsDir: string, startedAt: string, runId: number): string {
   const date = new Date(parseSqliteTs(startedAt));
   const year = String(date.getUTCFullYear());
@@ -211,9 +218,10 @@ export function archiveRun(
   const gz = zlib.gzipSync(Buffer.from(lines.join('\n') + '\n', 'utf-8'));
   const relPath = archivePath(transcriptsDir, row.started_at, runId);
   const absPath = path.join(transcriptsDir, relPath);
-  fs.mkdirSync(path.dirname(absPath), { recursive: true });
-  fs.writeFileSync(absPath, gz);
-  fs.chmodSync(absPath, 0o440);
+  fs.mkdirSync(path.dirname(absPath), { recursive: true, mode: 0o700 });
+  const tmpPath = `${absPath}.tmp-${process.pid}`;
+  fs.writeFileSync(tmpPath, gz, { mode: 0o440 });
+  fs.renameSync(tmpPath, absPath);
   const sha256 = crypto.createHash('sha256').update(gz).digest('hex');
   const bytesRaw = messages.reduce((sum, m) => sum + m.bytes_raw, 0);
   db.exec('BEGIN');
@@ -229,6 +237,10 @@ export function archiveRun(
     db.exec('ROLLBACK');
     try {
       fs.unlinkSync(absPath);
+    } catch {
+    }
+    try {
+      fs.unlinkSync(tmpPath);
     } catch {
     }
     throw err;
@@ -276,7 +288,8 @@ export function readArchivedRun(
   if (row.transcript_state !== 'archived' || !row.transcript_path) {
     return { ok: false, reason: 'not_archived' };
   }
-  const absPath = path.join(transcriptsDir, row.transcript_path);
+  const absPath = resolveContainedPath(transcriptsDir, row.transcript_path);
+  if (!absPath) return { ok: false, reason: 'path_escape' };
   if (!fs.existsSync(absPath)) return { ok: false, reason: 'file_missing' };
   const gz = fs.readFileSync(absPath);
   const sha256 = crypto.createHash('sha256').update(gz).digest('hex');

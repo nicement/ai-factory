@@ -1,7 +1,128 @@
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AccountInfo } from '../shared/account.ts';
 import { verifyAccountInfo } from '../shared/account.ts';
 import type { CostSource, RunTrigger, SessionRole } from '../shared/types.ts';
+import { DENIED_READ_PATTERNS } from './redact.ts';
+
+export const SDK_ALLOWED_TOOLS: readonly string[] = [
+  'Read',
+  'Write',
+  'Edit',
+  'Bash',
+  'Glob',
+  'Grep',
+  'Task',
+  'TodoWrite',
+  'submit_plan',
+  'submit_review',
+  'record_assumption',
+  'block',
+  'propose_knowledge',
+  'lookup_decisions',
+  'resolve_blocks',
+  'escalate_to_human',
+  'report_progress',
+  'attach_artifact',
+];
+
+export type CanUseToolResult =
+  | { behavior: 'allow' }
+  | { behavior: 'deny'; message: string };
+
+export type CanUseTool = (
+  toolName: string,
+  input: unknown,
+) => CanUseToolResult | Promise<CanUseToolResult>;
+
+export interface SdkToolGuard {
+  allowedTools: readonly string[];
+  canUseTool: CanUseTool;
+}
+
+function globToRegExp(glob: string): RegExp {
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i] as string;
+    if (ch === '*' && glob[i + 1] === '*') {
+      if (glob[i + 2] === '/') {
+        out += '(?:.*/)?';
+        i += 2;
+      } else {
+        out += '.*';
+        i += 1;
+      }
+    } else if (ch === '*') {
+      out += '[^/]*';
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else {
+      out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${out}$`);
+}
+
+function toolCallTarget(toolName: string, input: unknown): string | null {
+  if (typeof input !== 'object' || input === null) return null;
+  const record = input as Record<string, unknown>;
+  if (toolName === 'Bash') {
+    return typeof record['command'] === 'string' ? (record['command'] as string) : null;
+  }
+  for (const key of ['file_path', 'pattern', 'path']) {
+    if (typeof record[key] === 'string') return record[key] as string;
+  }
+  return null;
+}
+
+function deniedPatternMatches(pattern: string, toolName: string, target: string): boolean {
+  const open = pattern.indexOf('(');
+  const close = pattern.lastIndexOf(')');
+  if (open === -1 || close === -1) return false;
+  if (pattern.slice(0, open) !== toolName) return false;
+  const inner = pattern.slice(open + 1, close);
+  if (toolName === 'Bash') {
+    if (inner.endsWith(':*')) return target.startsWith(inner.slice(0, -2));
+    return target === inner;
+  }
+  return globToRegExp(inner).test(target);
+}
+
+export function isDeniedToolCall(
+  toolName: string,
+  input: unknown,
+  worktree?: string,
+): boolean {
+  const target = toolCallTarget(toolName, input);
+  if (target !== null) {
+    for (const pattern of DENIED_READ_PATTERNS) {
+      if (deniedPatternMatches(pattern, toolName, target)) return true;
+    }
+  }
+  if (worktree && target !== null && toolName !== 'Bash') {
+    if (path.isAbsolute(target)) {
+      const base = path.resolve(worktree);
+      const resolved = path.resolve(target);
+      if (resolved !== base && !resolved.startsWith(base + path.sep)) return true;
+    }
+  }
+  return false;
+}
+
+export function buildSdkToolGuard(worktree?: string): SdkToolGuard {
+  return {
+    allowedTools: SDK_ALLOWED_TOOLS,
+    canUseTool: (toolName, input) => {
+      if (!SDK_ALLOWED_TOOLS.includes(toolName)) {
+        return { behavior: 'deny', message: `tool not allowed: ${toolName}` };
+      }
+      if (isDeniedToolCall(toolName, input, worktree)) {
+        return { behavior: 'deny', message: `tool call denied by factory policy: ${toolName}` };
+      }
+      return { behavior: 'allow' };
+    },
+  };
+}
 
 export interface ModelUsageLike {
   costUSD?: number;
@@ -103,6 +224,8 @@ export interface QueryRequest {
   sessionId?: string;
   maxBudgetUsd?: number;
   cwd?: string;
+  allowedTools?: readonly string[];
+  canUseTool?: CanUseTool;
 }
 
 export interface SdkQueryFactory {

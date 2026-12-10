@@ -26,14 +26,15 @@
   Details: [docs/agent/m4.md](docs/agent/m4.md).
 - M5 dashboard next stage complete, pushed to GitHub (2026-12-10, commit d5831051c936328b03f6141c35c488544372d452).
   Details: [docs/agent/m5.md](docs/agent/m5.md).
+- Phase A security hardening complete locally, not pushed (2026-12-11). SDK deny-list, known-secret redaction, verify_cmd allow-list, dashboard read auth, scrypt operator tokens, CSRF, path containment, plist escaping, permissions. Details: [docs/agent/advancement-a.md](docs/agent/advancement-a.md).
 - The pilot starts with one factory. With 24GB (the 16GB+ branch), two factories and account-wide concurrency of 2 are possible, and factory 2 is enabled with the `factory2_enabled` setting.
-- Still to do: live SDK connection, a real PR, iMac install.
+- Still to do: live SDK connection, a real PR, iMac install, Phase B–D.
 
 ## Layout (plan 3.1)
 
 ```text
 app/
-  shared/  db.ts, account.ts, types.ts, schema/migrations/001_init.sql, 002_init.sql
+  shared/  db.ts, account.ts, types.ts, schema/migrations/001_init.sql, 002_init.sql, 003_init.sql
   daemon/  main.ts, machine.ts, dispatcher.ts, sessions.ts, tools.ts,
            git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts,
            archive.ts, merge.ts, questions.ts, backup.ts, launchd.ts,
@@ -45,7 +46,7 @@ test/      machine.test.ts, redact.test.ts, migration.test.ts, sessions.test.ts,
            archive.test.ts, merge.test.ts, questions.test.ts, ops.test.ts, resume.test.ts,
            dispatcher.test.ts, expansion.test.ts, m5.test.ts
 docs/
-  agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md
+  agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md, advancement-a.md
 ```
 
 The iMac install paths follow plan 3.1 (`/Users/Shared/factory/app`, `data/factory.db`, and so on). This workspace holds only the scaffold.

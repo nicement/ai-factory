@@ -217,6 +217,13 @@ for subdir in data data/transcripts backups logs; do
     fi
   fi
 done
+for subdir in data data/transcripts backups; do
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] would run: chmod 700 %s\n' "$REPO_DIR/$subdir"
+  else
+    chmod 700 "$REPO_DIR/$subdir"
+  fi
+done
 
 step 'Verification'
 if [ "$DRY_RUN" -eq 1 ]; then

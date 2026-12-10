@@ -36,6 +36,31 @@ const PATTERNS: ReadonlyArray<{ kind: string; pattern: RegExp; replacement: stri
     replacement: '«REDACTED:github_token»',
   },
   {
+    kind: 'openai_project_key',
+    pattern: /sk-proj-[A-Za-z0-9_-]{20,}/g,
+    replacement: '«REDACTED:openai_project_key»',
+  },
+  {
+    kind: 'stripe_key',
+    pattern: /sk_(?:live|test)_[A-Za-z0-9]{16,}/g,
+    replacement: '«REDACTED:stripe_key»',
+  },
+  {
+    kind: 'npm_token',
+    pattern: /npm_[A-Za-z0-9]{20,}/g,
+    replacement: '«REDACTED:npm_token»',
+  },
+  {
+    kind: 'github_classic_token',
+    pattern: /\b(?:github[_-]?token|gh[_-]?token|token)\s*[:=]\s*["']?[0-9a-f]{40}\b/gi,
+    replacement: '$1=«REDACTED:github_classic_token»',
+  },
+  {
+    kind: 'json_secret',
+    pattern: /"((?:api[_-]?key|access[_-]?token|client[_-]?secret|password|passwd|secret|token|auth[_-]?token))"\s*:\s*"[^"]*"/gi,
+    replacement: '"$1": "«REDACTED:json_secret»"',
+  },
+  {
     kind: 'aws_key',
     pattern: /AKIA[0-9A-Z]{16}/g,
     replacement: '«REDACTED:aws_key»',
@@ -116,7 +141,7 @@ export function redact(
     const isEnvLine = i < lines.length && /^[A-Z0-9_]{3,}=.+$/.test(lines[i]);
     if (isEnvLine && runStart === -1) runStart = i;
     if (!isEnvLine && runStart !== -1) {
-      if (i - runStart >= 5) {
+      if (i - runStart >= 2) {
         for (let j = runStart; j < i; j++) lines[j] = '«REDACTED:env_file»';
         count += 1;
         kinds.add('env_file');

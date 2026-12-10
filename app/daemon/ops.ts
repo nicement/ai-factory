@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { transcriptQuota } from './archive.ts';
+import { transcriptQuota, resolveContainedPath } from './archive.ts';
 import { backupFileName, BACKUP_KEEP_DAYS } from './backup.ts';
 
 export const ATTACHMENT_MAX_BYTES = 1024 * 1024;
@@ -66,7 +66,11 @@ export function purgeTranscripts(
   let filesMissing = 0;
   for (const row of rows) {
     if (row.transcript_path) {
-      const absPath = path.join(transcriptsDir, row.transcript_path);
+      const absPath = resolveContainedPath(transcriptsDir, row.transcript_path);
+      if (!absPath) {
+        filesMissing += 1;
+        continue;
+      }
       if (fs.existsSync(absPath)) {
         fs.unlinkSync(absPath);
         filesDeleted += 1;
@@ -149,5 +153,13 @@ export function safeAttachmentName(name: string): string | null {
 }
 
 export function attachmentPath(attachmentsDir: string, goalId: number, name: string): string {
-  return path.join(attachmentsDir, String(goalId), name);
+  const safe = safeAttachmentName(name);
+  if (!safe) throw new Error('attachment name is not safe');
+  if (!Number.isInteger(goalId) || goalId < 0) throw new Error('goal id is not safe');
+  const base = path.resolve(attachmentsDir, String(goalId));
+  const resolved = path.resolve(base, safe);
+  if (resolved !== base && !resolved.startsWith(base + path.sep)) {
+    throw new Error('attachment path escapes its directory');
+  }
+  return resolved;
 }

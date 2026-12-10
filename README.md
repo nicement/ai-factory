@@ -67,6 +67,8 @@ bash scripts/install.sh --with-tailscale
 
 With this option the script installs Tailscale when missing, connects it, and runs `tailscale serve --bg http://127.0.0.1:8787` (or the port in `FACTORY_WEB_PORT`). Anything already done is skipped, and running it again does nothing twice. Without the option, the script behaves exactly as before and Tailscale is untouched.
 
+`tailscale serve` makes the dashboard readable to everyone on the tailnet, so restrict it with a Tailscale ACL that allows only the owner's devices to reach the factory device (for example, allow the owner's user tag on the dashboard port and deny the rest). Every dashboard page and API call requires an operator login, but the ACL is the layer that keeps the login prompt itself off other tailnet devices.
+
 First-time login still needs a person. When Tailscale is not connected yet, the script logs in with `TAILSCALE_AUTHKEY` when that environment variable is set:
 
 ```sh
