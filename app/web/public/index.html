@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI factory</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; background: #f6f6f4; color: #222; }
+header { background: #222; color: #fff; padding: 10px 16px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+header a { color: #ddd; text-decoration: none; }
+header a:hover { color: #fff; }
+header .brand { font-weight: 700; color: #fff; }
+.badge { display: inline-block; min-width: 20px; text-align: center; background: #c0392b; color: #fff; border-radius: 10px; padding: 1px 6px; font-size: 12px; font-weight: 700; }
+.badge.zero { display: none; }
+main { max-width: 980px; margin: 0 auto; padding: 16px; }
+section { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+h1 { font-size: 20px; margin: 0 0 12px; }
+h2 { font-size: 16px; margin: 0 0 8px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid #eee; padding: 6px 8px; text-align: left; font-size: 14px; vertical-align: top; }
+input, select, textarea, button { font-size: 14px; padding: 6px 8px; margin: 2px 4px 2px 0; }
+button { cursor: pointer; }
+button.primary { background: #222; color: #fff; border: 1px solid #222; border-radius: 4px; }
+button.danger { background: #fff; color: #c0392b; border: 1px solid #c0392b; border-radius: 4px; }
+.old30 { background: #fff3e0; }
+.old120 { background: #ffebee; }
+.flash { animation: flash 3s; }
+@keyframes flash { from { background: #fff9c4; } to { background: #fff; } }
+.muted { color: #777; font-size: 13px; }
+.cards { display: flex; gap: 12px; flex-wrap: wrap; }
+.card { flex: 1; min-width: 180px; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
+.card .num { font-size: 28px; font-weight: 700; }
+pre { background: #f0f0ee; padding: 10px; overflow: auto; font-size: 13px; white-space: pre-wrap; }
+.tabs button { border: 1px solid #ccc; background: #fff; border-radius: 4px; }
+.tabs button.active { background: #222; color: #fff; border-color: #222; }
+.msg { border-bottom: 1px solid #eee; padding: 8px 0; font-size: 13px; }
+.msg .kind { font-weight: 700; }
+@media (max-width: 640px) { main { padding: 8px; } .cards { flex-direction: column; } }
+</style>
+</head>
+<body>
+<header>
+<span class="brand">AI factory</span>
+<a href="#/">개요</a>
+<a href="#/goals">목표</a>
+<a href="#/inbox">개입함 <span class="badge zero" id="inbox-badge">0</span></a>
+<a href="#/accounts">계정</a>
+<a href="#/settings">설정</a>
+<span id="login-state" class="muted"></span>
+</header>
+<main id="app"></main>
+<script>
+const app = document.getElementById('app');
+const badge = document.getElementById('inbox-badge');
+const loginState = document.getElementById('login-state');
+let attention = { total: 0 };
+let loggedIn = false;
+let seenInboxIds = new Set();
+let backgroundAt = null;
+
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function cookie(name) {
+  const parts = document.cookie.split(';');
+  for (const part of parts) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim());
+  }
+  return '';
+}
+function ageMinutes(createdAt) {
+  const t = Date.parse(createdAt.replace(' ', 'T') + 'Z');
+  if (Number.isNaN(t)) return 0;
+  return Math.max(0, Math.floor((Date.now() - t) / 60000));
+}
+function ageClass(createdAt) {
+  const m = ageMinutes(createdAt);
+  if (m >= 120) return 'old120';
+  if (m >= 30) return 'old30';
+  return '';
+}
+async function api(path, options) {
+  const opts = options || {};
+  opts.headers = opts.headers || {};
+  if (opts.body !== undefined) opts.headers['Content-Type'] = 'application/json';
+  const csrf = cookie('factory_csrf');
+  if (csrf && (opts.method === 'POST' || opts.method === 'PATCH')) opts.headers['x-csrf-token'] = csrf;
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+function drawFaviconDot() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32; canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#222';
+  ctx.fillRect(0, 0, 32, 32);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText('F', 8, 24);
+  if (attention.total > 0) {
+    ctx.fillStyle = '#c0392b';
+    ctx.beginPath();
+    ctx.arc(26, 6, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  let link = document.querySelector('link[rel="icon"]');
+  if (!link) {
+    link = document.createElement('link');
+    link.rel = 'icon';
+    document.head.appendChild(link);
+  }
+  link.href = canvas.toDataURL();
+}
+async function refreshAttention() {
+  try {
+    attention = await api('/api/attention');
+  } catch (e) {
+    return;
+  }
+  badge.textContent = String(attention.total);
+  badge.classList.toggle('zero', attention.total === 0);
+  document.title = attention.total > 0 ? '(' + attention.total + ') AI factory' : 'AI factory';
+  drawFaviconDot();
+}
+function loginForm() {
+  return '<section><h1>로그인</h1><p class="muted">쓰기 작업에는 운영자 토큰이 필요합니다. 읽기 화면은 로그인 없이 볼 수 있습니다.</p>' +
+    '<input id="login-id" placeholder="login" value="owner"> ' +
+    '<input id="login-token" type="password" placeholder="operator token"> ' +
+    '<button class="primary" id="login-btn">로그인</button> <span id="login-msg" class="muted"></span></section>';
+}
+function wireLogin() {
+  const btn = document.getElementById('login-btn');
+  if (!btn) return;
+  btn.onclick = async () => {
+    const login = document.getElementById('login-id').value;
+    const token = document.getElementById('login-token').value;
+    try {
+      const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, token }) });
+      loggedIn = true;
+      loginState.textContent = '운영자: ' + esc(data.login);
+      render();
+    } catch (e) {
+      document.getElementById('login-msg').textContent = e.message;
+    }
+  };
+}
+function overviewHtml(o) {
+  const a = o.attention;
+  const factoryRows = o.factories.map(f =>
+    '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.label) + '</td><td>' + esc(f.status) + '</td><td>' +
+    esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>$' + esc(f.today_cost_usd) + '</td><td>' +
+    esc(f.heartbeat_at) + '</td></tr>').join('');
+  const accountRows = o.accounts.map(c =>
+    '<tr><td>' + esc(c.display_name) + '</td><td>' + esc(c.limit_status) + '</td><td>' +
+    esc(c.login_expires_at) + '</td><td>' + esc(c.runs_today) + '</td></tr>').join('');
+  const statusRows = Object.entries(o.goals_by_status).map(([s, c]) =>
+    '<tr><td>' + esc(s) + '</td><td>' + esc(c) + '</td></tr>').join('');
+  return '<div class="cards">' +
+    '<div class="card"><div class="num">' + esc(a.total) + '</div><div>처리할 일</div>' +
+    '<div class="muted">계획 승인 ' + esc(a.plan_approval) + ' · 질문 ' + esc(a.question) + ' · 막힘 ' + esc(a.block) + ' · merge 준비 ' + esc(a.merge_ready) + ' · 경고 ' + esc(a.warning) + ' · knowledge ' + esc(a.knowledge) + '</div></div>' +
+    '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div>가장 오래 기다린 요청</div></div>' +
+    '<div class="card"><div class="num">' + esc(o.factories.length) + '</div><div>공장</div></div></div>' +
+    '<section><h2>공장</h2><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + factoryRows + '</table></section>' +
+    '<section><h2>계정</h2><table><tr><th>이름</th><th>한도</th><th>로그인 만료</th><th>오늘 run</th></tr>' + accountRows + '</table></section>' +
+    '<section><h2>목표 상태</h2><table><tr><th>상태</th><th>개수</th></tr>' + statusRows + '</table></section>';
+}
+function goalsHtml(goals, query) {
+  const rows = goals.map(g =>
+    '<tr><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td>' + esc(g.status) + '</td><td>' +
+    esc(g.factory_id) + '</td><td>' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td>$' +
+    esc(g.cost_usd) + '</td><td>' + esc(g.created_at) + '</td></tr>').join('');
+  const repos = query.repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('');
+  return '<section><h1>목표 등록</h1>' +
+    '<input id="g-title" placeholder="제목" size="40"> ' +
+    '<select id="g-repo">' + repos + '</select> ' +
+    '<input id="g-priority" type="number" value="0" style="width:70px"> ' +
+    '<input id="g-budget" type="number" step="0.01" placeholder="예산($)"> ' +
+    '<br><textarea id="g-body" rows="3" cols="80" placeholder="본문"></textarea><br>' +
+    '<button class="primary" id="g-create">등록</button> <span id="g-msg" class="muted"></span>' +
+    (loggedIn ? '' : '<p class="muted">등록하려면 먼저 로그인하세요.</p>') + '</section>' +
+    '<section><h2>목표 목록</h2>' +
+    '<label>상태 <select id="f-status"><option value="">전체</option>' +
+    ['draft','queued','planning','plan_review','running','reviewing','fixing','waiting_human','ready_to_merge','done','paused','limited','failed','cancelled'].map(s => '<option value="' + s + '">' + s + '</option>').join('') +
+    '</select></label> <label>공장 <input id="f-factory" size="6"></label> ' +
+    '<button id="f-apply">필터</button>' +
+    '<table><tr><th>제목</th><th>상태</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + '</table></section>';
+}
+function goalDetailHtml(d) {
+  const g = d.goal;
+  const planRows = d.plans.map(p =>
+    '<tr><td>v' + esc(p.version) + '</td><td>' + esc(p.summary) + '</td><td>' + esc(p.status) + '</td><td>' +
+    esc(p.decided_by) + '</td><td>' + esc(p.decided_at) + '</td><td><a href="#/plans/' + p.id + '">검토</a></td></tr>').join('');
+  const taskRows = d.tasks.map(t =>
+    '<tr><td>' + esc(t.key) + '</td><td>' + esc(t.kind) + '</td><td>' + esc(t.title) + '</td><td>' + esc(t.status) + '</td><td>' + esc(t.attempts) + '</td><td>' + esc(t.branch) + '</td></tr>').join('');
+  const decRows = d.decisions.map(x =>
+    '<tr><td>' + esc(x.topic) + '</td><td>' + esc(x.choice) + '</td><td>' + esc(x.source) + '</td><td>' + esc(x.status) + '</td></tr>').join('');
+  const artRows = d.artifacts.map(a =>
+    '<tr><td>' + esc(a.kind) + '</td><td>' + esc(a.ref) + '</td><td>' + esc(a.note) + '</td></tr>').join('');
+  const reqRows = d.requests.map(r =>
+    '<tr><td>' + esc(r.kind) + '</td><td>' + esc(r.prompt) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.answer) + '</td></tr>').join('');
+  return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' +
+    '<p class="muted">상태 ' + esc(g.status) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
+    ' · 비용 $' + esc(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
+    '<button data-control="pause">일시정지</button> <button data-control="cancel" class="danger">취소</button> ' +
+    '<button data-control="resume" data-resume-to="queued">재개(queued)</button> ' +
+    '<span id="ctl-msg" class="muted"></span></section>' +
+    '<section><h2>계획</h2><table><tr><th>버전</th><th>요약</th><th>상태</th><th>승인자</th><th>승인 시각</th><th></th></tr>' + planRows + '</table></section>' +
+    '<section><h2>작업</h2><table><tr><th>key</th><th>종류</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + taskRows + '</table></section>' +
+    '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th></tr>' + decRows + '</table></section>' +
+    '<section><h2>산출물</h2><table><tr><th>종류</th><th>ref</th><th>비고</th></tr>' + artRows + '</table></section>' +
+    '<section><h2>요청</h2><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + reqRows + '</table></section>' +
+    '<section><h2>run</h2><div id="runs"></div><h2>이벤트</h2><div id="events"></div></section>';
+}
+function planHtml(p) {
+  const parsed = p.plan.parsed || {};
+  const tasks = (parsed.tasks || []).map(t =>
+    '<tr><td>' + esc(t.key) + '</td><td>' + esc(t.kind) + '</td><td>' + esc(t.title) + '</td><td>' + esc(t.contract && t.contract.verify_cmd) + '</td></tr>').join('');
+  const decisions = (parsed.decisions || []).map(x =>
+    '<tr><td>' + esc(x.topic) + '</td><td>' + esc(x.choice) + '</td><td>' + esc(x.rationale) + '</td></tr>').join('');
+  const validation = (p.validation || []).map(e => '<li>' + esc(e) + '</li>').join('');
+  const proposed = p.plan.status === 'proposed';
+  return '<section><h1>계획 검토 v' + esc(p.plan.version) + ' — ' + esc(p.plan.goal_title) + '</h1>' +
+    '<p>' + esc(p.plan.summary) + '</p><p class="muted">상태 ' + esc(p.plan.status) + ' · 목표 상태 ' + esc(p.plan.goal_status) + '</p>' +
+    '<h2>작업</h2><table><tr><th>key</th><th>종류</th><th>제목</th><th>verify_cmd</th></tr>' + tasks + '</table>' +
+    '<h2>결정</h2><table><tr><th>주제</th><th>선택</th><th>근거</th></tr>' + decisions + '</table>' +
+    '<h2>검증 결과</h2>' + (validation ? '<ul>' + validation + '</ul>' : '<p>통과</p>') +
+    (proposed ? '<button class="primary" id="plan-approve">승인</button> <input id="reject-note" placeholder="반려 의견"> <button class="danger" id="plan-reject">반려</button> <span id="plan-msg" class="muted"></span>' : '') +
+    '</section>';
+}
+function inboxHtml(data, kind) {
+  const tabs = [['', '전체'], ['plan_approval', '계획 승인'], ['question', '질문'], ['block', '막힘'], ['merge_ready', 'merge 준비'], ['account_mismatch', '계정'], ['knowledge', 'knowledge']];
+  const tabHtml = tabs.map(([k, label]) =>
+    '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '">' + label + '</button>').join(' ');
+  const rows = data.items.map(item => {
+    const isNew = !seenInboxIds.has(item.source + ':' + item.id);
+    const link = item.plan_id ? ' <a href="#/plans/' + item.plan_id + '">계획 검토</a>' : '';
+    const goalLink = item.goal_id ? ' <a href="#/goals/' + item.goal_id + '">목표</a>' : '';
+    let action = '';
+    if (item.source === 'request' && item.kind === 'question') {
+      action = ' <input data-answer-for="' + item.id + '" placeholder="답변"> <button data-answer="' + item.id + '">답변</button>';
+    } else if (item.source === 'request' && item.kind === 'merge_ready') {
+      action = ' <button data-answer="' + item.id + '" data-answer-text="merged">merge 완료 표시</button>';
+    } else if (item.source === 'request' && item.kind === 'account_mismatch') {
+      action = ' <button data-answer="' + item.id + '" data-answer-text="acknowledged">확인</button>';
+    } else if (item.source === 'block') {
+      action = ' <input data-answer-for="' + item.id + '" placeholder="해결 방법"> <button data-block="' + item.id + '">해결</button>';
+    } else if (item.source === 'knowledge') {
+      action = ' <button data-knowledge="' + item.id + '" data-kact="approve">승인</button> <button data-knowledge="' + item.id + '" data-kact="retire">폐기</button>';
+    }
+    return '<tr class="' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '"><td>' + esc(item.kind) + '</td><td>' + esc(item.title) + '</td><td>' + esc(item.prompt) + '</td><td>' + esc(item.created_at) + ' (' + ageMinutes(item.created_at) + '분)</td><td>' + link + goalLink + action + '</td></tr>';
+  }).join('');
+  for (const item of data.items) seenInboxIds.add(item.source + ':' + item.id);
+  return '<section><h1>개입함 (' + esc(data.total) + ')</h1><div class="tabs">' + tabHtml + '</div>' +
+    '<table><tr><th>종류</th><th>목표</th><th>내용</th><th>생성</th><th>처리</th></tr>' + rows + '</table></section>';
+}
+function runHtml(run, messages) {
+  const r = run.run;
+  const rows = messages.messages.map(m =>
+    '<div class="msg"><span class="kind">' + esc(m.type) + (m.subtype ? '/' + esc(m.subtype) : '') + '</span> ' +
+    (m.tool_name ? '<b>' + esc(m.tool_name) + '</b> ' : '') +
+    '<span class="muted">seq ' + esc(m.seq) + ' · 가림 ' + esc(m.redactions) + '개</span><pre>' + esc(m.body || m.preview) + '</pre></div>').join('');
+  return '<section><h1>run ' + esc(r.id) + ' — ' + esc(r.role) + '</h1>' +
+    '<p class="muted">목표 ' + esc(r.goal_title) + ' · 계정 ' + esc(r.account_name) + ' · 공장 ' + esc(r.factory_id) +
+    ' · 비용 $' + esc(r.cost_usd) + ' (' + esc(r.cost_source) + ') · 원문 ' + esc(r.transcript_state) +
+    ' · 메시지 ' + esc(r.stored_messages) + '개</p>' + rows + '</section>';
+}
+function accountsHtml(accounts) {
+  const rows = accounts.map(a =>
+    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.email) + '</td><td>' + esc(a.org_name) + '</td><td>' + esc(a.subscription_type) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.login_expires_at) + '</td><td>' + esc(a.runs) + '</td><td>$' + esc(a.cost_usd) + '</td></tr>').join('');
+  return '<section><h1>계정</h1><table><tr><th>이름</th><th>이메일</th><th>조직</th><th>구독</th><th>한도</th><th>로그인 만료</th><th>run</th><th>비용</th></tr>' + rows + '</table></section>';
+}
+function settingsHtml(settings, rules, repos, operators) {
+  const ruleRows = rules.map(r =>
+    '<tr><td>' + esc(r.topic_pattern) + '</td><td>' + esc(r.answer) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td><td><button data-rule="' + r.id + '" data-enabled="' + (r.enabled ? 'false' : 'true') + '">' + (r.enabled ? '끄기' : '켜기') + '</button></td></tr>').join('');
+  const repoRows = repos.map(r =>
+    '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.default_branch) + '</td><td>' + esc(r.owner_factory_id) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td></tr>').join('');
+  const opRows = operators.map(o =>
+    '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(o.role) + '</td><td>' + esc(o.disabled_at) + '</td></tr>').join('');
+  const settingRows = Object.entries(settings.settings).map(([k, v]) =>
+    '<tr><td>' + esc(k) + '</td><td>' + esc(v) + '</td></tr>').join('');
+  return '<section><h1>설정</h1><h2>settings</h2><table><tr><th>키</th><th>값</th></tr>' + settingRows + '</table>' +
+    '<h2>rules (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + ruleRows + '</table>' +
+    '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th></tr>' + repoRows + '</table>' +
+    '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th></tr>' + opRows + '</table></section>';
+}
+async function render() {
+  const hash = location.hash.slice(2) || '';
+  const parts = hash.split('/');
+  try {
+    if (parts[0] === 'goals' && parts[1]) {
+      const d = await api('/api/goals/' + parts[1]);
+      app.innerHTML = goalDetailHtml(d);
+      const runs = await api('/api/goals/' + parts[1] + '/runs');
+      document.getElementById('runs').innerHTML = runs.runs.map(r =>
+        '<div><a href="#/runs/' + r.id + '">run ' + r.id + ' ' + esc(r.role) + '</a> ' + esc(r.result_subtype) + ' $' + esc(r.cost_usd) + ' ' + esc(r.transcript_state) + '</div>').join('') || 'run 없음';
+      const events = await api('/api/goals/' + parts[1] + '/events');
+      document.getElementById('events').innerHTML = events.events.map(e =>
+        '<div>' + esc(e.ts) + ' ' + esc(e.actor_type) + ' ' + esc(e.kind) + ' ' + esc(e.message) + '</div>').join('') || '이벤트 없음';
+      app.querySelectorAll('[data-control]').forEach(btn => {
+        btn.onclick = async () => {
+          const action = btn.getAttribute('data-control');
+          const payload = action === 'resume' ? { resume_to: btn.getAttribute('data-resume-to') } : undefined;
+          try {
+            await api('/api/goals/' + parts[1] + '/controls', { method: 'POST', body: JSON.stringify({ action, payload }) });
+            document.getElementById('ctl-msg').textContent = '제어 요청을 기록했습니다. 데몬이 적용합니다.';
+            render();
+          } catch (e) {
+            document.getElementById('ctl-msg').textContent = e.message;
+          }
+        };
+      });
+    } else if (parts[0] === 'goals') {
+      const repos = await api('/api/repos');
+      const params = new URLSearchParams(location.search);
+      const status = params.get('status') || '';
+      const factory = params.get('factory') || '';
+      const q = '/api/goals' + ((status || factory) ? ('?status=' + encodeURIComponent(status) + '&factory=' + encodeURIComponent(factory)) : '');
+      const data = await api(q);
+      app.innerHTML = goalsHtml(data.goals, { repos: repos.repos });
+      document.getElementById('g-create').onclick = async () => {
+        try {
+          const body = {
+            title: document.getElementById('g-title').value,
+            body: document.getElementById('g-body').value,
+            repo_id: Number(document.getElementById('g-repo').value),
+            priority: Number(document.getElementById('g-priority').value),
+            budget_usd: document.getElementById('g-budget').value ? Number(document.getElementById('g-budget').value) : null
+          };
+          const created = await api('/api/goals', { method: 'POST', body: JSON.stringify(body) });
+          location.hash = '#/goals/' + created.goal_id;
+        } catch (e) {
+          document.getElementById('g-msg').textContent = e.message;
+        }
+      };
+      document.getElementById('f-apply').onclick = () => {
+        const s = document.getElementById('f-status').value;
+        const f = document.getElementById('f-factory').value;
+        location.search = '?status=' + encodeURIComponent(s) + '&factory=' + encodeURIComponent(f);
+        render();
+      };
+    } else if (parts[0] === 'plans' && parts[1]) {
+      const p = await api('/api/plans/' + parts[1]);
+      app.innerHTML = planHtml(p);
+      const approve = document.getElementById('plan-approve');
+      if (approve) {
+        approve.onclick = async () => {
+          try {
+            await api('/api/plans/' + parts[1] + '/approve', { method: 'POST', body: JSON.stringify({}) });
+            render();
+          } catch (e) {
+            document.getElementById('plan-msg').textContent = e.message;
+          }
+        };
+        document.getElementById('plan-reject').onclick = async () => {
+          try {
+            const note = document.getElementById('reject-note').value;
+            await api('/api/plans/' + parts[1] + '/reject', { method: 'POST', body: JSON.stringify({ note }) });
+            render();
+          } catch (e) {
+            document.getElementById('plan-msg').textContent = e.message;
+          }
+        };
+      }
+    } else if (parts[0] === 'inbox') {
+      const params = new URLSearchParams(location.search);
+      const kind = params.get('kind') || '';
+      const data = await api('/api/inbox' + (kind ? ('?kind=' + encodeURIComponent(kind)) : ''));
+      app.innerHTML = inboxHtml(data, kind);
+      app.querySelectorAll('[data-kind]').forEach(btn => {
+        btn.onclick = () => {
+          location.search = btn.getAttribute('data-kind') ? ('?kind=' + encodeURIComponent(btn.getAttribute('data-kind'))) : '';
+          render();
+        };
+      });
+      app.querySelectorAll('[data-answer]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute('data-answer');
+          const fixed = btn.getAttribute('data-answer-text');
+          const input = app.querySelector('[data-answer-for="' + id + '"]');
+          const answer = fixed || (input ? input.value : '');
+          if (!answer) return;
+          await api('/api/requests/' + id + '/answer', { method: 'POST', body: JSON.stringify({ answer }) });
+          render();
+        };
+      });
+      app.querySelectorAll('[data-block]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute('data-block');
+          const input = app.querySelector('[data-answer-for="' + id + '"]');
+          const answer = input ? input.value : '';
+          if (!answer) return;
+          await api('/api/blocks/' + id + '/resolve', { method: 'POST', body: JSON.stringify({ answer }) });
+          render();
+        };
+      });
+      app.querySelectorAll('[data-knowledge]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute('data-knowledge');
+          const action = btn.getAttribute('data-kact');
+          await api('/api/knowledge/' + id + '/' + action, { method: 'POST', body: JSON.stringify({}) });
+          render();
+        };
+      });
+    } else if (parts[0] === 'runs' && parts[1]) {
+      const run = await api('/api/runs/' + parts[1]);
+      const messages = await api('/api/runs/' + parts[1] + '/messages');
+      app.innerHTML = runHtml(run, messages);
+    } else if (parts[0] === 'accounts') {
+      const data = await api('/api/accounts');
+      app.innerHTML = accountsHtml(data.accounts);
+    } else if (parts[0] === 'settings') {
+      const settings = await api('/api/settings');
+      const rules = await api('/api/rules');
+      const repos = await api('/api/repos');
+      const operators = await api('/api/operators');
+      app.innerHTML = settingsHtml(settings, rules.rules, repos.repos, operators.operators);
+      app.querySelectorAll('[data-rule]').forEach(btn => {
+        btn.onclick = async () => {
+          await api('/api/rules/' + btn.getAttribute('data-rule'), { method: 'PATCH', body: JSON.stringify({ enabled: btn.getAttribute('data-enabled') === 'true' }) });
+          render();
+        };
+      });
+    } else {
+      const o = await api('/api/overview');
+      app.innerHTML = overviewHtml(o);
+    }
+    if (!loggedIn) {
+      app.innerHTML += loginForm();
+      wireLogin();
+    }
+  } catch (e) {
+    app.innerHTML = '<section><h1>오류</h1><p>' + esc(e.message) + '</p></section>' + loginForm();
+    wireLogin();
+  }
+}
+function startStream() {
+  try {
+    const source = new EventSource('/api/stream?after=0');
+    source.addEventListener('attention', (event) => {
+      try {
+        attention = JSON.parse(event.data);
+      } catch (e) {
+        return;
+      }
+      badge.textContent = String(attention.total);
+      badge.classList.toggle('zero', attention.total === 0);
+      document.title = attention.total > 0 ? '(' + attention.total + ') AI factory' : 'AI factory';
+      drawFaviconDot();
+    });
+    source.addEventListener('event', () => { render(); });
+  } catch (e) {
+    return;
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    backgroundAt = Date.now();
+  } else if (backgroundAt !== null) {
+    backgroundAt = null;
+    refreshAttention();
+    render();
+  }
+});
+window.addEventListener('hashchange', render);
+setInterval(refreshAttention, 15000);
+refreshAttention();
+render();
+startStream();
+</script>
+</body>
+</html>

@@ -500,6 +500,88 @@ export function spentTodayUsd(db: DatabaseSync, factoryId: string): number {
   return row.s;
 }
 
+export function approvePlan(
+  db: DatabaseSync,
+  planId: number,
+  operatorId: number,
+): { ok: boolean; reason?: string } {
+  const plan = db
+    .prepare(`SELECT id, goal_id, body, status FROM plans WHERE id = ?`)
+    .get(planId) as { id: number; goal_id: number; body: string; status: string } | undefined;
+  if (!plan) return { ok: false, reason: 'plan not found' };
+  if (plan.status !== 'proposed') return { ok: false, reason: 'plan not proposed' };
+  const goal = getGoal(db, plan.goal_id);
+  if (!goal) return { ok: false, reason: 'goal not found' };
+  if (goal.status !== 'plan_review') return { ok: false, reason: 'goal not in plan_review' };
+  db.prepare(
+    `UPDATE plans SET status = 'approved', decided_by = ?, decided_at = datetime('now') WHERE id = ?`,
+  ).run(operatorId, planId);
+  db.prepare(
+    `UPDATE human_requests SET status = 'answered', answer = 'approved', answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
+  ).run(operatorId, planId);
+  const draft = JSON.parse(plan.body) as PlanSubmissionDraft;
+  const tasks = normalizePlanTasks(draft.tasks ?? []);
+  for (const task of tasks) {
+    db.prepare(
+      `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'todo')`,
+    ).run(
+      plan.goal_id,
+      plan.id,
+      task.key,
+      task.kind,
+      task.title,
+      JSON.stringify(task.contract),
+      JSON.stringify(task.depends_on),
+    );
+  }
+  for (const decision of draft.decisions ?? []) {
+    if (!decision.topic || !decision.choice) continue;
+    db.prepare(
+      `INSERT INTO decisions (goal_id, topic, choice, rationale, source, status) VALUES (?, ?, ?, ?, 'plan', 'active')`,
+    ).run(plan.goal_id, decision.topic, decision.choice, decision.rationale ?? null);
+  }
+  const result = setGoalStatus(db, goal, 'approve');
+  insertEvent(db, {
+    actorType: 'human',
+    operatorId,
+    goalId: plan.goal_id,
+    kind: 'plan_approve',
+    message: `plan ${planId} approved`,
+  });
+  return { ok: result.ok, reason: result.reason };
+}
+
+export function rejectPlan(
+  db: DatabaseSync,
+  planId: number,
+  operatorId: number,
+  note: string | null,
+): { ok: boolean; reason?: string } {
+  const plan = db
+    .prepare(`SELECT id, goal_id, body, status FROM plans WHERE id = ?`)
+    .get(planId) as { id: number; goal_id: number; body: string; status: string } | undefined;
+  if (!plan) return { ok: false, reason: 'plan not found' };
+  if (plan.status !== 'proposed') return { ok: false, reason: 'plan not proposed' };
+  const goal = getGoal(db, plan.goal_id);
+  if (!goal) return { ok: false, reason: 'goal not found' };
+  if (goal.status !== 'plan_review') return { ok: false, reason: 'goal not in plan_review' };
+  db.prepare(
+    `UPDATE plans SET status = 'rejected', decided_by = ?, decided_note = ?, decided_at = datetime('now') WHERE id = ?`,
+  ).run(operatorId, note, planId);
+  db.prepare(
+    `UPDATE human_requests SET status = 'answered', answer = ?, answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
+  ).run(note ? `rejected: ${note}` : 'rejected', operatorId, planId);
+  const result = setGoalStatus(db, goal, 'reject');
+  insertEvent(db, {
+    actorType: 'human',
+    operatorId,
+    goalId: plan.goal_id,
+    kind: 'plan_reject',
+    message: `plan ${planId} rejected`,
+  });
+  return { ok: result.ok, reason: result.reason };
+}
+
 export async function runGoalStep(
   db: DatabaseSync,
   deps: LoopDeps,
@@ -604,37 +686,10 @@ export async function runGoalStep(
       const current = getGoal(db, goalId);
       if (!current) return { goalId, status, prBranch };
       if (!approve) {
-        setGoalStatus(db, current, 'reject');
+        rejectPlan(db, plan.id, current.created_by, null);
         return { goalId, status: 'planning', prBranch };
       }
-      db.prepare(
-        `UPDATE plans SET status = 'approved', decided_by = ?, decided_at = datetime('now') WHERE id = ?`,
-      ).run(current.created_by, plan.id);
-      db.prepare(
-        `UPDATE human_requests SET status = 'answered', answer = 'approved', answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
-      ).run(current.created_by, plan.id);
-      const draft = JSON.parse(plan.body) as PlanSubmissionDraft;
-      const tasks = normalizePlanTasks(draft.tasks ?? []);
-      for (const task of tasks) {
-        db.prepare(
-          `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'todo')`,
-        ).run(
-          goalId,
-          plan.id,
-          task.key,
-          task.kind,
-          task.title,
-          JSON.stringify(task.contract),
-          JSON.stringify(task.depends_on),
-        );
-      }
-      for (const decision of draft.decisions ?? []) {
-        if (!decision.topic || !decision.choice) continue;
-        db.prepare(
-          `INSERT INTO decisions (goal_id, topic, choice, rationale, source, status) VALUES (?, ?, ?, ?, 'plan', 'active')`,
-        ).run(goalId, decision.topic, decision.choice, decision.rationale ?? null);
-      }
-      setGoalStatus(db, current, 'approve');
+      approvePlan(db, plan.id, current.created_by);
       continue;
     }
     if (status === 'running' || status === 'fixing') {
