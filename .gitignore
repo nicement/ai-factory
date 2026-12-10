@@ -1,0 +1,19 @@
+# 의존성·빌드 결과물
+node_modules/
+dist/
+
+# 실행 시 생기는 것 (계획서 3.1: data/, backups/, logs/)
+data/
+backups/
+logs/
+*.db
+*.db-wal
+*.db-shm
+
+# 비밀·환경
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store

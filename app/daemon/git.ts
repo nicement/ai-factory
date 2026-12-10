@@ -1,0 +1,55 @@
+export function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'task';
+}
+
+export function branchName(factoryId: string, goalId: number, slug: string): string {
+  return `factory/${factoryId}/g${goalId}-${slugify(slug)}`;
+}
+
+export function worktreePath(factoryId: string, goalId: number, taskId: number): string {
+  return `worktrees/${factoryId}-g${goalId}-t${taskId}`;
+}
+
+export function buildFetchCommand(repoPath: string): string[] {
+  return ['git', '-C', repoPath, 'fetch'];
+}
+
+export function buildWorktreeAddCommand(
+  repoPath: string,
+  worktree: string,
+  branch: string,
+  defaultBranch: string,
+): string[] {
+  return ['git', '-C', repoPath, 'worktree', 'add', worktree, '-b', branch, `origin/${defaultBranch}`];
+}
+
+export function buildWorktreeRemoveCommand(repoPath: string, worktree: string): string[] {
+  return ['git', '-C', repoPath, 'worktree', 'remove', '--force', worktree];
+}
+
+export function buildPushCommand(branch: string, caller: 'daemon' | 'session'): string[] {
+  if (caller !== 'daemon') {
+    throw new Error('push is daemon-only: sessions must not call git push or gh');
+  }
+  return ['git', 'push', 'origin', branch];
+}
+
+export function buildPrCreateCommand(
+  title: string,
+  body: string,
+  baseBranch: string,
+  caller: 'daemon' | 'session',
+): string[] {
+  if (caller !== 'daemon') {
+    throw new Error('open_pr is daemon-only: sessions must not call gh');
+  }
+  return ['gh', 'pr', 'create', '--base', baseBranch, '--title', title, '--body', body];
+}
+
+export function buildPrViewCommand(prUrl: string): string[] {
+  return ['gh', 'pr', 'view', prUrl, '--json', 'state,mergedAt'];
+}

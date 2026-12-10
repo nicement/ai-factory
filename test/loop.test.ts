@@ -1,0 +1,357 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import type { DatabaseSync } from 'node:sqlite';
+import { openDatabase, applyMigration } from '../app/shared/db.ts';
+import {
+  runLoop,
+  runSession,
+  applyPendingControls,
+  dispatchQueuedGoals,
+} from '../app/daemon/main.ts';
+import type { LoopDeps } from '../app/daemon/main.ts';
+import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
+
+const MIGRATION = fs.readFileSync(
+  new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
+  'utf-8',
+);
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 'factory-test',
+  GIT_AUTHOR_EMAIL: 'factory@test',
+  GIT_COMMITTER_NAME: 'factory-test',
+  GIT_COMMITTER_EMAIL: 'factory@test',
+};
+
+const PLAN_DRAFT = {
+  summary: 'README에 한 줄을 추가한다',
+  decisions: [
+    {
+      topic: 'readme_line',
+      choice: '마지막 줄에 한 줄 추가',
+      rationale: '범위를 한 줄로 한정한다',
+    },
+  ],
+  tasks: [
+    {
+      key: 'readme-line',
+      kind: 'implement',
+      title: 'README 한 줄 추가',
+      depends_on: [],
+      contract: {
+        spec: 'README.md 마지막 줄에 한 줄을 추가한다',
+        acceptance: 'README.md에 추가된 줄이 있고 git log에 커밋이 있다',
+        scope_in: ['README.md'],
+        scope_out: ['그 외 파일'],
+        owned_paths: ['README.md'],
+        defaults: ['기존 내용을 바꾸지 않는다'],
+        verify_cmd: 'grep -q "한 줄 추가" README.md',
+        topics: ['readme'],
+      },
+    },
+  ],
+};
+
+const REVIEW_DRAFT = { verdict: 'pass', findings: [], assumptions: [] };
+
+function fakeHandle(messages: unknown[], email = 'owner@example.com'): QueryHandle {
+  return {
+    async accountInfo() {
+      return { email, organization: 'Owner Org', subscriptionType: 'Claude Max' };
+    },
+    async *[Symbol.asyncIterator]() {
+      for (const message of messages) yield message;
+    },
+  };
+}
+
+function makeFakeSdk(email = 'owner@example.com'): SdkQueryFactory {
+  return {
+    query(request) {
+      if (request.prompt.startsWith('Plan goal')) {
+        return fakeHandle(
+          [
+            { type: 'system', subtype: 'init', session_id: 'fake-plan-1' },
+            { type: 'tool_use', tool_name: 'submit_plan', input: PLAN_DRAFT },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: 'fake-plan-1' },
+          ],
+          email,
+        );
+      }
+      if (request.prompt.startsWith('implement task') || request.prompt.startsWith('fix task')) {
+        const cwd = request.cwd ?? '';
+        fs.appendFileSync(path.join(cwd, 'README.md'), '한 줄 추가: AI factory 연습 목표.\n');
+        execFileSync('git', ['-C', cwd, 'add', 'README.md']);
+        execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', 'README 한 줄 수정'], {
+          env: GIT_ENV,
+        });
+        return fakeHandle(
+          [
+            { type: 'system', subtype: 'init', session_id: 'fake-impl-1' },
+            { type: 'assistant', text: 'done' },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.02, session_id: 'fake-impl-1' },
+          ],
+          email,
+        );
+      }
+      if (request.prompt.startsWith('Review goal')) {
+        return fakeHandle(
+          [
+            { type: 'system', subtype: 'init', session_id: 'fake-review-1' },
+            { type: 'tool_use', tool_name: 'submit_review', input: REVIEW_DRAFT },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: 'fake-review-1' },
+          ],
+          email,
+        );
+      }
+      return fakeHandle(
+        [{ type: 'result', subtype: 'success', total_cost_usd: 0, session_id: 'fake-other' }],
+        email,
+      );
+    },
+  };
+}
+
+function seedDb(db: DatabaseSync, dailyBudget: number | null = 10): void {
+  db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
+  db.prepare(
+    `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name)
+     VALUES (1, 'owner@example.com|org-1', 'owner', 'owner@example.com', 'Owner Org')`,
+  ).run();
+  db.prepare(
+    `INSERT INTO factories (id, label, expected_account_id, daily_budget_usd) VALUES ('f1', 'factory 1', 1, ?)`,
+  ).run(dailyBudget);
+  db.prepare(
+    `INSERT INTO repos (id, name, default_branch, owner_factory_id) VALUES (1, 'practice/repo', 'main', 'f1')`,
+  ).run();
+  db.prepare(
+    `INSERT INTO goals (id, repo_id, title, body, created_by, status)
+     VALUES (1, 1, 'README 한 줄 수정', 'README.md 마지막 줄에 한 줄을 추가한다', 1, 'queued')`,
+  ).run();
+}
+
+function makePracticeRepo(dir: string): { repoRoot: string; origin: string; workRoot: string } {
+  const origin = path.join(dir, 'practice.git');
+  const repoRoot = path.join(dir, 'practice');
+  const workRoot = path.join(dir, 'worktrees');
+  execFileSync('git', ['init', '--bare', '-q', origin]);
+  execFileSync('git', ['clone', '-q', origin, repoRoot]);
+  execFileSync('git', ['-C', repoRoot, 'checkout', '-q', '-b', 'main']);
+  fs.writeFileSync(path.join(repoRoot, 'README.md'), '# 연습 레포\n');
+  execFileSync('git', ['-C', repoRoot, 'add', 'README.md']);
+  execFileSync('git', ['-C', repoRoot, 'commit', '-q', '-m', 'initial'], { env: GIT_ENV });
+  execFileSync('git', ['-C', repoRoot, 'push', '-q', '-u', 'origin', 'main']);
+  execFileSync('git', ['-C', origin, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  fs.mkdirSync(workRoot, { recursive: true });
+  return { repoRoot, origin, workRoot };
+}
+
+function makeDeps(
+  repoRoot: string,
+  workRoot: string,
+  sdk: SdkQueryFactory,
+  approvePlan: (goalId: number, planId: number) => boolean = () => true,
+): LoopDeps {
+  return {
+    sdk,
+    repoRoot,
+    workRoot,
+    expectedAccount: { email: 'owner@example.com', orgName: 'Owner Org', claudeAccountId: 1 },
+    approvePlan,
+  };
+}
+
+function goalStatus(db: DatabaseSync, id = 1): string {
+  const row = db.prepare(`SELECT status FROM goals WHERE id = ?`).get(id) as { status: string };
+  return row.status;
+}
+
+test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db);
+    const { repoRoot, origin, workRoot } = makePracticeRepo(dir);
+    const deps = makeDeps(repoRoot, workRoot, makeFakeSdk());
+    const summary = await runLoop(db, deps);
+    assert.equal(summary.readyToMerge, 1);
+    assert.equal(goalStatus(db), 'ready_to_merge');
+    const task = db
+      .prepare(`SELECT status, branch, worktree_path FROM tasks WHERE goal_id = 1`)
+      .get() as { status: string; branch: string; worktree_path: string };
+    assert.equal(task.status, 'done');
+    assert.equal(task.branch, 'factory/f1/g1-readme-line');
+    const worktreeAbs = path.join(workRoot, task.worktree_path);
+    const readme = fs.readFileSync(path.join(worktreeAbs, 'README.md'), 'utf-8');
+    assert.match(readme, /한 줄 추가/);
+    const log = execFileSync('git', ['-C', worktreeAbs, 'log', '--oneline']).toString();
+    assert.match(log, /README 한 줄 수정/);
+    const pr = db
+      .prepare(`SELECT ref, note FROM artifacts WHERE goal_id = 1 AND kind = 'pr'`)
+      .get() as { ref: string; note: string };
+    assert.equal(pr.ref, 'pr:factory/f1/g1-readme-line');
+    assert.equal(pr.note, 'README 한 줄 수정');
+    const prEvent = db
+      .prepare(`SELECT message, data FROM events WHERE goal_id = 1 AND kind = 'pr'`)
+      .get() as { message: string; data: string };
+    assert.match(prEvent.message, /^gh pr create --base main --title README 한 줄 수정 --body /);
+    const prData = JSON.parse(prEvent.data) as { base: string };
+    assert.equal(prData.base, 'main');
+    const runs = db
+      .prepare(`SELECT role, account_verified FROM runs WHERE goal_id = 1 ORDER BY id`)
+      .all() as Array<{ role: string; account_verified: number }>;
+    assert.deepEqual(
+      runs.map((r) => r.role),
+      ['planner', 'implement', 'review'],
+    );
+    assert.ok(runs.every((r) => r.account_verified === 1));
+    const messages = db
+      .prepare(`SELECT COUNT(*) AS c FROM run_messages`)
+      .get() as { c: number };
+    assert.ok(messages.c >= 3);
+    const originBranches = execFileSync('git', ['-C', origin, 'branch', '--format=%(refname:short)'])
+      .toString()
+      .trim();
+    assert.equal(originBranches, 'main');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('plan을 거절하면 planning으로 돌아가고 task가 없다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db);
+    const { repoRoot, workRoot } = makePracticeRepo(dir);
+    const deps = makeDeps(repoRoot, workRoot, makeFakeSdk(), () => false);
+    await runLoop(db, deps);
+    assert.equal(goalStatus(db), 'planning');
+    const count = db
+      .prepare(`SELECT COUNT(*) AS c FROM tasks WHERE goal_id = 1`)
+      .get() as { c: number };
+    assert.equal(count.c, 0);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pause control이 있으면 실행하지 않고 paused가 된다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db);
+    db.prepare(`INSERT INTO controls (goal_id, action, requested_by) VALUES (1, 'pause', 1)`).run();
+    const { repoRoot, workRoot } = makePracticeRepo(dir);
+    const deps = makeDeps(repoRoot, workRoot, makeFakeSdk());
+    const summary = await runLoop(db, deps);
+    assert.equal(goalStatus(db), 'paused');
+    assert.equal(summary.waitingHuman, 1);
+    const runs = db.prepare(`SELECT COUNT(*) AS c FROM runs`).get() as { c: number };
+    assert.equal(runs.c, 0);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('계정이 다르면 planner run이 실패하고 목표가 failed가 된다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db);
+    const { repoRoot, workRoot } = makePracticeRepo(dir);
+    const deps = makeDeps(repoRoot, workRoot, makeFakeSdk('other@example.com'));
+    await runLoop(db, deps);
+    assert.equal(goalStatus(db), 'failed');
+    const run = db
+      .prepare(`SELECT account_verified FROM runs WHERE goal_id = 1`)
+      .get() as { account_verified: number };
+    assert.equal(run.account_verified, 0);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('일일 예산이 0이면 run을 시작하지 않고 limited로 본다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db, 0);
+    const deps = makeDeps('/tmp', '/tmp', makeFakeSdk());
+    const outcome = await runSession(db, deps, {
+      goalId: 1,
+      taskId: null,
+      role: 'planner',
+      factoryId: 'f1',
+      trigger: 'start',
+      prompt: 'Plan goal 1',
+    });
+    assert.equal(outcome.limited, true);
+    assert.equal(outcome.runId, 0);
+    const runs = db.prepare(`SELECT COUNT(*) AS c FROM runs`).get() as { c: number };
+    assert.equal(runs.c, 0);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('queued 목표는 factory가 없어도 dispatch되지 않는다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
+    db.prepare(`INSERT INTO repos (id, name) VALUES (1, 'practice/repo')`).run();
+    db.prepare(
+      `INSERT INTO goals (id, repo_id, title, body, created_by, status)
+       VALUES (1, 1, 't', 'b', 1, 'queued')`,
+    ).run();
+    const result = dispatchQueuedGoals(db);
+    assert.equal(result.dispatched, 0);
+    assert.equal(result.skipped, 1);
+    assert.equal(goalStatus(db), 'queued');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reassign control은 queued일 때만 factory를 바꾼다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyMigration(db, 1, MIGRATION);
+    seedDb(db);
+    db.prepare(
+      `INSERT INTO controls (goal_id, action, payload, requested_by) VALUES (1, 'reassign', '{"factory_id":"f1"}', 1)`,
+    ).run();
+    const result = applyPendingControls(db, 1);
+    assert.deepEqual(result, { paused: false, cancelled: false });
+    const goal = db
+      .prepare(`SELECT factory_id FROM goals WHERE id = 1`)
+      .get() as { factory_id: string };
+    assert.equal(goal.factory_id, 'f1');
+    const control = db
+      .prepare(`SELECT result FROM controls WHERE goal_id = 1`)
+      .get() as { result: string };
+    assert.equal(control.result, 'reassigned');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
