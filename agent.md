@@ -24,10 +24,10 @@
   자세한 내용은 [docs/agent/m3.md](docs/agent/m3.md).
 - M4 확장 완료, GitHub에 push됨 (2026-12-10, 커밋 473a89d97ec34a75e17681d71ec31c0c4f8033c1).
   자세한 내용은 [docs/agent/m4.md](docs/agent/m4.md).
-- M5 대시보드 다음 단계 완료, 로컬에만 있음 (GitHub push 전). `node --test` 125개 전부 통과.
+- M5 대시보드 다음 단계 완료, GitHub에 push됨 (2026-12-10, 커밋 d5831051c936328b03f6141c35c488544372d452).
   자세한 내용은 [docs/agent/m5.md](docs/agent/m5.md).
 - 시범은 공장 1개로 시작한다. 24GB(16GB 이상 분기)라 공장 2개, 계정 전체 동시 실행 2개까지는 갈 수 있고, 공장 2는 설정(`factory2_enabled`)으로 켠다.
-- 남은 것: 실제 SDK 연결, 진짜 PR, 아이맥 설치, GitHub push.
+- 남은 것: 실제 SDK 연결, 진짜 PR, 아이맥 설치.
 
 ## 디렉터리 (계획서 3.1)
 
@@ -57,7 +57,7 @@ docs/
 - [x] M2 대시보드 MVP (3일) — 통합 개입함, 주의 신호, 계획 검토, run 원문 화면, 목표 목록·등록·상세, 개요 카드, 설정 최소, API, SSE, 운영자 인증. 상세: [docs/agent/m2.md](docs/agent/m2.md)
 - [x] M3 질문 줄이기와 운영 (4일) — decisions, 가정, block, rules, 묶음 처리, 리뷰의 가정 판정, fix 루프, merge 감지, 한도 처리, 재시작 resume, launchd, 백업, 정리, 원문 보관 처리(gz). GitHub push됨. 상세: [docs/agent/m3.md](docs/agent/m3.md)
 - [x] M4 확장 (3일) — 자동 배분 규칙 전체, 공장 2, knowledge 주입, verify 역할. GitHub push됨. 상세: [docs/agent/m4.md](docs/agent/m4.md)
-- [x] M5 대시보드 다음 단계 (5~6일) — 칸반, PR 카드와 merge 준비 배지, diff 미리보기, 부분 수정 후 승인, 가정 판정 덮어쓰기, 묶음 처리, 사용량·한도 화면, 활동 기록, 운영 카드와 버튼, 템플릿·첨부, 규칙·knowledge 화면, 반응형, 원문 수동 정리. 로컬에서 완료, GitHub push 전. 상세: [docs/agent/m5.md](docs/agent/m5.md)
+- [x] M5 대시보드 다음 단계 (5~6일) — 칸반, PR 카드와 merge 준비 배지, diff 미리보기, 부분 수정 후 승인, 가정 판정 덮어쓰기, 묶음 처리, 사용량·한도 화면, 활동 기록, 운영 카드와 버튼, 템플릿·첨부, 규칙·knowledge 화면, 반응형, 원문 수동 정리. GitHub push됨. 상세: [docs/agent/m5.md](docs/agent/m5.md)
 
 MVP는 M0~M3, 약 2.5주이다.
 
