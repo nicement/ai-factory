@@ -40,6 +40,27 @@ It does not do:
 
 ## Installation
 
+One command, on a Mac:
+
+```sh
+bash scripts/install.sh
+```
+
+The script is idempotent: anything already installed is skipped, anything missing is installed. It checks and installs, in order: Homebrew, Node 24 or later, `git`, `gh`, and the Claude Code CLI (via the official native installer — the npm package `@anthropic-ai/claude-code` is deprecated by Anthropic, so the script does not use it). It then checks out the repo to `/Users/Shared/factory/app` (or reuses it when run inside the repo), runs `npm ci` when `node_modules` is absent, creates the `data/`, `data/transcripts/`, `backups/`, and `logs/` directories, and verifies with `npm test` and `npm run typecheck`.
+
+Logins are checked, never fixed automatically. If `gh` or Claude Code is not logged in, the script prints the exact command to run (`gh auth login`, `claude auth login`) and lists it as a remaining manual step at the end. It never prints or stores tokens.
+
+Useful options:
+
+```sh
+bash scripts/install.sh --dry-run   # print what would be done, install nothing
+bash scripts/install.sh --help      # print usage
+```
+
+The script does not install launchd. The non-login auth branch (A/A', B, C, D) is still TBD: before installing launchd, reboot with no one logged in and check which branch works.
+
+Manual install, as a fallback:
+
 ```sh
 git clone https://github.com/nicement/ai-factory.git
 cd ai-factory

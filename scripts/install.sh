@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DRY_RUN=0
+FAILURES=0
+REPO_DIR=""
+MANUAL_STEPS=()
+
+print_usage() {
+  printf 'Usage: bash scripts/install.sh [--dry-run] [--help]\n'
+  printf '\n'
+  printf 'Installs and onboards ai-factory on macOS, one command at a time.\n'
+  printf 'Everything already installed is skipped. Nothing is installed twice.\n'
+  printf 'Logins are checked, never fixed automatically.\n'
+  printf 'Launchd is never installed by this script.\n'
+  printf '\n'
+  printf 'Options:\n'
+  printf '  --dry-run   Print what would be done, install nothing.\n'
+  printf '  --help      Print this help.\n'
+  printf '\n'
+  printf 'Environment:\n'
+  printf '  AI_FACTORY_DIR   Install directory. Default: /Users/Shared/factory/app\n'
+}
+
+say() {
+  printf '%s\n' "$1"
+}
+
+step() {
+  printf '\n==> %s\n' "$1"
+}
+
+skip_msg() {
+  printf '[skip] %s\n' "$1"
+}
+
+ok_msg() {
+  printf '[ok] %s\n' "$1"
+}
+
+warn_msg() {
+  printf '[action needed] %s\n' "$1"
+}
+
+fail_msg() {
+  printf '[fail] %s\n' "$1"
+}
+
+run_cmd() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] would run: %s\n' "$*"
+    return 0
+  fi
+  "$@"
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run)
+      DRY_RUN=1
+      ;;
+    --help)
+      print_usage
+      exit 0
+      ;;
+    *)
+      printf 'Unknown option: %s\n' "$1"
+      print_usage
+      exit 1
+      ;;
+  esac
+  shift
+done
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  printf 'This installer only runs on macOS. Detected OS: %s\n' "$(uname -s)"
+  printf 'Run it on a Mac instead.\n'
+  exit 1
+fi
+
+say 'ai-factory installer. macOS only. Already-installed steps are skipped.'
+
+step 'Homebrew'
+if command -v brew >/dev/null 2>&1; then
+  skip_msg "Homebrew is already installed: $(brew --version | head -n 1)"
+else
+  say 'Homebrew is missing. The official Homebrew installer will now run.'
+  say 'It installs Homebrew and may ask for your password.'
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] would run: /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"\n'
+  else
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    if [ -x /opt/homebrew/bin/brew ]; then
+      eval "$(/opt/homebrew/bin/brew shellenv)"
+    elif [ -x /usr/local/bin/brew ]; then
+      eval "$(/usr/local/bin/brew shellenv)"
+    fi
+    ok_msg 'Homebrew installed'
+  fi
+fi
+
+node_major() {
+  node --version 2>/dev/null | sed 's/^v//; s/\..*//'
+}
+
+step 'Node.js 24 or later'
+if command -v node >/dev/null 2>&1; then
+  NODE_MAJOR="$(node_major)"
+  if [ -n "$NODE_MAJOR" ] && [ "$NODE_MAJOR" -ge 24 ] 2>/dev/null; then
+    skip_msg "Node $(node --version) is already installed"
+  else
+    say "Node $(node --version) is too old. Installing Node 24 with Homebrew."
+    run_cmd brew install node@24
+    run_cmd brew link --overwrite --force node@24
+  fi
+else
+  say 'Node is missing. Installing Node 24 with Homebrew.'
+  run_cmd brew install node@24
+  run_cmd brew link --overwrite --force node@24
+fi
+if [ "$DRY_RUN" -eq 0 ]; then
+  if command -v node >/dev/null 2>&1; then
+    NODE_MAJOR="$(node_major)"
+    if [ -n "$NODE_MAJOR" ] && [ "$NODE_MAJOR" -ge 24 ] 2>/dev/null; then
+      ok_msg "Node $(node --version)"
+    else
+      fail_msg "Node is still below 24 after install: $(node --version)"
+      FAILURES=1
+    fi
+  else
+    fail_msg 'Node is still missing after install.'
+    FAILURES=1
+  fi
+fi
+
+ensure_brew_tool() {
+  step "$1"
+  if command -v "$1" >/dev/null 2>&1; then
+    skip_msg "$1 is already installed"
+    return 0
+  fi
+  say "$1 is missing. Installing with Homebrew."
+  run_cmd brew install "$2"
+}
+
+ensure_brew_tool git git
+ensure_brew_tool gh gh
+
+step 'Claude Code CLI'
+if command -v claude >/dev/null 2>&1; then
+  skip_msg "Claude Code is already installed: $(claude --version 2>/dev/null || true)"
+else
+  say 'Claude Code is missing. Installing with the official native installer from Anthropic.'
+  say 'The npm package @anthropic-ai/claude-code is deprecated by Anthropic, so this script does not use it.'
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] would run: curl -fsSL https://claude.ai/install.sh | bash\n'
+  else
+    curl -fsSL https://claude.ai/install.sh | bash
+    ok_msg 'Claude Code installed'
+  fi
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -f "$SCRIPT_DIR/package.json" ] && [ -f "$SCRIPT_DIR/app/daemon/main.ts" ]; then
+  REPO_DIR="$SCRIPT_DIR"
+else
+  REPO_DIR="${AI_FACTORY_DIR:-/Users/Shared/factory/app}"
+fi
+
+step 'Repository'
+if [ -f "$REPO_DIR/package.json" ] && [ -f "$REPO_DIR/app/daemon/main.ts" ]; then
+  skip_msg "Repository already exists at $REPO_DIR"
+elif [ -d "$REPO_DIR" ]; then
+  fail_msg "Directory $REPO_DIR exists but is not an ai-factory checkout. Move it aside or set AI_FACTORY_DIR."
+  exit 1
+else
+  say "Cloning ai-factory to $REPO_DIR."
+  run_cmd git clone https://github.com/nicement/ai-factory.git "$REPO_DIR"
+fi
+
+step 'Project dependencies'
+if [ -d "$REPO_DIR/node_modules" ]; then
+  skip_msg 'node_modules already exists. Dependencies are not reinstalled.'
+elif [ -f "$REPO_DIR/package-lock.json" ]; then
+  run_cmd npm ci --prefix "$REPO_DIR"
+else
+  run_cmd npm install --prefix "$REPO_DIR"
+fi
+
+step 'Data directories'
+for subdir in data data/transcripts backups logs; do
+  if [ -d "$REPO_DIR/$subdir" ]; then
+    skip_msg "$subdir already exists"
+  else
+    run_cmd mkdir -p "$REPO_DIR/$subdir"
+    if [ "$DRY_RUN" -eq 0 ]; then
+      ok_msg "Created $subdir"
+    fi
+  fi
+done
+
+step 'Verification'
+if [ "$DRY_RUN" -eq 1 ]; then
+  printf '[dry-run] would run: npm test\n'
+  printf '[dry-run] would run: npm run typecheck\n'
+else
+  if (cd "$REPO_DIR" && npm test); then
+    ok_msg 'Tests pass'
+  else
+    fail_msg 'Tests failed. Fix the failures before using the factory.'
+    FAILURES=1
+  fi
+  if (cd "$REPO_DIR" && npm run typecheck); then
+    ok_msg 'Type check passes'
+  else
+    fail_msg 'Type check failed.'
+    FAILURES=1
+  fi
+fi
+
+step 'Logins (checked, never fixed automatically)'
+if gh auth status >/dev/null 2>&1; then
+  ok_msg 'GitHub CLI is logged in'
+else
+  warn_msg 'GitHub CLI is not logged in. Run: gh auth login'
+  MANUAL_STEPS+=('Log in to GitHub: gh auth login')
+fi
+if claude auth status >/dev/null 2>&1; then
+  ok_msg 'Claude Code is logged in'
+else
+  warn_msg 'Claude Code login was not confirmed. Run: claude auth login'
+  MANUAL_STEPS+=('Log in to Claude Code: claude auth login (or claude setup-token for a token-based setup)')
+fi
+
+printf '\n'
+say 'Done. Summary:'
+if [ "${#MANUAL_STEPS[@]}" -eq 0 ]; then
+  say 'No manual steps remain.'
+else
+  say 'Remaining manual steps:'
+  for manual_step in "${MANUAL_STEPS[@]}"; do
+    printf '  - %s\n' "$manual_step"
+  done
+fi
+say 'Next: start the dashboard with npm run start:web and the daemon with npm run start:daemon.'
+say "Launchd is not installed by this script. The non-login auth branch (A/A', B, C, D) is still TBD."
+say 'Before installing launchd, reboot with no one logged in and check which branch works.'
+if [ "$FAILURES" -ne 0 ]; then
+  fail_msg 'Some verification steps failed. See above.'
+  exit 1
+fi
+exit 0

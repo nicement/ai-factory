@@ -96,4 +96,5 @@ npm run start:daemon  # node app/daemon/main.ts — daemon
 ```
 
 - Run `npm install` on the iMac. The SDK 0.3.337 is pinned.
+- Install and onboarding are one command on a Mac: `bash scripts/install.sh` (idempotent, macOS only, `--dry-run` prints what it would do). It checks logins and prints the exact login command when one is missing; it never logs in automatically and never installs launchd.
 - Integration verification runs a "one-line README change" goal from plan approval to PR in a practice repo. Completion is confirmed on screen and in the PR. A 200 from the API alone does not count as done (plan chapter 15).
