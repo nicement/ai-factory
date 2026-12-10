@@ -51,6 +51,34 @@ export function storeRunMessage(
   return { id: Number(row.lastInsertRowid), redactions: redacted.redactions, kinds: redacted.kinds };
 }
 
+export const TOOL_RESULT_FILE_MAX_BYTES = 8 * 1024 * 1024;
+export const TOOL_RESULT_FILE_KEEP_BYTES = 1024 * 1024;
+
+export function truncateToolResultFile(content: string): { text: string; truncated: boolean; omittedBytes: number } {
+  const bytes = Buffer.byteLength(content, 'utf-8');
+  if (bytes <= TOOL_RESULT_FILE_MAX_BYTES) return { text: content, truncated: false, omittedBytes: 0 };
+  const head = content.slice(0, TOOL_RESULT_FILE_KEEP_BYTES);
+  const tail = content.slice(-TOOL_RESULT_FILE_KEEP_BYTES);
+  const omitted = bytes - 2 * TOOL_RESULT_FILE_KEEP_BYTES;
+  return { text: `${head}\n중략(${omitted} bytes)\n${tail}`, truncated: true, omittedBytes: omitted };
+}
+
+export function mergeToolResultFile(
+  db: DatabaseSync,
+  runId: number,
+  seq: number,
+  input: { toolUseId: string; content: string },
+): StoredMessage {
+  const truncated = truncateToolResultFile(input.content);
+  const stored = storeRunMessage(db, runId, seq, {
+    type: 'tool_result_file',
+    toolUseId: input.toolUseId,
+    body: truncated.text,
+  });
+  db.prepare(`UPDATE runs SET tool_result_files = tool_result_files + 1 WHERE id = ?`).run(runId);
+  return stored;
+}
+
 export function markRunHot(db: DatabaseSync, runId: number): void {
   db.prepare(
     `UPDATE runs SET transcript_state = 'hot' WHERE id = ? AND transcript_state = 'live'`,

@@ -18,10 +18,12 @@
 - 아이맥 나머지 확인(디스크, macOS/Node 버전, 비로그인 launchd 인증, pmset)은 확인 불가로 남음. launchd 분기는 TBD — 어느 분기(A~D)도 가정하지 않는다.
 - M1 완료, GitHub에 push됨 (2026-12-10, 커밋 e4292346de6362693b84a5b9642dfa3788e4e570).
   데몬 핵심과 배분·실행 루프, 가짜 SDK 통합 검증을 마쳤다. 자세한 내용은 [docs/agent/m1.md](docs/agent/m1.md).
-- M2 대시보드 MVP 완료, 로컬에만 있음 (GitHub push 전). `node --test` 74개 전부 통과.
+- M2 대시보드 MVP 완료, GitHub에 push됨 (2026-12-10, 커밋 cf2b6fef21d8635e6f525c4d46e1d2c69540378a).
   자세한 내용은 [docs/agent/m2.md](docs/agent/m2.md).
+- M3 질문 줄이기와 운영 완료, 로컬에만 있음 (GitHub push 전). `node --test` 97개 전부 통과.
+  자세한 내용은 [docs/agent/m3.md](docs/agent/m3.md).
 - 시범은 공장 1개로 시작한다. 24GB(16GB 이상 분기)라 공장 2개, 계정 전체 동시 실행 2개까지는 갈 수 있지만, M4에서 확장한다.
-- 남은 것: 실제 SDK 연결, 진짜 PR, M3, M4, M5, 아이맥 설치, GitHub push.
+- 남은 것: 실제 SDK 연결, 진짜 PR, M4, M5, 아이맥 설치, GitHub push.
 
 ## 디렉터리 (계획서 3.1)
 
@@ -29,13 +31,15 @@
 app/
   shared/  db.ts, account.ts, types.ts, schema/migrations/001_init.sql
   daemon/  main.ts, machine.ts, dispatcher.ts, sessions.ts, tools.ts,
-           git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts
+           git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts,
+           archive.ts, merge.ts, questions.ts, backup.ts, launchd.ts
   web/     server.ts, api.ts, sse.ts, auth.ts, public/index.html
 test/      machine.test.ts, redact.test.ts, migration.test.ts, sessions.test.ts,
            tools.test.ts, limits.test.ts, git.test.ts, cleanup.test.ts,
-           run_messages.test.ts, main.test.ts, loop.test.ts, dashboard.test.ts
+           run_messages.test.ts, main.test.ts, loop.test.ts, dashboard.test.ts,
+           archive.test.ts, merge.test.ts, questions.test.ts, ops.test.ts, resume.test.ts
 docs/
-  agent/   performance.md, m1.md, m2.md, rules.md
+  agent/   performance.md, m1.md, m2.md, m3.md, rules.md
 ```
 
 아이맥 설치 경로는 계획서 3.1을 따른다 (`/Users/Shared/factory/app`, `data/factory.db` 등). 이 워크스페이스는 스캐폴드만 둔다.
@@ -45,7 +49,7 @@ docs/
 - [x] M0 사전 확인 — 다른 Mac에서 완료, 아이맥 확인 반나절 남음
 - [x] M1 데몬 핵심 (4일) — 완료 기준 달성, GitHub push됨. 상세: [docs/agent/m1.md](docs/agent/m1.md)
 - [x] M2 대시보드 MVP (3일) — 통합 개입함, 주의 신호, 계획 검토, run 원문 화면, 목표 목록·등록·상세, 개요 카드, 설정 최소, API, SSE, 운영자 인증. 상세: [docs/agent/m2.md](docs/agent/m2.md)
-- [ ] M3 질문 줄이기와 운영 (4일) — decisions, 가정, block, rules, 묶음 처리, 리뷰의 가정 판정, fix 루프, merge 감지, 한도 처리, 재시작 resume, launchd, 백업, 정리, 원문 보관 처리(gz)
+- [x] M3 질문 줄이기와 운영 (4일) — decisions, 가정, block, rules, 묶음 처리, 리뷰의 가정 판정, fix 루프, merge 감지, 한도 처리, 재시작 resume, launchd, 백업, 정리, 원문 보관 처리(gz). 로컬에서 완료, GitHub push 전. 상세: [docs/agent/m3.md](docs/agent/m3.md)
 - [ ] M4 확장 (3일) — 자동 배분 규칙 전체, 공장 2, knowledge 주입, verify 역할
 - [ ] M5 대시보드 다음 단계 (5~6일) — 칸반, PR·CI 카드, diff 미리보기, 부분 수정 후 승인, 가정 판정 덮어쓰기, 묶음 처리, 사용량·한도 화면, 활동 기록, 운영 카드와 버튼, 템플릿·첨부, 규칙·knowledge 화면, 반응형, 원문 수동 정리
 

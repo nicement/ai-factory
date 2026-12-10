@@ -9,6 +9,7 @@ import {
 import { validatePlanSubmission } from '../daemon/tools.ts';
 import type { PlanSubmissionDraft } from '../daemon/tools.ts';
 import type { GoalStatus } from '../shared/types.ts';
+import { readArchivedRun, transcriptQuota } from '../daemon/archive.ts';
 
 export interface ApiResult {
   status: number;
@@ -123,8 +124,9 @@ export function getAttention(db: DatabaseSync): {
   };
 }
 
-export function getOverview(db: DatabaseSync): ApiResult {
+export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResult {
   const attention = getAttention(db);
+  const quota = transcriptsDir ? transcriptQuota(db, transcriptsDir) : null;
   const factories = db
     .prepare(
       `SELECT f.id, f.label, f.status, f.max_concurrency, f.daily_budget_usd, f.heartbeat_at,
@@ -160,6 +162,7 @@ export function getOverview(db: DatabaseSync): ApiResult {
   return ok({
     attention,
     oldest_open_minutes: oldestMinutes,
+    transcript_quota: quota,
     factories,
     accounts,
     goals_by_status: goalsByStatus,
@@ -793,6 +796,7 @@ export function listRunMessages(
   db: DatabaseSync,
   runId: number,
   query: Record<string, string | undefined>,
+  transcriptsDir?: string,
 ): ApiResult {
   const run = db.prepare(`SELECT id, transcript_state FROM runs WHERE id = ?`).get(runId) as
     | { id: number; transcript_state: string }
@@ -801,7 +805,33 @@ export function listRunMessages(
   const after = queryInt(query, 'after', -1);
   const limit = Math.min(Math.max(queryInt(query, 'limit', 200), 1), 500);
   if (run.transcript_state === 'archived') {
-    return ok({ run_id: runId, transcript_state: 'archived', messages: [], archived: true });
+    if (!transcriptsDir) {
+      return ok({ run_id: runId, transcript_state: 'archived', messages: [], archived: true });
+    }
+    const archived = readArchivedRun(db, runId, transcriptsDir);
+    if (!archived.ok || !archived.messages) {
+      return fail(410, `archived transcript unavailable: ${archived.reason ?? 'unknown'}`);
+    }
+    const messages = archived.messages
+      .filter((m) => m.seq > after)
+      .slice(0, limit)
+      .map((m) => ({
+        seq: m.seq,
+        type: m.type,
+        subtype: m.subtype,
+        tool_name: m.tool_name,
+        tool_use_id: m.tool_use_id,
+        is_error: m.is_error,
+        body: typeof m.body === 'string' ? m.body : JSON.stringify(m.body),
+      }));
+    return ok({
+      run_id: runId,
+      transcript_state: 'archived',
+      messages,
+      archived: true,
+      sha256: archived.sha256,
+      verified: true,
+    });
   }
   const rows = db
     .prepare(

@@ -134,10 +134,10 @@ export function parseId(segment: string | undefined): number | null {
   return parsed;
 }
 
-export function createWebServer(db: DatabaseSync): http.Server {
+export function createWebServer(db: DatabaseSync, transcriptsDir?: string): http.Server {
   const indexHtml = fs.readFileSync(path.join(publicDir(), 'index.html'), 'utf-8');
   return http.createServer((req, res) => {
-    void handleRequest(db, req, res, indexHtml).catch((err: unknown) => {
+    void handleRequest(db, req, res, indexHtml, transcriptsDir).catch((err: unknown) => {
       if (res.writableEnded) return;
       const message = err instanceof Error ? err.message : 'internal error';
       sendJson(res, { status: 500, body: { error: message } });
@@ -150,6 +150,7 @@ async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
   indexHtml: string,
+  transcriptsDir?: string,
 ): Promise<void> {
   const rawUrl = req.url ?? '/';
   const qmark = rawUrl.indexOf('?');
@@ -235,7 +236,7 @@ async function handleRequest(
     sendJson(res, await routeWrite(db, method, segments, query, parsedBody, auth.operatorId));
     return;
   }
-  sendJson(res, routeRead(db, method, segments, query));
+  sendJson(res, routeRead(db, method, segments, query, transcriptsDir));
 }
 
 function routeRead(
@@ -243,9 +244,10 @@ function routeRead(
   method: string,
   segments: string[],
   query: Record<string, string | undefined>,
+  transcriptsDir?: string,
 ): api.ApiResult {
   if (method !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
-  if (segments[1] === 'overview' && segments.length === 2) return api.getOverview(db);
+  if (segments[1] === 'overview' && segments.length === 2) return api.getOverview(db, transcriptsDir);
   if (segments[1] === 'attention' && segments.length === 2) {
     return { status: 200, body: api.getAttention(db) };
   }
@@ -286,7 +288,7 @@ function routeRead(
   if (segments[1] === 'runs' && segments.length === 4 && segments[3] === 'messages') {
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid run id' } };
-    return api.listRunMessages(db, id, query);
+    return api.listRunMessages(db, id, query, transcriptsDir);
   }
   if (segments[1] === 'accounts' && segments.length === 2) return api.listAccounts(db);
   if (segments[1] === 'accounts' && segments.length === 4 && segments[3] === 'usage') {
@@ -398,7 +400,8 @@ export async function startWeb(options: WebOptions = {}): Promise<http.Server> {
   const db = openDatabase(dbPath);
   const version = ensureWebMigration(db);
   bootstrapOperatorToken(db);
-  const server = createWebServer(db);
+  const transcriptsDir = path.join(path.dirname(dbPath), 'transcripts');
+  const server = createWebServer(db, transcriptsDir);
   const port = resolveWebPort(options);
   const host = options.host ?? DEFAULT_WEB_HOST;
   await new Promise<void>((resolve, reject) => {
