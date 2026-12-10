@@ -1,4 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   getGoal,
   setGoalStatus,
@@ -9,7 +11,16 @@ import {
 import { validatePlanSubmission } from '../daemon/tools.ts';
 import type { PlanSubmissionDraft } from '../daemon/tools.ts';
 import type { GoalStatus } from '../shared/types.ts';
-import { readArchivedRun, transcriptQuota } from '../daemon/archive.ts';
+import { archiveEligibleRuns, readArchivedRun, transcriptQuota } from '../daemon/archive.ts';
+import { backupDatabase, pruneBackups } from '../daemon/backup.ts';
+import {
+  ATTACHMENT_MAX_BYTES,
+  attachmentPath,
+  extractDiffEntries,
+  hostStatus,
+  purgeTranscripts,
+  safeAttachmentName,
+} from '../daemon/ops.ts';
 import {
   accountMaxConcurrency,
   countActiveRuns,
@@ -1282,6 +1293,606 @@ export function patchSettings(
     message: `settings updated: ${Object.keys(settings).join(', ')}`,
   });
   return ok({ settings });
+}
+
+export const KANBAN_ACTIVE_STATUSES: readonly string[] = [
+  'queued',
+  'planning',
+  'plan_review',
+  'running',
+  'reviewing',
+  'fixing',
+  'waiting_human',
+  'ready_to_merge',
+];
+
+export const KANBAN_STOPPED_STATUSES: readonly string[] = ['paused', 'limited', 'failed', 'cancelled'];
+
+export function getKanban(db: DatabaseSync): ApiResult {
+  const rows = db
+    .prepare(
+      `SELECT g.id, g.title, g.status, g.factory_id, r.name AS repo_name, g.priority, g.created_at,
+              (SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE goal_id = g.id) AS cost_usd
+         FROM goals g JOIN repos r ON r.id = g.repo_id
+        ORDER BY g.priority DESC, g.id DESC`,
+    )
+    .all() as Array<Record<string, unknown>>;
+  const columns: Array<{ status: string; label: string; goals: Array<Record<string, unknown>> }> = [];
+  for (const status of [...KANBAN_ACTIVE_STATUSES, 'done']) {
+    columns.push({ status, label: status, goals: rows.filter((g) => g['status'] === status) });
+  }
+  columns.push({
+    status: 'stopped',
+    label: 'stopped',
+    goals: rows.filter((g) => KANBAN_STOPPED_STATUSES.includes(g['status'] as string)),
+  });
+  return ok({ columns });
+}
+
+export function getGoalPr(db: DatabaseSync, goalId: number): ApiResult {
+  const goal = getGoal(db, goalId);
+  if (!goal) return fail(404, 'goal not found');
+  const artifact = (kind: string): Record<string, unknown> | null => {
+    const row = db
+      .prepare(
+        `SELECT id, kind, ref, note, created_at FROM artifacts
+          WHERE goal_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`,
+      )
+      .get(goalId, kind) as Record<string, unknown> | undefined;
+    return row ?? null;
+  };
+  const mergeRequest = db
+    .prepare(
+      `SELECT id, status, answer, created_at FROM human_requests
+        WHERE goal_id = ? AND kind = 'merge_ready' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(goalId) as Record<string, unknown> | undefined;
+  const mergeReady =
+    goal.status === 'ready_to_merge' || mergeRequest?.['status'] === 'open';
+  return ok({
+    goal_id: goalId,
+    status: goal.status,
+    pr: artifact('pr'),
+    branch: artifact('branch'),
+    commit: artifact('commit'),
+    review: artifact('review'),
+    merge_ready: mergeReady,
+    merge_request: mergeRequest ?? null,
+    ci_status: null,
+  });
+}
+
+export function getGoalDiff(db: DatabaseSync, goalId: number): ApiResult {
+  const goal = getGoal(db, goalId);
+  if (!goal) return fail(404, 'goal not found');
+  const entries = extractDiffEntries(db, goalId);
+  return ok({ goal_id: goalId, available: entries.length > 0, entries });
+}
+
+export function patchPlan(
+  db: DatabaseSync,
+  planId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const plan = db
+    .prepare(`SELECT id, goal_id, body, status FROM plans WHERE id = ?`)
+    .get(planId) as { id: number; goal_id: number; body: string; status: string } | undefined;
+  if (!plan) return fail(404, 'plan not found');
+  if (plan.status !== 'proposed') return fail(400, 'only a proposed plan can be edited');
+  let draft: PlanSubmissionDraft;
+  try {
+    draft = JSON.parse(plan.body) as PlanSubmissionDraft;
+  } catch {
+    return fail(400, 'plan body is not valid JSON');
+  }
+  const summary = reqString(record, 'summary');
+  if (summary !== null) draft.summary = summary;
+  const taskEdits = record['tasks'];
+  if (taskEdits !== undefined) {
+    if (!Array.isArray(taskEdits)) return fail(400, 'tasks must be an array');
+    for (const edit of taskEdits as Array<Record<string, unknown>>) {
+      const key = typeof edit['key'] === 'string' ? (edit['key'] as string) : null;
+      if (!key) return fail(400, 'task edit needs a key');
+      const task = (draft.tasks ?? []).find((t) => t.key === key);
+      if (!task) return fail(400, `task not found: ${key}`);
+      if (typeof edit['title'] === 'string' && (edit['title'] as string).trim()) {
+        task.title = (edit['title'] as string).trim();
+      }
+      const contract = asRecord(edit['contract']);
+      if (contract) {
+        task.contract = { ...(task.contract ?? {}), ...contract };
+      }
+    }
+  }
+  const decisionEdits = record['decisions'];
+  if (decisionEdits !== undefined) {
+    if (!Array.isArray(decisionEdits)) return fail(400, 'decisions must be an array');
+    for (const edit of decisionEdits as Array<Record<string, unknown>>) {
+      const topic = typeof edit['topic'] === 'string' ? (edit['topic'] as string) : null;
+      if (!topic) return fail(400, 'decision edit needs a topic');
+      const decision = (draft.decisions ?? []).find((d) => d.topic === topic);
+      if (!decision) return fail(400, `decision not found: ${topic}`);
+      if (typeof edit['choice'] === 'string' && (edit['choice'] as string).trim()) {
+        decision.choice = (edit['choice'] as string).trim();
+      }
+      if (typeof edit['rationale'] === 'string') {
+        decision.rationale = edit['rationale'] as string;
+      }
+    }
+  }
+  const errors = validatePlanSubmission(draft);
+  if (errors.length) return fail(400, errors.join('; '));
+  db.prepare(`UPDATE plans SET body = ? WHERE id = ?`).run(JSON.stringify(draft), planId);
+  humanEvent(db, operatorId, {
+    goalId: plan.goal_id,
+    kind: 'plan_edit',
+    message: `plan ${planId} edited before approval`,
+  });
+  return ok({ plan_id: planId, validation: [] });
+}
+
+export function overrideDecision(
+  db: DatabaseSync,
+  decisionId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const verdict = reqString(record, 'verdict');
+  if (verdict !== 'accepted' && verdict !== 'rejected') {
+    return fail(400, 'verdict must be accepted or rejected');
+  }
+  const note = reqString(record, 'note');
+  const row = db
+    .prepare(`SELECT id, goal_id, topic, source, status FROM decisions WHERE id = ?`)
+    .get(decisionId) as
+    | { id: number; goal_id: number; topic: string; source: string; status: string }
+    | undefined;
+  if (!row) return fail(404, 'decision not found');
+  if (row.source !== 'assumption' || row.status !== 'pending_review') {
+    return fail(400, 'only a pending_review assumption can be overridden');
+  }
+  const status = verdict === 'accepted' ? 'active' : 'rejected';
+  db.prepare(
+    `UPDATE decisions SET status = ?, reviewed_at = datetime('now'), review_note = ?, operator_id = ?
+      WHERE id = ?`,
+  ).run(status, note, operatorId, decisionId);
+  if (verdict === 'rejected') {
+    const source = db
+      .prepare(
+        `SELECT contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`,
+      )
+      .get(row.goal_id) as { contract: string } | undefined;
+    const key = `fix-${decisionId}`;
+    db.prepare(
+      `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
+       VALUES (?, COALESCE((SELECT MAX(plan_id) FROM tasks WHERE goal_id = ?), (SELECT MAX(id) FROM plans WHERE goal_id = ?)), ?, 'fix', ?, ?, '[]', 'todo')`,
+    ).run(row.goal_id, row.goal_id, row.goal_id, key, `Fix assumption ${decisionId}`, source?.contract ?? '{}');
+  }
+  humanEvent(db, operatorId, {
+    goalId: row.goal_id,
+    kind: 'decision_override',
+    message: `assumption ${decisionId} (${row.topic}) ${verdict}`,
+  });
+  return ok({ decision_id: decisionId, status });
+}
+
+export function batchInbox(
+  db: DatabaseSync,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const items = record['items'];
+  if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+    return fail(400, 'items must be an array of 1 to 50 entries');
+  }
+  const results: Array<{ source: string; id: number; ok: boolean; error?: string }> = [];
+  for (const raw of items as Array<Record<string, unknown>>) {
+    const source = typeof raw['source'] === 'string' ? (raw['source'] as string) : '';
+    const id = typeof raw['id'] === 'number' ? (raw['id'] as number) : -1;
+    const action = typeof raw['action'] === 'string' ? (raw['action'] as string) : '';
+    let result: ApiResult;
+    if (source === 'request' && action === 'answer') {
+      result = answerRequest(db, id, { answer: raw['answer'] }, operatorId);
+    } else if (source === 'block' && action === 'resolve') {
+      result = resolveBlock(db, id, { answer: raw['answer'] }, operatorId);
+    } else if (source === 'knowledge' && (action === 'approve' || action === 'retire')) {
+      result = knowledgeAction(db, id, action, operatorId);
+    } else {
+      results.push({ source, id, ok: false, error: 'unknown batch action' });
+      continue;
+    }
+    const bodyRecord = asRecord(result.body);
+    results.push({
+      source,
+      id,
+      ok: result.status < 400,
+      error: result.status < 400 ? undefined : String(bodyRecord?.['error'] ?? 'failed'),
+    });
+  }
+  return ok({ results });
+}
+
+export function getUsage(
+  db: DatabaseSync,
+  query: Record<string, string | undefined>,
+): ApiResult {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const account = query['account'];
+  const from = query['from'];
+  const to = query['to'];
+  if (account) {
+    where.push('claude_account_id = ?');
+    params.push(Number(account));
+  }
+  if (from) {
+    where.push('day >= date(?)');
+    params.push(from);
+  }
+  if (to) {
+    where.push('day <= date(?)');
+    params.push(to);
+  }
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const daily = db
+    .prepare(
+      `SELECT day, SUM(runs) AS runs, SUM(cost_usd) AS cost_usd,
+              SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens
+         FROM v_account_usage ${clause} GROUP BY day ORDER BY day`,
+    )
+    .all(...params);
+  const byFactory = db
+    .prepare(
+      `SELECT factory_id, SUM(runs) AS runs, SUM(cost_usd) AS cost_usd
+         FROM v_account_usage ${clause} GROUP BY factory_id ORDER BY factory_id`,
+    )
+    .all(...params);
+  const byRole = db
+    .prepare(
+      `SELECT role, SUM(runs) AS runs, SUM(cost_usd) AS cost_usd
+         FROM v_account_usage ${clause} GROUP BY role ORDER BY role`,
+    )
+    .all(...params);
+  const accounts = db
+    .prepare(
+      `SELECT id, display_name, email, limit_status, limited_until, rate_limit_type,
+              rate_limit_utilization, rate_limit_seen_at FROM claude_accounts ORDER BY id`,
+    )
+    .all();
+  const limitEvents = db
+    .prepare(
+      `SELECT id, ts, actor_type, claude_account_id, factory_id, goal_id, kind, message
+         FROM events WHERE kind LIKE 'limit%' ORDER BY id DESC LIMIT 100`,
+    )
+    .all();
+  const budgets = db
+    .prepare(
+      `SELECT f.id, f.label, f.daily_budget_usd,
+              (SELECT COALESCE(SUM(cost_usd), 0) FROM runs r WHERE r.factory_id = f.id
+                AND date(r.started_at) = date('now')) AS today_cost_usd,
+              (SELECT COUNT(*) FROM goals g WHERE g.factory_id = f.id
+                AND g.status IN ('planning','plan_review','running','reviewing','fixing')) AS active_goals
+         FROM factories f ORDER BY f.id`,
+    )
+    .all();
+  return ok({ daily, by_factory: byFactory, by_role: byRole, accounts, limit_events: limitEvents, budgets });
+}
+
+export function getOps(
+  db: DatabaseSync,
+  dirs: { dbPath?: string; transcriptsDir?: string; backupsDir?: string },
+): ApiResult {
+  return ok(hostStatus(db, dirs));
+}
+
+export function listTemplates(db: DatabaseSync): ApiResult {
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.title, t.body, t.repo_id, r.name AS repo_name, t.priority, t.budget_usd,
+              t.created_by, t.created_at FROM goal_templates t
+         LEFT JOIN repos r ON r.id = t.repo_id ORDER BY t.id`,
+    )
+    .all();
+  return ok({ templates: rows });
+}
+
+export function getTemplate(db: DatabaseSync, templateId: number): ApiResult {
+  const row = db
+    .prepare(`SELECT * FROM goal_templates WHERE id = ?`)
+    .get(templateId) as Record<string, unknown> | undefined;
+  if (!row) return fail(404, 'template not found');
+  return ok({ template: row });
+}
+
+export function createTemplate(
+  db: DatabaseSync,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const title = reqString(record, 'title');
+  const templateBody = reqString(record, 'body');
+  const repoId = optInt(record, 'repo_id');
+  if (!title) return fail(400, 'title is required');
+  if (!templateBody) return fail(400, 'body is required');
+  if (repoId !== null) {
+    const repo = db.prepare(`SELECT id FROM repos WHERE id = ?`).get(repoId);
+    if (!repo) return fail(400, 'repo not found');
+  }
+  const priority = optInt(record, 'priority') ?? 0;
+  const budget = optNumber(record, 'budget_usd');
+  const row = db
+    .prepare(
+      `INSERT INTO goal_templates (title, body, repo_id, priority, budget_usd, created_by)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(title, templateBody, repoId, priority, budget, operatorId);
+  const templateId = Number(row.lastInsertRowid);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'template_create',
+    message: `template ${templateId} created: ${title}`,
+  });
+  return ok({ template_id: templateId }, 201);
+}
+
+export function patchTemplate(
+  db: DatabaseSync,
+  templateId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const row = db.prepare(`SELECT id FROM goal_templates WHERE id = ?`).get(templateId);
+  if (!row) return fail(404, 'template not found');
+  const title = reqString(record, 'title');
+  const templateBody = reqString(record, 'body');
+  const repoId = optInt(record, 'repo_id');
+  const priority = optInt(record, 'priority');
+  const budget = optNumber(record, 'budget_usd');
+  if (repoId !== null) {
+    const repo = db.prepare(`SELECT id FROM repos WHERE id = ?`).get(repoId);
+    if (!repo) return fail(400, 'repo not found');
+  }
+  db.prepare(
+    `UPDATE goal_templates SET
+       title = COALESCE(?, title), body = COALESCE(?, body), repo_id = COALESCE(?, repo_id),
+       priority = COALESCE(?, priority), budget_usd = COALESCE(?, budget_usd)
+     WHERE id = ?`,
+  ).run(title, templateBody, repoId, priority, budget, templateId);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'template_update',
+    message: `template ${templateId} updated`,
+  });
+  return ok({ template_id: templateId });
+}
+
+export function deleteTemplate(
+  db: DatabaseSync,
+  templateId: number,
+  operatorId: number,
+): ApiResult {
+  const row = db.prepare(`SELECT id FROM goal_templates WHERE id = ?`).get(templateId);
+  if (!row) return fail(404, 'template not found');
+  db.prepare(`DELETE FROM goal_templates WHERE id = ?`).run(templateId);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'template_delete',
+    message: `template ${templateId} deleted`,
+  });
+  return ok({ template_id: templateId });
+}
+
+export function useTemplate(
+  db: DatabaseSync,
+  templateId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const template = db
+    .prepare(`SELECT * FROM goal_templates WHERE id = ?`)
+    .get(templateId) as Record<string, unknown> | undefined;
+  if (!template) return fail(404, 'template not found');
+  const record = asRecord(body);
+  const repoId = record ? optInt(record, 'repo_id') : null;
+  const resolvedRepo = repoId ?? (template['repo_id'] as number | null);
+  if (resolvedRepo === null || resolvedRepo === undefined) {
+    return fail(400, 'repo_id is required');
+  }
+  return createGoal(
+    db,
+    {
+      title: template['title'],
+      body: template['body'],
+      repo_id: resolvedRepo,
+      priority: template['priority'],
+      budget_usd: template['budget_usd'],
+    },
+    operatorId,
+  );
+}
+
+export function listAttachments(db: DatabaseSync, goalId: number): ApiResult {
+  const goal = getGoal(db, goalId);
+  if (!goal) return fail(404, 'goal not found');
+  const rows = db
+    .prepare(
+      `SELECT id, goal_id, name, size_bytes, created_by, created_at
+         FROM goal_attachments WHERE goal_id = ? ORDER BY id`,
+    )
+    .all(goalId);
+  return ok({ attachments: rows });
+}
+
+export function createAttachment(
+  db: DatabaseSync,
+  goalId: number,
+  body: unknown,
+  operatorId: number,
+  attachmentsDir?: string,
+): ApiResult {
+  const goal = getGoal(db, goalId);
+  if (!goal) return fail(404, 'goal not found');
+  if (!attachmentsDir) return fail(400, 'attachments not configured');
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const name = typeof record['name'] === 'string' ? safeAttachmentName(record['name'] as string) : null;
+  if (!name) return fail(400, 'a safe file name is required');
+  if (typeof record['content_base64'] !== 'string' || !(record['content_base64'] as string)) {
+    return fail(400, 'content_base64 is required');
+  }
+  const bytes = Buffer.from(record['content_base64'] as string, 'base64');
+  if (bytes.length === 0) return fail(400, 'content is empty');
+  if (bytes.length > ATTACHMENT_MAX_BYTES) return fail(400, 'attachment is too large');
+  const dir = path.join(attachmentsDir, String(goalId));
+  const filePath = attachmentPath(attachmentsDir, goalId, name);
+  if (fs.existsSync(filePath)) return fail(400, 'attachment already exists');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(filePath, bytes, { mode: 0o600 });
+  const row = db
+    .prepare(
+      `INSERT INTO goal_attachments (goal_id, name, size_bytes, created_by) VALUES (?, ?, ?, ?)`,
+    )
+    .run(goalId, name, bytes.length, operatorId);
+  humanEvent(db, operatorId, {
+    goalId,
+    kind: 'attachment_add',
+    message: `attachment ${name} added to goal ${goalId}`,
+  });
+  return ok({ attachment_id: Number(row.lastInsertRowid), name, size_bytes: bytes.length }, 201);
+}
+
+export function getAttachment(
+  db: DatabaseSync,
+  goalId: number,
+  attachmentId: number,
+  attachmentsDir?: string,
+): ApiResult {
+  const row = db
+    .prepare(`SELECT id, goal_id, name, size_bytes FROM goal_attachments WHERE id = ? AND goal_id = ?`)
+    .get(attachmentId, goalId) as
+    | { id: number; goal_id: number; name: string; size_bytes: number }
+    | undefined;
+  if (!row) return fail(404, 'attachment not found');
+  if (!attachmentsDir) return fail(400, 'attachments not configured');
+  const filePath = attachmentPath(attachmentsDir, goalId, row.name);
+  if (!fs.existsSync(filePath)) return fail(404, 'attachment file missing');
+  const content = fs.readFileSync(filePath).toString('base64');
+  return ok({ attachment_id: row.id, name: row.name, size_bytes: row.size_bytes, content_base64: content });
+}
+
+export function deleteAttachment(
+  db: DatabaseSync,
+  goalId: number,
+  attachmentId: number,
+  operatorId: number,
+  attachmentsDir?: string,
+): ApiResult {
+  const row = db
+    .prepare(`SELECT id, goal_id, name FROM goal_attachments WHERE id = ? AND goal_id = ?`)
+    .get(attachmentId, goalId) as { id: number; goal_id: number; name: string } | undefined;
+  if (!row) return fail(404, 'attachment not found');
+  if (attachmentsDir) {
+    const filePath = attachmentPath(attachmentsDir, goalId, row.name);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  }
+  db.prepare(`DELETE FROM goal_attachments WHERE id = ?`).run(attachmentId);
+  humanEvent(db, operatorId, {
+    goalId,
+    kind: 'attachment_delete',
+    message: `attachment ${row.name} removed from goal ${goalId}`,
+  });
+  return ok({ attachment_id: attachmentId });
+}
+
+export function patchKnowledge(
+  db: DatabaseSync,
+  knowledgeId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const row = db
+    .prepare(`SELECT id, status FROM knowledge WHERE id = ?`)
+    .get(knowledgeId) as { id: number; status: string } | undefined;
+  if (!row) return fail(404, 'knowledge not found');
+  if (row.status !== 'proposed') return fail(400, 'only proposed knowledge can be edited');
+  const title = reqString(record, 'title');
+  const knowledgeBody = reqString(record, 'body');
+  const tags = reqString(record, 'tags');
+  db.prepare(
+    `UPDATE knowledge SET title = COALESCE(?, title), body = COALESCE(?, body), tags = COALESCE(?, tags) WHERE id = ?`,
+  ).run(title, knowledgeBody, tags, knowledgeId);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'knowledge_edit',
+    message: `knowledge ${knowledgeId} edited`,
+  });
+  return ok({ knowledge_id: knowledgeId });
+}
+
+export function opsArchive(db: DatabaseSync, transcriptsDir?: string): ApiResult {
+  if (!transcriptsDir) return fail(400, 'transcripts not configured');
+  const result = archiveEligibleRuns(db, transcriptsDir);
+  return ok({ archived: result.archived, skipped: result.skipped });
+}
+
+export function opsBackup(
+  db: DatabaseSync,
+  backupsDir: string | undefined,
+  operatorId: number,
+): ApiResult {
+  if (!backupsDir) return fail(400, 'backups not configured');
+  const result = backupDatabase(db, backupsDir);
+  const pruned = pruneBackups(backupsDir);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'backup_run',
+    message: `backup written: ${result.path}, pruned ${pruned.length}`,
+  });
+  return ok({ path: result.path, pruned });
+}
+
+export function purgeTranscriptsRoute(
+  db: DatabaseSync,
+  body: unknown,
+  operatorId: number,
+  transcriptsDir?: string,
+): ApiResult {
+  if (!transcriptsDir) return fail(400, 'transcripts not configured');
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const before = reqString(record, 'before');
+  if (!before || Number.isNaN(Date.parse(before))) {
+    return fail(400, 'before must be an ISO date');
+  }
+  const control = db
+    .prepare(
+      `INSERT INTO controls (goal_id, action, payload, requested_by) VALUES (NULL, 'purge_transcripts', ?, ?)`,
+    )
+    .run(JSON.stringify({ before }), operatorId);
+  const controlId = Number(control.lastInsertRowid);
+  const result = purgeTranscripts(db, transcriptsDir, before);
+  db.prepare(
+    `UPDATE controls SET applied_at = datetime('now'), result = ? WHERE id = ?`,
+  ).run(JSON.stringify(result), controlId);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'transcript_purge',
+    message: `transcripts before ${before} purged: ${result.purged} runs`,
+  });
+  return ok({ control_id: controlId, ...result });
 }
 
 export function goalStatusForFilter(status: string): GoalStatus | null {

@@ -10,14 +10,14 @@ Orca를 쓰지 않고 직접 구현하는 개인용 AI 에이전트 공장입니
 
 ## 상태
 
-- M1 진행 중 (로컬에만 있음, GitHub에는 아직 안 올림): 데몬 핵심 — 상태 머신, 배분 스텁, 계정 대조, 원문 가리기·저장, 계획 계약 검증, git/PR 규칙, 한도, 정리 — 구현 완료. `node --test` 61개 전부 통과 (2026-12-10 확인, Node v24.22.1).
 - M1 완료, GitHub에 push됨 (2026-12-10, 커밋 e4292346de6362693b84a5b9642dfa3788e4e570): 데몬 핵심, 배분·실행 루프, 가짜 SDK 통합 검증. 자세한 내용은 [agent.md](agent.md)와 [docs/agent/m1.md](docs/agent/m1.md).
 - M2 대시보드 MVP 완료, GitHub에 push됨 (2026-12-10, 커밋 cf2b6fef21d8635e6f525c4d46e1d2c69540378a): 통합 개입함, 주의 신호, 계획 검토, run 원문 화면, 목표 목록·등록·상세, 개요 카드, 설정 최소, API, SSE, 운영자 인증. `node --test` 74개 전부 통과 (2026-12-10 확인). 자세한 내용은 [docs/agent/m2.md](docs/agent/m2.md).
 - M3 질문 줄이기와 운영 완료, GitHub에 push됨 (2026-12-10, 커밋 2ee83db2719f591b28f7578ba4918e762826ed98): 원문 gz 보관, merge 감지, 결정 캐시·가정·막힘 묶음 처리, 한도 프로브, 재시작 resume, 백업, launchd 분기 설정. `node --test` 97개 전부 통과 (2026-12-10 확인). 자세한 내용은 [docs/agent/m3.md](docs/agent/m3.md).
-- M4 확장 완료, 로컬에만 있음 (GitHub push 전): 공장 2 설정 켜기, 계정 동시 실행 상한 2, 배분 규칙 전체, knowledge 주입, verify 역할. `node --test` 112개 전부 통과 (2026-12-10 확인). 자세한 내용은 [docs/agent/m4.md](docs/agent/m4.md).
-- M4 남은 것: 없음. 다음은 M5 대시보드 다음 단계이다.
+- M4 확장 완료, GitHub에 push됨 (2026-12-10, 커밋 473a89d97ec34a75e17681d71ec31c0c4f8033c1): 공장 2 설정 켜기, 계정 동시 실행 상한 2, 배분 규칙 전체, knowledge 주입, verify 역할. `node --test` 112개 전부 통과 (2026-12-10 확인). 자세한 내용은 [docs/agent/m4.md](docs/agent/m4.md).
+- M5 대시보드 다음 단계 완료, 로컬에만 있음 (GitHub push 전): 칸반, PR 카드·merge 준비 배지, diff 미리보기, 부분 수정 후 승인, 가정 판정 덮어쓰기, 묶음 처리, 사용량·한도 화면, 활동 기록, 운영 카드·버튼, 템플릿·첨부, 규칙·knowledge 화면, 반응형, 원문 수동 정리, 마이그레이션 002. `node --test` 125개 전부 통과 (2026-12-10 확인). 자세한 내용은 [docs/agent/m5.md](docs/agent/m5.md).
+- M0~M5 코드가 모두 완료됐다. 남은 것은 실제 SDK 연결, 진짜 PR, 아이맥 설치, GitHub push이다.
 - M0 사전 확인은 다른 Mac에서 끝났습니다. 아이맥은 M4 칩, 24GB 메모리 확인됨. 나머지 아이맥 확인(디스크, macOS/Node 버전, 비로그인 launchd 인증, pmset)은 확인 불가로 남음. launchd 분기(A~D)는 TBD.
-- M4, M5, 실제 SDK 연결, 진짜 PR, 아이맥 설치는 아직 안 했습니다.
+- M0~M5 코드가 모두 완료됐다. 실제 SDK 연결, 진짜 PR, 아이맥 설치는 아직 안 했다.
 
 - 실행 지침: [agent.md](agent.md) — "최소 코드로 더 나은 성능" 항목 포함.
 

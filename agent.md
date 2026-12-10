@@ -22,28 +22,30 @@
   자세한 내용은 [docs/agent/m2.md](docs/agent/m2.md).
 - M3 질문 줄이기와 운영 완료, GitHub에 push됨 (2026-12-10, 커밋 2ee83db2719f591b28f7578ba4918e762826ed98).
   자세한 내용은 [docs/agent/m3.md](docs/agent/m3.md).
-- M4 확장 완료, 로컬에만 있음 (GitHub push 전). `node --test` 112개 전부 통과.
+- M4 확장 완료, GitHub에 push됨 (2026-12-10, 커밋 473a89d97ec34a75e17681d71ec31c0c4f8033c1).
   자세한 내용은 [docs/agent/m4.md](docs/agent/m4.md).
+- M5 대시보드 다음 단계 완료, 로컬에만 있음 (GitHub push 전). `node --test` 125개 전부 통과.
+  자세한 내용은 [docs/agent/m5.md](docs/agent/m5.md).
 - 시범은 공장 1개로 시작한다. 24GB(16GB 이상 분기)라 공장 2개, 계정 전체 동시 실행 2개까지는 갈 수 있고, 공장 2는 설정(`factory2_enabled`)으로 켠다.
-- 남은 것: 실제 SDK 연결, 진짜 PR, M5, 아이맥 설치, GitHub push.
+- 남은 것: 실제 SDK 연결, 진짜 PR, 아이맥 설치, GitHub push.
 
 ## 디렉터리 (계획서 3.1)
 
 ```text
 app/
-  shared/  db.ts, account.ts, types.ts, schema/migrations/001_init.sql
+  shared/  db.ts, account.ts, types.ts, schema/migrations/001_init.sql, 002_init.sql
   daemon/  main.ts, machine.ts, dispatcher.ts, sessions.ts, tools.ts,
            git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts,
            archive.ts, merge.ts, questions.ts, backup.ts, launchd.ts,
-           expansion.ts
+           expansion.ts, ops.ts
   web/     server.ts, api.ts, sse.ts, auth.ts, public/index.html
 test/      machine.test.ts, redact.test.ts, migration.test.ts, sessions.test.ts,
            tools.test.ts, limits.test.ts, git.test.ts, cleanup.test.ts,
            run_messages.test.ts, main.test.ts, loop.test.ts, dashboard.test.ts,
            archive.test.ts, merge.test.ts, questions.test.ts, ops.test.ts, resume.test.ts,
-           dispatcher.test.ts, expansion.test.ts
+           dispatcher.test.ts, expansion.test.ts, m5.test.ts
 docs/
-  agent/   performance.md, m1.md, m2.md, m3.md, m4.md, rules.md
+  agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md
 ```
 
 아이맥 설치 경로는 계획서 3.1을 따른다 (`/Users/Shared/factory/app`, `data/factory.db` 등). 이 워크스페이스는 스캐폴드만 둔다.
@@ -54,8 +56,8 @@ docs/
 - [x] M1 데몬 핵심 (4일) — 완료 기준 달성, GitHub push됨. 상세: [docs/agent/m1.md](docs/agent/m1.md)
 - [x] M2 대시보드 MVP (3일) — 통합 개입함, 주의 신호, 계획 검토, run 원문 화면, 목표 목록·등록·상세, 개요 카드, 설정 최소, API, SSE, 운영자 인증. 상세: [docs/agent/m2.md](docs/agent/m2.md)
 - [x] M3 질문 줄이기와 운영 (4일) — decisions, 가정, block, rules, 묶음 처리, 리뷰의 가정 판정, fix 루프, merge 감지, 한도 처리, 재시작 resume, launchd, 백업, 정리, 원문 보관 처리(gz). GitHub push됨. 상세: [docs/agent/m3.md](docs/agent/m3.md)
-- [x] M4 확장 (3일) — 자동 배분 규칙 전체, 공장 2, knowledge 주입, verify 역할. 로컬에서 완료, GitHub push 전. 상세: [docs/agent/m4.md](docs/agent/m4.md)
-- [ ] M5 대시보드 다음 단계 (5~6일) — 칸반, PR·CI 카드, diff 미리보기, 부분 수정 후 승인, 가정 판정 덮어쓰기, 묶음 처리, 사용량·한도 화면, 활동 기록, 운영 카드와 버튼, 템플릿·첨부, 규칙·knowledge 화면, 반응형, 원문 수동 정리
+- [x] M4 확장 (3일) — 자동 배분 규칙 전체, 공장 2, knowledge 주입, verify 역할. GitHub push됨. 상세: [docs/agent/m4.md](docs/agent/m4.md)
+- [x] M5 대시보드 다음 단계 (5~6일) — 칸반, PR 카드와 merge 준비 배지, diff 미리보기, 부분 수정 후 승인, 가정 판정 덮어쓰기, 묶음 처리, 사용량·한도 화면, 활동 기록, 운영 카드와 버튼, 템플릿·첨부, 규칙·knowledge 화면, 반응형, 원문 수동 정리. 로컬에서 완료, GitHub push 전. 상세: [docs/agent/m5.md](docs/agent/m5.md)
 
 MVP는 M0~M3, 약 2.5주이다.
 

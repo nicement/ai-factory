@@ -55,23 +55,30 @@ export function publicDir(): string {
   return path.join(dir, 'public');
 }
 
-export function ensureWebMigration(db: DatabaseSync): number {
-  const version = getSchemaVersion(db);
-  if (version === LATEST_SCHEMA_VERSION) return version;
-  if (version !== 0) {
-    throw new Error(`schema version mismatch: db=${version}, expected=${LATEST_SCHEMA_VERSION}`);
-  }
-  const sqlPath = path.join(
+export function migrationPath(version: number): string {
+  return path.join(
     path.dirname(fileURLToPath(import.meta.url)),
     '..',
     'shared',
     'schema',
     'migrations',
-    '001_init.sql',
+    `00${version}_init.sql`,
   );
-  const sql = fs.readFileSync(sqlPath, 'utf-8');
-  applyMigration(db, 1, sql);
-  return 1;
+}
+
+export function ensureWebMigration(db: DatabaseSync): number {
+  let version = getSchemaVersion(db);
+  if (version === LATEST_SCHEMA_VERSION) return version;
+  if (version < 0 || version > LATEST_SCHEMA_VERSION) {
+    throw new Error(`schema version mismatch: db=${version}, expected=${LATEST_SCHEMA_VERSION}`);
+  }
+  while (version < LATEST_SCHEMA_VERSION) {
+    const next = version + 1;
+    const sql = fs.readFileSync(migrationPath(next), 'utf-8');
+    applyMigration(db, next, sql);
+    version = next;
+  }
+  return version;
 }
 
 export function bootstrapOperatorToken(
@@ -134,10 +141,27 @@ export function parseId(segment: string | undefined): number | null {
   return parsed;
 }
 
-export function createWebServer(db: DatabaseSync, transcriptsDir?: string): http.Server {
+export interface WebDirs {
+  dbPath?: string;
+  transcriptsDir?: string;
+  attachmentsDir?: string;
+  backupsDir?: string;
+}
+
+export function createWebServer(
+  db: DatabaseSync,
+  transcriptsDir?: string,
+  dirs: WebDirs = {},
+): http.Server {
   const indexHtml = fs.readFileSync(path.join(publicDir(), 'index.html'), 'utf-8');
+  const webDirs: WebDirs = {
+    transcriptsDir,
+    attachmentsDir: dirs.attachmentsDir,
+    backupsDir: dirs.backupsDir,
+    dbPath: dirs.dbPath,
+  };
   return http.createServer((req, res) => {
-    void handleRequest(db, req, res, indexHtml, transcriptsDir).catch((err: unknown) => {
+    void handleRequest(db, req, res, indexHtml, webDirs).catch((err: unknown) => {
       if (res.writableEnded) return;
       const message = err instanceof Error ? err.message : 'internal error';
       sendJson(res, { status: 500, body: { error: message } });
@@ -150,7 +174,7 @@ async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
   indexHtml: string,
-  transcriptsDir?: string,
+  dirs: WebDirs,
 ): Promise<void> {
   const rawUrl = req.url ?? '/';
   const qmark = rawUrl.indexOf('?');
@@ -187,7 +211,7 @@ async function handleRequest(
     return;
   }
   let parsedBody: unknown = null;
-  if (method === 'POST' || method === 'PATCH') {
+  if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
     const text = await readBody(req);
     if (text.trim()) {
       try {
@@ -227,16 +251,16 @@ async function handleRequest(
     sendJson(res, { status: 200, body: { ok: true } });
     return;
   }
-  if (method === 'POST' || method === 'PATCH') {
+  if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
     const auth = checkWriteAuth(db, req.headers as Record<string, string | string[] | undefined>);
     if (!auth.ok) {
       sendJson(res, { status: auth.status, body: { error: auth.message } });
       return;
     }
-    sendJson(res, await routeWrite(db, method, segments, query, parsedBody, auth.operatorId));
+    sendJson(res, await routeWrite(db, method, segments, query, parsedBody, auth.operatorId, dirs));
     return;
   }
-  sendJson(res, routeRead(db, method, segments, query, transcriptsDir));
+  sendJson(res, routeRead(db, method, segments, query, dirs));
 }
 
 function routeRead(
@@ -244,10 +268,20 @@ function routeRead(
   method: string,
   segments: string[],
   query: Record<string, string | undefined>,
-  transcriptsDir?: string,
+  dirs: WebDirs,
 ): api.ApiResult {
+  const transcriptsDir = dirs.transcriptsDir;
   if (method !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
   if (segments[1] === 'overview' && segments.length === 2) return api.getOverview(db, transcriptsDir);
+  if (segments[1] === 'kanban' && segments.length === 2) return api.getKanban(db);
+  if (segments[1] === 'usage' && segments.length === 2) return api.getUsage(db, query);
+  if (segments[1] === 'ops' && segments.length === 2) return api.getOps(db, dirs);
+  if (segments[1] === 'templates' && segments.length === 2) return api.listTemplates(db);
+  if (segments[1] === 'templates' && segments.length === 3) {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid template id' } };
+    return api.getTemplate(db, id);
+  }
   if (segments[1] === 'attention' && segments.length === 2) {
     return { status: 200, body: api.getAttention(db) };
   }
@@ -273,6 +307,27 @@ function routeRead(
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
     return api.listGoalEvents(db, id, query);
+  }
+  if (segments[1] === 'goals' && segments.length === 4 && segments[3] === 'pr') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
+    return api.getGoalPr(db, id);
+  }
+  if (segments[1] === 'goals' && segments.length === 4 && segments[3] === 'diff') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
+    return api.getGoalDiff(db, id);
+  }
+  if (segments[1] === 'goals' && segments.length === 4 && segments[3] === 'attachments') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
+    return api.listAttachments(db, id);
+  }
+  if (segments[1] === 'goals' && segments.length === 5 && segments[3] === 'attachments') {
+    const id = parseId(segments[2]);
+    const attId = parseId(segments[4]);
+    if (id === null || attId === null) return { status: 400, body: { error: 'invalid id' } };
+    return api.getAttachment(db, id, attId, dirs.attachmentsDir);
   }
   if (segments[1] === 'plans' && segments.length === 3) {
     const id = parseId(segments[2]);
@@ -317,7 +372,64 @@ async function routeWrite(
   _query: Record<string, string | undefined>,
   body: unknown,
   operatorId: number,
+  dirs: WebDirs,
 ): Promise<api.ApiResult> {
+  if (segments[1] === 'plans' && method === 'PATCH' && segments.length === 3) {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid plan id' } };
+    return api.patchPlan(db, id, body, operatorId);
+  }
+  if (segments[1] === 'decisions' && method === 'POST' && segments.length === 4 && segments[3] === 'override') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid decision id' } };
+    return api.overrideDecision(db, id, body, operatorId);
+  }
+  if (segments[1] === 'inbox' && method === 'POST' && segments.length === 3 && segments[2] === 'batch') {
+    return api.batchInbox(db, body, operatorId);
+  }
+  if (segments[1] === 'templates' && method === 'POST' && segments.length === 2) {
+    return api.createTemplate(db, body, operatorId);
+  }
+  if (segments[1] === 'templates' && method === 'PATCH' && segments.length === 3) {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid template id' } };
+    return api.patchTemplate(db, id, body, operatorId);
+  }
+  if (segments[1] === 'templates' && method === 'DELETE' && segments.length === 3) {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid template id' } };
+    return api.deleteTemplate(db, id, operatorId);
+  }
+  if (segments[1] === 'templates' && method === 'POST' && segments.length === 4 && segments[3] === 'use') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid template id' } };
+    return api.useTemplate(db, id, body, operatorId);
+  }
+  if (segments[1] === 'goals' && method === 'POST' && segments.length === 4 && segments[3] === 'attachments') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
+    return api.createAttachment(db, id, body, operatorId, dirs.attachmentsDir);
+  }
+  if (segments[1] === 'goals' && method === 'DELETE' && segments.length === 5 && segments[3] === 'attachments') {
+    const id = parseId(segments[2]);
+    const attId = parseId(segments[4]);
+    if (id === null || attId === null) return { status: 400, body: { error: 'invalid id' } };
+    return api.deleteAttachment(db, id, attId, operatorId, dirs.attachmentsDir);
+  }
+  if (segments[1] === 'knowledge' && method === 'PATCH' && segments.length === 3) {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid knowledge id' } };
+    return api.patchKnowledge(db, id, body, operatorId);
+  }
+  if (segments[1] === 'ops' && method === 'POST' && segments.length === 3 && segments[2] === 'archive') {
+    return api.opsArchive(db, dirs.transcriptsDir);
+  }
+  if (segments[1] === 'ops' && method === 'POST' && segments.length === 3 && segments[2] === 'backup') {
+    return api.opsBackup(db, dirs.backupsDir, operatorId);
+  }
+  if (segments[1] === 'transcripts' && method === 'POST' && segments.length === 3 && segments[2] === 'purge') {
+    return api.purgeTranscriptsRoute(db, body, operatorId, dirs.transcriptsDir);
+  }
   if (segments[1] === 'goals' && method === 'POST' && segments.length === 2) {
     return api.createGoal(db, body, operatorId);
   }
@@ -401,7 +513,9 @@ export async function startWeb(options: WebOptions = {}): Promise<http.Server> {
   const version = ensureWebMigration(db);
   bootstrapOperatorToken(db);
   const transcriptsDir = path.join(path.dirname(dbPath), 'transcripts');
-  const server = createWebServer(db, transcriptsDir);
+  const attachmentsDir = path.join(path.dirname(dbPath), 'attachments');
+  const backupsDir = path.join(path.dirname(dbPath), 'backups');
+  const server = createWebServer(db, transcriptsDir, { dbPath, attachmentsDir, backupsDir });
   const port = resolveWebPort(options);
   const host = options.host ?? DEFAULT_WEB_HOST;
   await new Promise<void>((resolve, reject) => {
