@@ -2,12 +2,13 @@
 set -euo pipefail
 
 DRY_RUN=0
+WITH_TAILSCALE=0
 FAILURES=0
 REPO_DIR=""
 MANUAL_STEPS=()
 
 print_usage() {
-  printf 'Usage: bash scripts/install.sh [--dry-run] [--help]\n'
+  printf 'Usage: bash scripts/install.sh [--dry-run] [--with-tailscale] [--help]\n'
   printf '\n'
   printf 'Installs and onboards ai-factory on macOS, one command at a time.\n'
   printf 'Everything already installed is skipped. Nothing is installed twice.\n'
@@ -15,11 +16,19 @@ print_usage() {
   printf 'Launchd is never installed by this script.\n'
   printf '\n'
   printf 'Options:\n'
-  printf '  --dry-run   Print what would be done, install nothing.\n'
-  printf '  --help      Print this help.\n'
+  printf '  --dry-run         Print what would be done, install nothing.\n'
+  printf '  --with-tailscale  Also set up Tailscale access to the dashboard.\n'
+  printf '                    The dashboard stays bound to 127.0.0.1 and is\n'
+  printf '                    exposed only inside the tailnet via tailscale serve.\n'
+  printf '  --help            Print this help.\n'
   printf '\n'
   printf 'Environment:\n'
-  printf '  AI_FACTORY_DIR   Install directory. Default: /Users/Shared/factory/app\n'
+  printf '  AI_FACTORY_DIR     Install directory. Default: /Users/Shared/factory/app\n'
+  printf '  FACTORY_WEB_PORT   Dashboard port. Default: 8787\n'
+  printf '  TAILSCALE_AUTHKEY  Auth key from the Tailscale admin console.\n'
+  printf '                     Only used with --with-tailscale, when Tailscale\n'
+  printf '                     is not connected yet. The key is never printed\n'
+  printf '                     or stored by this script.\n'
 }
 
 say() {
@@ -58,6 +67,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run)
       DRY_RUN=1
+      ;;
+    --with-tailscale)
+      WITH_TAILSCALE=1
       ;;
     --help)
       print_usage
@@ -230,6 +242,71 @@ if claude auth status >/dev/null 2>&1; then
 else
   warn_msg 'Claude Code login was not confirmed. Run: claude auth login'
   MANUAL_STEPS+=('Log in to Claude Code: claude auth login (or claude setup-token for a token-based setup)')
+fi
+
+WEB_PORT="${FACTORY_WEB_PORT:-8787}"
+TAILSCALE_CONNECTED=0
+TAILSCALE_SERVING=0
+
+step 'Tailscale (optional, --with-tailscale only)'
+if [ "$WITH_TAILSCALE" -eq 0 ]; then
+  skip_msg 'Tailscale setup is off. Run with --with-tailscale to expose the dashboard inside the tailnet.'
+else
+  if command -v tailscale >/dev/null 2>&1; then
+    skip_msg 'Tailscale is already installed'
+  else
+    say 'Tailscale is missing. Installing with Homebrew.'
+    run_cmd brew install --cask tailscale
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] would run: tailscale status\n'
+    printf '[dry-run] would run: tailscale up --authkey="$TAILSCALE_AUTHKEY" (only when TAILSCALE_AUTHKEY is set and Tailscale is not connected)\n'
+    printf '[dry-run] would run: tailscale serve --bg http://127.0.0.1:%s\n' "$WEB_PORT"
+    printf '[dry-run] would run: tailscale serve status\n'
+  else
+    if tailscale status >/dev/null 2>&1; then
+      ok_msg 'Tailscale is connected'
+      TAILSCALE_CONNECTED=1
+    elif [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
+      say 'TAILSCALE_AUTHKEY was provided. Logging in with it. The key itself is never printed.'
+      if tailscale up --authkey="$TAILSCALE_AUTHKEY"; then
+        ok_msg 'Tailscale is connected'
+        TAILSCALE_CONNECTED=1
+      else
+        fail_msg 'Tailscale login failed.'
+        MANUAL_STEPS+=('Connect Tailscale: tailscale up (or tailscale up --authkey=... with an auth key from the Tailscale admin console)')
+      fi
+    else
+      warn_msg 'Tailscale is not connected. Run: tailscale up'
+      MANUAL_STEPS+=('Connect Tailscale: tailscale up (or tailscale up --authkey=... with an auth key from the Tailscale admin console)')
+    fi
+    if [ "$TAILSCALE_CONNECTED" -eq 1 ]; then
+      if tailscale serve status 2>/dev/null | grep -q "$WEB_PORT"; then
+        skip_msg "tailscale serve is already serving the dashboard on port $WEB_PORT"
+        TAILSCALE_SERVING=1
+      else
+        say "Exposing the dashboard inside the tailnet with tailscale serve on port $WEB_PORT."
+        if tailscale serve --bg "http://127.0.0.1:$WEB_PORT"; then
+          ok_msg 'tailscale serve is running'
+          TAILSCALE_SERVING=1
+        else
+          fail_msg 'tailscale serve failed.'
+          MANUAL_STEPS+=("Expose the dashboard: tailscale serve --bg http://127.0.0.1:$WEB_PORT")
+        fi
+      fi
+    fi
+    if [ "$TAILSCALE_SERVING" -eq 1 ]; then
+      if tailscale serve status >/dev/null 2>&1; then
+        ok_msg 'tailscale serve status is available'
+        tailscale serve status
+      fi
+      if TAILSCALE_IP="$(tailscale ip -4 2>/dev/null | head -n 1)"; then
+        if [ -n "$TAILSCALE_IP" ]; then
+          say "Dashboard tailnet address: https://$TAILSCALE_IP (served by tailscale serve on the tailnet hostname)"
+        fi
+      fi
+    fi
+  fi
 fi
 
 printf '\n'

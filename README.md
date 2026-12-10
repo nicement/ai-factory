@@ -57,6 +57,26 @@ bash scripts/install.sh --dry-run   # print what would be done, install nothing
 bash scripts/install.sh --help      # print usage
 ```
 
+### Tailscale access (optional)
+
+The dashboard binds to 127.0.0.1 only and is never exposed to the public internet. To reach it from outside the device, expose it inside the tailnet with Tailscale:
+
+```sh
+bash scripts/install.sh --with-tailscale
+```
+
+With this option the script installs Tailscale when missing, connects it, and runs `tailscale serve --bg http://127.0.0.1:8787` (or the port in `FACTORY_WEB_PORT`). Anything already done is skipped, and running it again does nothing twice. Without the option, the script behaves exactly as before and Tailscale is untouched.
+
+First-time login still needs a person. When Tailscale is not connected yet, the script logs in with `TAILSCALE_AUTHKEY` when that environment variable is set:
+
+```sh
+TAILSCALE_AUTHKEY=tskey-auth-... bash scripts/install.sh --with-tailscale
+```
+
+Create the auth key in the Tailscale admin console. The script never prints or stores the key. When `TAILSCALE_AUTHKEY` is not set, the script prints the exact `tailscale up` command to run and lists it as a remaining manual step instead of blocking the rest of the install.
+
+Manual steps that remain outside the script: approving the device in the Tailscale admin console when approval is required, and installing Tailscale on the other devices (phone, laptop) that will open the dashboard.
+
 The script does not install launchd. The non-login auth branch (A/A', B, C, D) is still TBD: before installing launchd, reboot with no one logged in and check which branch works.
 
 Manual install, as a fallback:
@@ -89,7 +109,7 @@ Environment variables:
 | `FACTORY_DB_PATH` | `data/factory.db` | SQLite file location |
 | `FACTORY_WEB_PORT` | `8787` | Dashboard port |
 
-The dashboard binds to 127.0.0.1 only. Extra steps are needed to open it from outside.
+The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `bash scripts/install.sh --with-tailscale` (see Installation).
 
 ## Using the dashboard
 
