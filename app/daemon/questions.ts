@@ -54,7 +54,7 @@ export function findRule(
         WHERE enabled = 1 AND (scope = 'global' OR repo_id = ?)
         ORDER BY id ASC`,
     )
-    .all(repoId) as RuleRow[];
+    .all(repoId) as unknown as RuleRow[];
   for (const row of rows) {
     if (matchesTopicPattern(row.topic_pattern, topic)) return row;
   }

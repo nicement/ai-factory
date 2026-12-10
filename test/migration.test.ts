@@ -22,8 +22,8 @@ test('001 마이그레이션이 파일 DB에 적용되고 테이블 20개·뷰 2
     assert.equal(getSchemaVersion(db), 0);
     applyMigration(db, 1, SQL);
     assert.equal(getSchemaVersion(db), 1);
-    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+    assert.equal((db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode, 'wal');
+    assert.equal((db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys, 1);
     const tables = db
       .prepare("SELECT count(*) AS c FROM sqlite_master WHERE type='table'")
       .get() as { c: number };

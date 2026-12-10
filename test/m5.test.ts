@@ -363,7 +363,7 @@ test('템플릿: 만들고, 템플릿으로 목표를 등록하고, 지운다', 
   assert.equal(used.status, 201);
   const goal = s.db
     .prepare(`SELECT title, status FROM goals WHERE id = ?`)
-    .get(used.data['goal_id']) as { title: string; status: string };
+    .get(used.data['goal_id'] as number) as { title: string; status: string };
   assert.equal(goal.title, 'README 템플릿');
   assert.equal(goal.status, 'queued');
   const deleted = await authed(s, `/api/templates/${templateId}`, 'DELETE');

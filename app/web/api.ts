@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -393,7 +393,7 @@ export function listGoals(
   query: Record<string, string | undefined>,
 ): ApiResult {
   const where: string[] = [];
-  const params: unknown[] = [];
+  const params: SQLInputValue[] = [];
   const status = query['status'];
   const factory = query['factory'];
   const repo = query['repo'];
@@ -894,7 +894,7 @@ export function accountUsage(
   const to = query['to'];
   const group = query['group'] ?? 'day';
   const where: string[] = ['claude_account_id = ?'];
-  const params: unknown[] = [accountId];
+  const params: SQLInputValue[] = [accountId];
   if (from) {
     where.push(`day >= date(?)`);
     params.push(from);
@@ -943,7 +943,7 @@ export function accountRuns(
   const from = query['from'];
   const to = query['to'];
   const where: string[] = ['claude_account_id = ?'];
-  const params: unknown[] = [accountId];
+  const params: SQLInputValue[] = [accountId];
   if (from) {
     where.push(`date(started_at) >= date(?)`);
     params.push(from);
@@ -967,7 +967,7 @@ export function listEvents(
   query: Record<string, string | undefined>,
 ): ApiResult {
   const where: string[] = [];
-  const params: unknown[] = [];
+  const params: SQLInputValue[] = [];
   const filters: Array<[string, string]> = [
     ['actor_type', 'actor_type'],
     ['operator', 'operator_id'],
@@ -1524,7 +1524,7 @@ export function getUsage(
   query: Record<string, string | undefined>,
 ): ApiResult {
   const where: string[] = [];
-  const params: unknown[] = [];
+  const params: SQLInputValue[] = [];
   const account = query['account'];
   const from = query['from'];
   const to = query['to'];

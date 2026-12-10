@@ -75,7 +75,7 @@ export function loadApprovedKnowledge(
         WHERE status = 'approved' AND (scope = 'global' OR repo_id = ?)
         ORDER BY id ASC`,
     )
-    .all(repoId) as ApprovedKnowledgeRow[];
+    .all(repoId) as unknown as ApprovedKnowledgeRow[];
 }
 
 export function formatKnowledgeForPrompt(rows: ApprovedKnowledgeRow[]): string {

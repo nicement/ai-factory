@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion } from '../shared/db.ts';
 import { transition } from './machine.ts';
+import type { TransitionResult } from './machine.ts';
 import type { GoalStatus, TaskStatus, SessionRole, RunTrigger } from '../shared/types.ts';
 import { dispatch } from './dispatcher.ts';
 import type { FactoryLoad } from './dispatcher.ts';
@@ -171,7 +172,7 @@ export function setGoalStatus(
   goal: GoalRow,
   event: Parameters<typeof transition>[1],
   opts: { fixRounds?: number; resumeTo?: GoalStatus } = {},
-): { ok: boolean; to: GoalStatus } {
+): TransitionResult {
   const result = transition(goal.status, event, opts);
   if (!result.ok) return result;
   db.prepare(`UPDATE goals SET status = ? WHERE id = ?`).run(result.to, goal.id);
