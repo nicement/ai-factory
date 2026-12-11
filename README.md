@@ -1,8 +1,40 @@
 # AI Factory
 
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
+![Tests](https://img.shields.io/badge/tests-207%20passing-brightgreen.svg)
+
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
 It is a personal system built for the owner's own use, not a product for other people, and it does not deploy anything. It does not use an external orchestrator such as Orca.
+
+## Contents
+
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Quick start](#quick-start)
+- [Getting started](#getting-started)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Tech stack](#tech-stack)
+- [Project structure](#project-structure)
+- [Status and roadmap](#status-and-roadmap)
+- [Documentation](#documentation)
+- [Development](#development)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Features
+
+- **Approval gate**: nothing runs without the owner's approval. A goal is planned, reviewed, and only then executed.
+- Goal registration, plan drafting and approval, implementation, review, and retrospectives.
+- Work branch pushes and PR creation; merging stays with the owner on GitHub.
+- Per-run cost and token records, with account, factory, and session tracked — including cost by model.
+- Per-role Claude model selection: four profiles (balanced / quality / savings / custom), chosen at install time or changed later from the dashboard settings screen.
+- Transcript redaction, gz archiving, and backups.
+- A dashboard with goal management, kanban, plan review, inbox, run transcripts, usage and limits, and operations.
+- Security: operator login, security headers, secret redaction, and a deny-list on secret files (see [docs/agent/advancement-a.md](docs/agent/advancement-a.md)).
 
 ## How it works
 
@@ -15,7 +47,7 @@ It is a personal system built for the owner's own use, not a product for other p
 
 When something blocks or a question comes up, the daemon does not stop; it records it. Blocked items are batched every 10 minutes and handled together, and the decision cache and assumption records keep the same question from being asked twice.
 
-## What it does, and what it does not do
+### What it does, and what it does not do
 
 It does:
 
@@ -31,12 +63,27 @@ It does not do:
 - Unattended continuous execution (a goal starts when the owner starts it and stops when it finishes)
 - External notifications such as Slack, email, or web push. Attention signals are only the dashboard badge, the count in the tab title, and the favicon dot
 
-## Requirements
+## Quick start
+
+Requirements:
 
 - Node 24 LTS or later
 - The owner's own Claude account, logged in with a personal subscription
 - Recommended iMac specs: Apple M4, 24GB memory. With 16GB or more, two factories and up to two account-wide concurrent runs are possible
 - `git` and `gh` (used for work branch pushes and PR creation)
+
+```sh
+bash scripts/install.sh
+export FACTORY_OPERATOR_TOKEN=$(openssl rand -hex 32)
+npm run start:web     # Dashboard: http://127.0.0.1:8787
+npm run start:daemon  # Daemon
+```
+
+## Getting started
+
+1. Set the operator token: `export FACTORY_OPERATOR_TOKEN=$(openssl rand -hex 32)`.
+2. Start the web server and the daemon: `npm run start:web` and `npm run start:daemon`.
+3. Register the example goal ("README 한 줄 수정", "add one line to README.md") from the templates screen, or fill it in with the example button on the goals screen, then approve its plan when it appears in the inbox.
 
 ## Installation
 
@@ -105,7 +152,7 @@ The database is created automatically on first run. Migrations live in `app/shar
 
 The iMac install paths follow the plan (`/Users/Shared/factory/app`, `data/factory.db`, and so on).
 
-## Running
+## Usage
 
 The dashboard and the daemon run separately.
 
@@ -124,13 +171,7 @@ Environment variables:
 
 The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `bash scripts/install.sh --with-tailscale` (see Installation).
 
-## Getting started
-
-1. Set the operator token: `export FACTORY_OPERATOR_TOKEN=$(openssl rand -hex 32)`.
-2. Start the web server and the daemon: `npm run start:web` and `npm run start:daemon`.
-3. Register the example goal ("README 한 줄 수정", "add one line to README.md") from the templates screen, or fill it in with the example button on the goals screen, then approve its plan when it appears in the inbox.
-
-## Using the dashboard
+### Dashboard
 
 - **Overview**: see how many items need attention, factory status, and account usage.
 - **Goal registration**: registering a goal moves it from draft to queued. Leave the factory blank and the daemon picks one by its rules; it can also be set manually.
@@ -143,7 +184,7 @@ The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `
 - **Templates and attachments**: create goal templates and register goals from them. Attachments can be uploaded up to 1MB.
 - **Rules and knowledge**: create rules and turn them on or off. Only approved knowledge is injected into prompts.
 
-## Settings
+### Settings
 
 Things changed in dashboard settings:
 
@@ -152,7 +193,7 @@ Things changed in dashboard settings:
 - Per-factory concurrency and daily budgets
 - Transcript size cap (`transcript_quota_gb`, default 20GB). It warns at 80% and refuses to start new runs at 95%. Nothing is deleted automatically.
 
-## Data and secrets
+### Data and secrets
 
 - Every record keeps the Claude account, factory, and session. Human actions also record who did them.
 - Session transcripts are redacted before storage. Secret values and secret files such as `.env*`, `*.pem`, and `*.key` are never read.
@@ -160,18 +201,18 @@ Things changed in dashboard settings:
 - Backups are made daily with VACUUM INTO and kept for 14 days. `~/.claude` and `/private/tmp/claude-*` are excluded from backups.
 - Under branch B (credentials-file authentication), that file is also excluded from backups and blocked from session reads.
 
-## Development
+## Tech stack
 
-```sh
-npm test        # node --test — state machine, redaction, loop, and dashboard tests
-npm run typecheck  # tsc --noEmit — type checking only, no build
-```
+| Area | Technology |
+| --- | --- |
+| Language | TypeScript 5.9 (type checking only, no build step) |
+| Runtime | Node 24 LTS or later |
+| Agent SDK | `@anthropic-ai/claude-agent-sdk` 0.3.337 (the only runtime dependency) |
+| Database | SQLite via Node's built-in `node:sqlite`, migrations 001–004 |
+| Version control | `git` and `gh` (work branch pushes and PR creation) |
+| Platform | macOS (Apple M4 iMac, 24GB memory recommended) |
 
-- Do not leave comments in code files. The detailed execution guide is [agent.md](agent.md), and per-topic details live in [docs/agent/](docs/agent/).
-- Do not put any statement that AI wrote it in commit messages or PR bodies.
-- Do not push directly to `main` or a deployment branch.
-
-## Layout
+## Project structure
 
 ```text
 app/
@@ -194,13 +235,7 @@ docs/
   ai-factory-plan.md
 ```
 
-## Documentation
-
-- Final plan: [docs/ai-factory-plan.md](docs/ai-factory-plan.md) (in Korean) — the settled decisions, design principles, schema, state machine, session behavior, limits and costs, permissions and isolation, dashboard, transcript storage, milestones, operations, risks, and checks
-- Execution guide: [agent.md](agent.md) — the plan condensed into execution instructions. If it disagrees with the plan, the plan is right
-- "Better performance with less code": [docs/agent/performance.md](docs/agent/performance.md)
-
-## Current status and limitations
+## Status and roadmap
 
 - M0–M5 code is complete and 207 tests pass.
 - Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
@@ -209,3 +244,28 @@ docs/
 - The remaining iMac checks (disk, macOS/Node versions, non-login launchd authentication, pmset) could not be confirmed. The launchd branch (A–D) is TBD and no branch is assumed. Installation happens once the branch is decided.
 - The dashboard cannot see the CI status of a real GitHub PR, so PR cards show "Check CI status on GitHub".
 - Transcript search is classified as "later" in the plan, so it does not exist yet.
+
+## Documentation
+
+- Final plan: [docs/ai-factory-plan.md](docs/ai-factory-plan.md) (in Korean) — the settled decisions, design principles, schema, state machine, session behavior, limits and costs, permissions and isolation, dashboard, transcript storage, milestones, operations, risks, and checks
+- Execution guide: [agent.md](agent.md) — the plan condensed into execution instructions. If it disagrees with the plan, the plan is right
+- "Better performance with less code": [docs/agent/performance.md](docs/agent/performance.md)
+
+## Development
+
+```sh
+npm test        # node --test — state machine, redaction, loop, and dashboard tests
+npm run typecheck  # tsc --noEmit — type checking only, no build
+```
+
+- Do not leave comments in code files. The detailed execution guide is [agent.md](agent.md), and per-topic details live in [docs/agent/](docs/agent/).
+- Do not put any statement that AI wrote it in commit messages or PR bodies.
+- Do not push directly to `main` or a deployment branch.
+
+## Contributing
+
+This is a personal project with no contribution process set up. The development rules above apply to any change.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
