@@ -223,6 +223,7 @@ export interface QueryRequest {
   prompt: string;
   sessionId?: string;
   maxBudgetUsd?: number;
+  model?: string;
   cwd?: string;
   allowedTools?: readonly string[];
   canUseTool?: CanUseTool;

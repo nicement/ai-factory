@@ -663,6 +663,59 @@ test('viewer는 settings·operators·백업·원문 정리를 못 하고 owner�
   }
 });
 
+test('모델 프로파일: 다섯 키를 프리셋으로 바꾸면 profile이 바뀌고 custom이 된다', async () => {
+  const t = await makeServer();
+  try {
+    const before = await get(t, '/api/settings');
+    assert.equal(before.data['model_profile'], 'balanced');
+    const presets = before.data['model_presets'] as Record<string, Record<string, string>>;
+    assert.equal(presets['quality']['planner'], 'opus');
+    assert.equal(presets['quality']['implement'], 'opus');
+    assert.equal(presets['quality']['fix'], 'sonnet');
+    assert.equal(presets['quality']['review'], 'opus');
+    assert.equal(presets['quality']['verify'], 'sonnet');
+    assert.equal(presets['savings']['implement'], 'haiku');
+    assert.equal(presets['savings']['review'], 'sonnet');
+    const quality = await authed(t, '/api/settings', 'PATCH', { settings: {
+      model_planner: 'opus', model_implement: 'opus', model_fix: 'sonnet', model_review: 'opus', model_verify: 'sonnet',
+    } });
+    assert.equal(quality.status, 200);
+    const afterQuality = await get(t, '/api/settings');
+    assert.equal(afterQuality.data['model_profile'], 'quality');
+    const savings = await authed(t, '/api/settings', 'PATCH', { settings: {
+      model_planner: 'sonnet', model_implement: 'haiku', model_fix: 'haiku', model_review: 'sonnet', model_verify: 'haiku',
+    } });
+    assert.equal(savings.status, 200);
+    const afterSavings = await get(t, '/api/settings');
+    assert.equal(afterSavings.data['model_profile'], 'savings');
+    const custom = await authed(t, '/api/settings', 'PATCH', { settings: { model_fix: 'opus' } });
+    assert.equal(custom.status, 200);
+    const afterCustom = await get(t, '/api/settings');
+    assert.equal(afterCustom.data['model_profile'], 'custom');
+  } finally {
+    await t.close();
+  }
+});
+
+test('모델 설정은 대시보드에서 바꾸고 잘못된 값은 400으로 거부된다', async () => {
+  const t = await makeServer();
+  try {
+    const saved = await authed(t, '/api/settings', 'PATCH', { settings: { model_fix: 'opus' } });
+    assert.equal(saved.status, 200);
+    const after = await get(t, '/api/settings');
+    assert.equal((after.data['settings'] as Record<string, string>)['model_fix'], 'opus');
+    assert.equal((after.data['settings'] as Record<string, string>)['model_planner'], 'sonnet');
+    assert.equal(after.data['model_profile'], 'custom');
+    assert.deepEqual((after.data['stored_keys'] as string[]).includes('model_fix'), true);
+    const bad = await authed(t, '/api/settings', 'PATCH', { settings: { model_fix: 'gpt-5' } });
+    assert.equal(bad.status, 400);
+    const unchanged = await get(t, '/api/settings');
+    assert.equal((unchanged.data['settings'] as Record<string, string>)['model_fix'], 'opus');
+  } finally {
+    await t.close();
+  }
+});
+
 test('짧은 FACTORY_OPERATOR_TOKEN은 시작 시 거부된다', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-token-test-'));
   try {

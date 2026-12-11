@@ -25,6 +25,10 @@ export const ACTIVE_GOAL_STATUSES: readonly GoalStatus[] = [
 export type TaskStatus = 'todo' | 'running' | 'blocked' | 'done' | 'failed' | 'cancelled';
 export type TaskKind = 'implement' | 'fix' | 'review' | 'verify';
 export type SessionRole = 'planner' | 'implement' | 'fix' | 'review' | 'verify';
+
+export const MODEL_ALIASES = ['opus', 'sonnet', 'haiku'] as const;
+
+export type ModelAlias = (typeof MODEL_ALIASES)[number];
 export type RunTrigger =
   | 'start'
   | 'resume_restart'

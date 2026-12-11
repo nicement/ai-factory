@@ -65,6 +65,25 @@ test('C10: 포커스 표시, aria-live, aria-label이 있다', () => {
   assert.ok(APP_JS.includes('30분 지나면 주황, 2시간 지나면 빨강'));
 });
 
+test('모델 프로파일 UI: 설정 화면에 프리셋 선택과 역할별 select가 있다', () => {
+  assert.ok(APP_JS.includes('모델 프로파일'));
+  assert.ok(APP_JS.includes('현재 프로파일'));
+  assert.ok(APP_JS.includes("['balanced', 'quality', 'savings', 'custom']"));
+  assert.ok(APP_JS.includes('data-profile='));
+  assert.ok(APP_JS.includes('추천. 품질과 비용의 균형'));
+  assert.ok(APP_JS.includes('가장 정확하고 가장 비쌈'));
+  assert.ok(APP_JS.includes('구현을 Haiku로, 가장 많이 절약'));
+  assert.ok(APP_JS.includes('data-model-role='));
+  for (const role of ['planner', 'implement', 'fix', 'review', 'verify']) {
+    assert.ok(APP_JS.includes("role: '" + role + "'"), `missing role ${role}`);
+  }
+  assert.ok(APP_JS.includes("['opus', 'sonnet', 'haiku']"));
+  assert.ok(APP_JS.includes('<option value="'));
+  assert.ok(APP_JS.includes('model_presets'));
+  assert.ok(APP_JS.includes('!modelKeys.has(k)'));
+  assert.ok(APP_JS.includes('id="model-msg"'));
+});
+
 test('C1: 운영자 토큰 안내가 README·install.sh·로그인 폼에 있다', () => {
   assert.ok(README.includes('FACTORY_OPERATOR_TOKEN'));
   assert.ok(README.includes('openssl rand -hex 32'));

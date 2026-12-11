@@ -138,7 +138,7 @@ The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `
 - **Kanban**: view goals split into status columns. The ready_to_merge column shows a merge-ready badge.
 - **Inbox**: questions, blocks, and knowledge proposals in one list. Sorted oldest first, and items can be selected with checkboxes and handled in a batch.
 - **Run transcripts**: read redacted messages. Transcripts of finished runs are archived as gz files and can still be read from the dashboard.
-- **Usage and limits**: daily, per-factory, and per-role usage, account limit status, limit history, and factory budgets.
+- **Usage and limits**: daily, per-factory, per-role, and per-model usage, account limit status, limit history, and factory budgets.
 - **Operations**: see the Node version, DB size, transcript size and quota, and backup list, and run archiving, backup, and transcript cleanup.
 - **Templates and attachments**: create goal templates and register goals from them. Attachments can be uploaded up to 1MB.
 - **Rules and knowledge**: create rules and turn them on or off. Only approved knowledge is injected into prompts.
@@ -148,6 +148,7 @@ The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `
 Things changed in dashboard settings:
 
 - `factory2_enabled`: turn on factory 2. It defaults to off, and the pilot runs with one factory.
+- Model per role (`model_planner`, `model_implement`, `model_fix`, `model_review`, `model_verify`): planner, implement, and review run sonnet; fix, verify, and retrospectives run haiku. Allowed values are `opus`, `sonnet`, `haiku`. The usage screen shows cost by model, so the saving is visible. Pick a profile at install time (`bash scripts/install.sh --model-profile=quality`, `savings`, or `custom` to choose per role; default is `balanced`) or change roles later in settings. Details: `docs/agent/models.md`.
 - Per-factory concurrency and daily budgets
 - Transcript size cap (`transcript_quota_gb`, default 20GB). It warns at 80% and refuses to start new runs at 95%. Nothing is deleted automatically.
 
@@ -201,7 +202,8 @@ docs/
 
 ## Current status and limitations
 
-- M0–M5 code is complete and 125 tests pass.
+- M0–M5 code is complete and 207 tests pass.
+- Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: the live SDK connection, a real PR, and the iMac install. All verification so far has used a fake SDK session and a local practice repo.
 - The remaining iMac checks (disk, macOS/Node versions, non-login launchd authentication, pmset) could not be confirmed. The launchd branch (A–D) is TBD and no branch is assumed. Installation happens once the branch is decided.
 - The dashboard cannot see the CI status of a real GitHub PR, so PR cards show "Check CI status on GitHub".

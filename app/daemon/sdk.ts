@@ -54,6 +54,7 @@ export function createSdkQueryFactory(): SdkQueryFactory {
         options: {
           cwd: request.cwd,
           resume: request.sessionId,
+          ...(request.model ? { model: request.model } : {}),
           allowedTools: [...(request.allowedTools ?? guard.allowedTools)],
           canUseTool: async (toolName, input) => {
             const handler = request.canUseTool ?? guard.canUseTool;

@@ -11,6 +11,7 @@ import {
 } from './sessions.ts';
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
 import { detectLimitSignal, canStartRun, canAutoResume, probeDelayMs, MAX_AUTO_RESUME_PROBES } from './limits.ts';
+import { resolveModel } from './models.ts';
 import { storeRunMessage, markRunHot, mergeToolResultFile } from './run_messages.ts';
 import { archiveEligibleRuns, transcriptQuota } from './archive.ts';
 import {
@@ -160,6 +161,7 @@ export async function runSession(
     };
   }
   const knownSecrets = deps.knownSecrets ?? [];
+  const model = resolveModel(input.role, input.trigger, db);
   const runId = insertRun(db, {
     goalId: input.goalId,
     taskId: input.taskId,
@@ -167,6 +169,7 @@ export async function runSession(
     factoryId: input.factoryId,
     trigger: input.trigger,
     sessionId: input.sessionId ?? null,
+    model,
     sdkVersion: CURRENT_SDK_VERSION,
   });
   const guard = buildSdkToolGuard(input.cwd ?? deps.workRoot);
@@ -175,6 +178,7 @@ export async function runSession(
     handle = deps.sdk.query({
       prompt: input.prompt,
       sessionId: input.sessionId,
+      model,
       cwd: input.cwd,
       allowedTools: guard.allowedTools,
       canUseTool: guard.canUseTool,

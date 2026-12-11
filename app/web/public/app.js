@@ -3,6 +3,7 @@ const badge = document.getElementById('inbox-badge');
 const loginState = document.getElementById('login-state');
 let attention = { total: 0 };
 let loggedIn = false;
+let modelMsg = '';
 let seenInboxIds = new Set();
 let backgroundAt = null;
 
@@ -314,6 +315,7 @@ function runHtml(run, messages) {
     '<span class="muted">seq ' + esc(m.seq) + ' · 가림 ' + esc(m.redactions) + '개</span><pre>' + esc(messageText(m)) + '</pre></div>').join('');
   return '<section><h1>run ' + esc(r.id) + ' — ' + esc(r.role) + '</h1>' +
     '<p class="muted">목표 ' + esc(r.goal_title) + ' · 계정 ' + esc(r.account_name) + ' · 공장 ' + esc(r.factory_id) +
+    ' · 모델 ' + esc(r.model ?? '기본값') +
     ' · 비용 $' + esc(r.cost_usd) + ' (' + esc(r.cost_source) + ') · 원문 ' + esc(r.transcript_state) +
     ' · 메시지 ' + esc(r.stored_messages) + '개</p>' + rows + '</section>';
 }
@@ -339,6 +341,8 @@ function usageHtml(u) {
     '<tr><td>' + esc(d.factory_id) + '</td><td>' + esc(d.runs) + '</td><td>$' + esc(d.cost_usd) + '</td></tr>').join('');
   const roleRows = u.by_role.map(d =>
     '<tr><td>' + esc(d.role) + '</td><td>' + esc(d.runs) + '</td><td>$' + esc(d.cost_usd) + '</td></tr>').join('');
+  const modelRows = (u.by_model || []).map(d =>
+    '<tr><td>' + esc(d.model) + '</td><td>' + esc(d.runs) + '</td><td>$' + esc(d.cost_usd) + '</td><td>' + esc(d.input_tokens) + '</td><td>' + esc(d.output_tokens) + '</td></tr>').join('');
   const accountRows = u.accounts.map(a =>
     '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + esc(a.rate_limit_type) + '</td><td>' + esc(a.rate_limit_utilization) + '</td><td>' + esc(a.rate_limit_seen_at) + '</td></tr>').join('');
   const limitRows = u.limit_events.map(e =>
@@ -348,6 +352,7 @@ function usageHtml(u) {
   return '<section><h1>사용량·한도</h1><h2>일별 사용량</h2><table><tr><th>날짜</th><th>run</th><th>비용</th><th>입력 토큰</th><th>출력 토큰</th></tr>' + dailyRows + '</table>' +
     '<h2>공장별</h2><table><tr><th>공장</th><th>run</th><th>비용</th></tr>' + factoryRows + '</table>' +
     '<h2>역할별</h2><table><tr><th>역할</th><th>run</th><th>비용</th></tr>' + roleRows + '</table>' +
+    '<h2>모델별</h2><table><tr><th>모델</th><th>run</th><th>비용</th><th>입력 토큰</th><th>출력 토큰</th></tr>' + (modelRows || '<tr><td colspan="5" class="muted">없음</td></tr>') + '</table>' +
     '<h2>계정 한도</h2><table><tr><th>계정</th><th>상태</th><th>제한 해제</th><th>한도 종류</th><th>사용률</th><th>감지 시각</th></tr>' + accountRows + '</table>' +
     '<h2>한도 이력</h2><table><tr><th>시각</th><th>종류</th><th>내용</th></tr>' + (limitRows || '<tr><td colspan="3" class="muted">없음</td></tr>') + '</table>' +
     '<h2>공장 예산</h2><table><tr><th>공장</th><th>오늘 비용 / 일일 예산</th><th>실행 중 목표</th></tr>' + budgetRows + '</table></section>';
@@ -414,6 +419,19 @@ function rulesHtml(rules, knowledge, repos) {
     '<table><tr><th>주제</th><th>답변</th><th>범위</th><th>상태</th><th></th></tr>' + ruleRows + '</table>' +
     '<h2>knowledge</h2><table><tr><th>제목</th><th>내용</th><th>범위</th><th>상태</th><th></th></tr>' + (knowRows || '<tr><td colspan="5" class="muted">없음</td></tr>') + '</table></section>';
 }
+const MODEL_ROLES = [
+  { role: 'planner', label: '계획', key: 'model_planner' },
+  { role: 'implement', label: '구현', key: 'model_implement' },
+  { role: 'fix', label: '수정', key: 'model_fix' },
+  { role: 'review', label: '검토', key: 'model_review' },
+  { role: 'verify', label: '검증', key: 'model_verify' },
+];
+const MODEL_PROFILE_DESCRIPTIONS = {
+  balanced: '추천. 품질과 비용의 균형',
+  quality: '가장 정확하고 가장 비쌈',
+  savings: '구현을 Haiku로, 가장 많이 절약. 구현 품질 위험 있음',
+  custom: '역할별로 직접 선택',
+};
 function settingsHtml(settings, rules, repos, operators) {
   const ruleRows = rules.map(r =>
     '<tr><td>' + esc(r.topic_pattern) + '</td><td>' + esc(r.answer) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td><td><button data-rule="' + r.id + '" data-enabled="' + (r.enabled ? 'false' : 'true') + '">' + (r.enabled ? '끄기' : '켜기') + '</button></td></tr>').join('');
@@ -421,9 +439,24 @@ function settingsHtml(settings, rules, repos, operators) {
     '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.default_branch) + '</td><td>' + esc(r.owner_factory_id) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td></tr>').join('');
   const opRows = operators.map(o =>
     '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(o.role) + '</td><td>' + esc(o.disabled_at) + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
-  const settingRows = Object.entries(settings.settings).map(([k, v]) =>
-    '<tr><td>' + esc(k) + '</td><td>' + esc(v) + '</td></tr>').join('');
-  return '<section><h1>설정</h1><h2>settings</h2><table><tr><th>키</th><th>값</th></tr>' + settingRows + '</table>' +
+  const storedKeys = new Set(settings.stored_keys || []);
+  const modelKeys = new Set(MODEL_ROLES.map((r) => r.key));
+  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k)).map(([k, v]) =>
+    '<tr><td>' + esc(k) + '</td><td><input data-setting-key="' + esc(k) + '" aria-label="설정 ' + esc(k) + '" value="' + esc(v) + '" size="12"></td>' +
+    '<td>' + (storedKeys.has(k) ? '' : '<span class="muted">기본값</span>') + '</td>' +
+    '<td><button data-setting-save="' + esc(k) + '">저장</button></td></tr>').join('');
+  const profile = settings.model_profile || 'balanced';
+  const profileOptions = ['balanced', 'quality', 'savings', 'custom'].map((p) =>
+    '<label><input type="radio" name="model-profile" value="' + p + '" data-profile="' + p + '" aria-label="프로파일 ' + p + '"' + (profile === p ? ' checked' : '') + '> ' + p + ' — ' + MODEL_PROFILE_DESCRIPTIONS[p] + '</label><br>').join('');
+  const roleSelects = MODEL_ROLES.map((r) => {
+    const value = settings.settings[r.key] || 'sonnet';
+    const options = ['opus', 'sonnet', 'haiku'].map((m) => '<option value="' + m + '"' + (value === m ? ' selected' : '') + '>' + m + '</option>').join('');
+    return '<label>' + r.label + ' <select data-model-role="' + r.role + '" aria-label="' + r.label + ' 모델">' + options + '</select></label> ';
+  }).join('');
+  const modelSection = '<h2>모델 프로파일</h2><p>현재 프로파일: <strong>' + esc(profile) + '</strong> <span class="muted">(다섯 역할이 프리셋과 정확히 일치하지 않으면 custom입니다. 회고는 항상 haiku입니다.)</span></p>' +
+    profileOptions + '<p>' + roleSelects + '</p><p><span id="model-msg" class="muted" aria-live="polite"></span></p>';
+  return '<section><h1>설정</h1><h2>settings</h2><p class="muted">기본값으로 표시된 값은 저장된 선택이 아니라 내장 기본값입니다. 저장하면 그 값이 적용됩니다.</p>' + modelSection +
+    '<h2>기타 설정</h2><table><tr><th>키</th><th>값</th><th></th><th></th></tr>' + settingRows + '</table>' +
     '<h2>rules (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + ruleRows + '</table>' +
     '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th></tr>' + repoRows + '</table>' +
     '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th><th>토큰 만료</th></tr>' + opRows + '</table></section>';
@@ -719,6 +752,51 @@ async function render() {
       const repos = await api('/api/repos');
       const operators = await api('/api/operators');
       app.innerHTML = settingsHtml(settings, rules.rules, repos.repos, operators.operators);
+      app.querySelectorAll('[data-setting-save]').forEach(btn => {
+        btn.onclick = async () => {
+          const key = btn.getAttribute('data-setting-save');
+          const input = app.querySelector('[data-setting-key="' + key + '"]');
+          if (!input) return;
+          await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ settings: { [key]: input.value } }) });
+          render();
+        };
+      });
+      app.querySelectorAll('[data-profile]').forEach(radio => {
+        radio.onchange = async () => {
+          const profile = radio.getAttribute('data-profile');
+          if (profile === 'custom') {
+            const msg = document.getElementById('model-msg');
+            if (msg) msg.textContent = '역할별로 선택하세요. 역할 하나를 바꾸면 custom이 됩니다.';
+            return;
+          }
+          const preset = (settings.model_presets || {})[profile];
+          if (!preset) return;
+          const body = { settings: {} };
+          for (const r of MODEL_ROLES) body.settings[r.key] = preset[r.role];
+          try {
+            await api('/api/settings', { method: 'PATCH', body: JSON.stringify(body) });
+            render();
+          } catch (e) {
+            modelMsg = e.message;
+            render();
+          }
+        };
+      });
+      app.querySelectorAll('[data-model-role]').forEach(sel => {
+        sel.onchange = async () => {
+          const entry = MODEL_ROLES.find((r) => r.role === sel.getAttribute('data-model-role'));
+          if (!entry) return;
+          try {
+            await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ settings: { [entry.key]: sel.value } }) });
+            render();
+          } catch (e) {
+            modelMsg = e.message;
+            render();
+          }
+        };
+      });
+      const modelMsgEl = document.getElementById('model-msg');
+      if (modelMsgEl && modelMsg) { modelMsgEl.textContent = modelMsg; modelMsg = ''; }
       app.querySelectorAll('[data-rule]').forEach(btn => {
         btn.onclick = async () => {
           await api('/api/rules/' + btn.getAttribute('data-rule'), { method: 'PATCH', body: JSON.stringify({ enabled: btn.getAttribute('data-enabled') === 'true' }) });

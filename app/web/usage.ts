@@ -146,6 +146,30 @@ export function getUsage(
          FROM v_account_usage ${clause} GROUP BY role ORDER BY role`,
     )
     .all(...params);
+  const modelWhere: string[] = [];
+  const modelParams: SQLInputValue[] = [];
+  if (account) {
+    modelWhere.push('claude_account_id = ?');
+    modelParams.push(Number(account));
+  }
+  if (from) {
+    modelWhere.push(`date(started_at) >= date(?)`);
+    modelParams.push(from);
+  }
+  if (to) {
+    modelWhere.push(`date(started_at) <= date(?)`);
+    modelParams.push(to);
+  }
+  const modelClause = modelWhere.length ? `WHERE ${modelWhere.join(' AND ')}` : '';
+  const byModel = db
+    .prepare(
+      `SELECT COALESCE(model, 'default') AS model, COUNT(*) AS runs,
+              COALESCE(SUM(cost_usd), 0) AS cost_usd,
+              COALESCE(SUM(input_tokens), 0) AS input_tokens,
+              COALESCE(SUM(output_tokens), 0) AS output_tokens
+         FROM runs ${modelClause} GROUP BY model ORDER BY model`,
+    )
+    .all(...modelParams);
   const accounts = db
     .prepare(
       `SELECT id, display_name, email, limit_status, limited_until, rate_limit_type,
@@ -168,5 +192,5 @@ export function getUsage(
          FROM factories f ORDER BY f.id`,
     )
     .all();
-  return ok({ daily, by_factory: byFactory, by_role: byRole, accounts, limit_events: limitEvents, budgets });
+  return ok({ daily, by_factory: byFactory, by_role: byRole, by_model: byModel, accounts, limit_events: limitEvents, budgets });
 }

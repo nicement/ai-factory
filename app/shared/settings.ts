@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { MODEL_ALIASES } from './types.ts';
 
-export type SettingType = 'boolean' | 'number';
+export type SettingType = 'boolean' | 'number' | 'string';
 
 export interface SettingDefinition {
   key: string;
@@ -8,6 +9,7 @@ export interface SettingDefinition {
   default: string;
   min?: number;
   max?: number;
+  allowed?: readonly string[];
 }
 
 export const SETTING_REGISTRY: readonly SettingDefinition[] = [
@@ -15,12 +17,22 @@ export const SETTING_REGISTRY: readonly SettingDefinition[] = [
   { key: 'block_batch_minutes', type: 'number', default: '10', min: 1, max: 1440 },
   { key: 'factory2_enabled', type: 'boolean', default: '0' },
   { key: 'daemon_poll_ms', type: 'number', default: '30000', min: 5000, max: 600000 },
+  { key: 'model_planner', type: 'string', default: 'sonnet', allowed: MODEL_ALIASES },
+  { key: 'model_implement', type: 'string', default: 'sonnet', allowed: MODEL_ALIASES },
+  { key: 'model_fix', type: 'string', default: 'haiku', allowed: MODEL_ALIASES },
+  { key: 'model_review', type: 'string', default: 'sonnet', allowed: MODEL_ALIASES },
+  { key: 'model_verify', type: 'string', default: 'haiku', allowed: MODEL_ALIASES },
 ];
 
 export const TRANSCRIPT_QUOTA_GB_KEY = 'transcript_quota_gb';
 export const BLOCK_BATCH_MINUTES_KEY = 'block_batch_minutes';
 export const FACTORY2_ENABLED_KEY = 'factory2_enabled';
 export const DAEMON_POLL_MS_KEY = 'daemon_poll_ms';
+export const MODEL_PLANNER_KEY = 'model_planner';
+export const MODEL_IMPLEMENT_KEY = 'model_implement';
+export const MODEL_FIX_KEY = 'model_fix';
+export const MODEL_REVIEW_KEY = 'model_review';
+export const MODEL_VERIFY_KEY = 'model_verify';
 
 export function settingDefinition(key: string): SettingDefinition | null {
   return SETTING_REGISTRY.find((d) => d.key === key) ?? null;
@@ -35,6 +47,12 @@ export function validateSettingValue(
   if (def.type === 'boolean') {
     if (value !== '0' && value !== '1') {
       return { ok: false, reason: `setting ${key} must be '0' or '1'` };
+    }
+    return { ok: true };
+  }
+  if (def.type === 'string') {
+    if (def.allowed && !def.allowed.includes(value)) {
+      return { ok: false, reason: `setting ${key} must be one of ${def.allowed.join(', ')}` };
     }
     return { ok: true };
   }
@@ -71,6 +89,11 @@ export function getSettingBoolean(db: DatabaseSync, key: string, fallback: boole
   if (raw === '1') return true;
   if (raw === '0') return false;
   return fallback;
+}
+
+export function getSettingString(db: DatabaseSync, key: string, fallback: string): string {
+  const raw = getSetting(db, key);
+  return raw === null ? fallback : raw;
 }
 
 export function settingDefault(key: string): string | null {

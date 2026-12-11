@@ -4,12 +4,18 @@ set -euo pipefail
 DRY_RUN=0
 WITH_TAILSCALE=0
 WITH_SKILLS=0
+MODEL_PROFILE=""
+MODEL_PLANNER=""
+MODEL_IMPLEMENT=""
+MODEL_FIX=""
+MODEL_REVIEW=""
+MODEL_VERIFY=""
 FAILURES=0
 REPO_DIR=""
 MANUAL_STEPS=()
 
 print_usage() {
-  printf 'Usage: bash scripts/install.sh [--dry-run] [--with-tailscale] [--with-skills] [--help]\n'
+  printf 'Usage: bash scripts/install.sh [--dry-run] [--with-tailscale] [--with-skills] [--model-profile=balanced|quality|savings|custom] [--help]\n'
   printf '\n'
   printf 'Installs and onboards ai-factory on macOS, one command at a time.\n'
   printf 'Everything already installed is skipped. Nothing is installed twice.\n'
@@ -24,6 +30,15 @@ print_usage() {
   printf '  --with-skills     Also install Claude Code skills from skills/.\n'
   printf '                    Copies each skills/<name>/ except _template into\n'
   printf '                    ~/.claude/skills/<name>/. See skills/README.md.\n'
+  printf '  --model-profile=  Model profile for the daemon: balanced\n'
+  printf '                    (recommended), quality, savings, or custom.\n'
+  printf '                    With custom, the installer asks for a model\n'
+  printf '                    per role, or use --model-<role>=opus|sonnet|\n'
+  printf '                    haiku flags with it. When the flag is absent\n'
+  printf '                    and stdin is a terminal, the installer asks.\n'
+  printf '                    Otherwise the built-in balanced defaults apply\n'
+  printf '                    and nothing is written. See\n'
+  printf '                    docs/agent/models.md.\n'
   printf '  --help            Print this help.\n'
   printf '\n'
   printf 'Environment:\n'
@@ -77,6 +92,48 @@ while [ $# -gt 0 ]; do
       ;;
     --with-skills)
       WITH_SKILLS=1
+      ;;
+    --model-profile=*)
+      MODEL_PROFILE="${1#--model-profile=}"
+      case "$MODEL_PROFILE" in
+        balanced|quality|savings|custom)
+          ;;
+        *)
+          printf 'Unknown model profile: %s (use balanced, quality, savings, or custom)\n' "$MODEL_PROFILE"
+          print_usage
+          exit 1
+          ;;
+      esac
+      ;;
+    --model-*=*)
+      MODEL_ROLE="${1%%=*}"
+      MODEL_ROLE="${MODEL_ROLE#--model-}"
+      MODEL_VALUE="${1#*=}"
+      case "$MODEL_ROLE" in
+        planner|implement|fix|review|verify)
+          ;;
+        *)
+          printf 'Unknown model flag: %s\n' "$1"
+          print_usage
+          exit 1
+          ;;
+      esac
+      case "$MODEL_VALUE" in
+        opus|sonnet|haiku)
+          ;;
+        *)
+          printf 'Unknown model: %s (use opus, sonnet, or haiku)\n' "$MODEL_VALUE"
+          print_usage
+          exit 1
+          ;;
+      esac
+      case "$MODEL_ROLE" in
+        planner) MODEL_PLANNER="$MODEL_VALUE" ;;
+        implement) MODEL_IMPLEMENT="$MODEL_VALUE" ;;
+        fix) MODEL_FIX="$MODEL_VALUE" ;;
+        review) MODEL_REVIEW="$MODEL_VALUE" ;;
+        verify) MODEL_VERIFY="$MODEL_VALUE" ;;
+      esac
       ;;
     --help)
       print_usage
@@ -224,6 +281,89 @@ for subdir in data data/transcripts backups; do
     chmod 700 "$REPO_DIR/$subdir"
   fi
 done
+
+ask_model() {
+  local role="$1"
+  local def="$2"
+  local answer=""
+  while true; do
+    printf 'Model for %s [opus/sonnet/haiku, default %s]: ' "$role" "$def" >&2
+    read -r answer || answer=""
+    if [ -z "$answer" ]; then
+      answer="$def"
+    fi
+    case "$answer" in
+      opus|sonnet|haiku)
+        printf '%s' "$answer"
+        return 0
+        ;;
+      *)
+        printf 'Invalid model: %s. Use opus, sonnet, or haiku.\n' "$answer" >&2
+        ;;
+    esac
+  done
+}
+
+prompt_custom_models() {
+  if [ -z "$MODEL_PLANNER" ]; then MODEL_PLANNER="$(ask_model planner sonnet)"; fi
+  if [ -z "$MODEL_IMPLEMENT" ]; then MODEL_IMPLEMENT="$(ask_model implement sonnet)"; fi
+  if [ -z "$MODEL_FIX" ]; then MODEL_FIX="$(ask_model fix haiku)"; fi
+  if [ -z "$MODEL_REVIEW" ]; then MODEL_REVIEW="$(ask_model review sonnet)"; fi
+  if [ -z "$MODEL_VERIFY" ]; then MODEL_VERIFY="$(ask_model verify haiku)"; fi
+  SEED_ARGS=(--profile=custom --model-planner="$MODEL_PLANNER" --model-implement="$MODEL_IMPLEMENT" --model-fix="$MODEL_FIX" --model-review="$MODEL_REVIEW" --model-verify="$MODEL_VERIFY")
+}
+
+step 'Model profile'
+SEED_ARGS=()
+if [ -z "$MODEL_PROFILE" ] && [ -n "$MODEL_PLANNER$MODEL_IMPLEMENT$MODEL_FIX$MODEL_REVIEW$MODEL_VERIFY" ]; then
+  MODEL_PROFILE="custom"
+fi
+if [ -n "$MODEL_PROFILE" ]; then
+  say "Model profile: $MODEL_PROFILE"
+  if [ "$MODEL_PROFILE" = "custom" ]; then
+    prompt_custom_models
+  else
+    SEED_ARGS=("$MODEL_PROFILE")
+    if [ -n "$MODEL_PLANNER" ]; then SEED_ARGS+=(--model-planner="$MODEL_PLANNER"); fi
+    if [ -n "$MODEL_IMPLEMENT" ]; then SEED_ARGS+=(--model-implement="$MODEL_IMPLEMENT"); fi
+    if [ -n "$MODEL_FIX" ]; then SEED_ARGS+=(--model-fix="$MODEL_FIX"); fi
+    if [ -n "$MODEL_REVIEW" ]; then SEED_ARGS+=(--model-review="$MODEL_REVIEW"); fi
+    if [ -n "$MODEL_VERIFY" ]; then SEED_ARGS+=(--model-verify="$MODEL_VERIFY"); fi
+  fi
+elif [ ! -t 0 ]; then
+  skip_msg 'No model profile chosen (not interactive). Built-in balanced defaults apply and nothing is written.'
+  say "Apply a profile later with: (cd $REPO_DIR && node scripts/seed-models.ts <balanced|quality|savings|custom>)"
+else
+  say 'Choose a model profile for the daemon:'
+  say '  1) balanced (recommended): planner/implement/review sonnet, fix/verify haiku'
+  say '  2) quality: planner/implement/review opus, fix/verify sonnet'
+  say '  3) savings: implement haiku, the rest as balanced (review stays sonnet)'
+  say '  4) custom: pick a model per role'
+  printf 'Enter 1, 2, 3 or 4 [1]: '
+  read -r PROFILE_CHOICE || PROFILE_CHOICE=""
+  case "$PROFILE_CHOICE" in
+    2) MODEL_PROFILE="quality" ;;
+    3) MODEL_PROFILE="savings" ;;
+    4) MODEL_PROFILE="custom" ;;
+    *) MODEL_PROFILE="balanced" ;;
+  esac
+  say "Model profile: $MODEL_PROFILE"
+  if [ "$MODEL_PROFILE" = "custom" ]; then
+    prompt_custom_models
+  else
+    SEED_ARGS=("$MODEL_PROFILE")
+  fi
+fi
+if [ -n "$MODEL_PROFILE" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] would run: (cd %s && node scripts/seed-models.ts %s)\n' "$REPO_DIR" "${SEED_ARGS[*]}"
+  elif (cd "$REPO_DIR" && node scripts/seed-models.ts "${SEED_ARGS[@]}"); then
+    ok_msg "Model profile $MODEL_PROFILE applied"
+  else
+    warn_msg "Model profile could not be applied. Apply it later with: (cd $REPO_DIR && node scripts/seed-models.ts ${SEED_ARGS[*]})"
+    MANUAL_STEPS+=("Apply the model profile later: (cd $REPO_DIR && node scripts/seed-models.ts ${SEED_ARGS[*]})")
+  fi
+fi
 
 step 'Verification'
 if [ "$DRY_RUN" -eq 1 ]; then

@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db.ts';
-import { validateSettingValue } from '../shared/settings.ts';
+import { validateSettingValue, SETTING_REGISTRY } from '../shared/settings.ts';
+import { matchStoredProfile, MODEL_PROFILE_DEFAULTS } from '../daemon/models.ts';
 import { newOperatorToken, setOperatorToken, OPERATOR_TOKEN_VALID_DAYS } from './auth.ts';
 import type { ApiResult } from './helpers.ts';
 import { ok, fail, asRecord, reqString, optInt, humanEvent, daysUntilExpiry } from './helpers.ts';
@@ -301,10 +302,15 @@ export function patchOperator(
 export function getSettings(db: DatabaseSync): ApiResult {
   const rows = db.prepare(`SELECT key, value, updated_by, updated_at FROM settings ORDER BY key`).all();
   const settings: Record<string, string> = {};
+  for (const def of SETTING_REGISTRY) {
+    settings[def.key] = def.default;
+  }
+  const storedKeys: string[] = [];
   for (const row of rows as Array<{ key: string; value: string }>) {
     settings[row.key] = row.value;
+    storedKeys.push(row.key);
   }
-  return ok({ settings });
+  return ok({ settings, stored_keys: storedKeys, model_profile: matchStoredProfile(db), model_presets: MODEL_PROFILE_DEFAULTS });
 }
 
 export function patchSettings(
