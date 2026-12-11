@@ -202,16 +202,18 @@ test('002 마이그레이션: 템플릿·첨부 테이블과 purge_transcripts �
   }
 });
 
-test('칸반: 목표가 상태 열로 나뉜다', async (t) => {
+test('칸반: 목표가 6개 열로 나뉜다', async (t) => {
   const s = await makeServer();
   t.after(() => s.close());
   const res = await authed(s, '/api/kanban', 'GET');
   assert.equal(res.status, 200);
-  const data = res.data as { columns: Array<{ status: string; goals: Array<{ id: number }> }> };
-  const byStatus = new Map(data.columns.map((c) => [c.status, c.goals.map((g) => g.id)]));
-  assert.deepEqual(byStatus.get('plan_review'), [1]);
-  assert.deepEqual(byStatus.get('queued'), [2]);
-  assert.deepEqual(byStatus.get('done'), [3]);
+  const data = res.data as { columns: Array<{ key: string; label: string; goals: Array<{ id: number }> }> };
+  assert.equal(data.columns.length, 6);
+  assert.deepEqual(data.columns.map((c) => c.key), ['queued', 'planning', 'running', 'reviewing', 'approval', 'closed']);
+  const byKey = new Map(data.columns.map((c) => [c.key, c.goals.map((g) => g.id)]));
+  assert.deepEqual(byKey.get('planning'), [1]);
+  assert.deepEqual(byKey.get('queued'), [2]);
+  assert.deepEqual(byKey.get('closed'), [3]);
 });
 
 test('PR 카드: PR 링크와 merge 준비 배지, CI는 추적하지 않는다', async (t) => {

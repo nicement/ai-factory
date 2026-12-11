@@ -604,6 +604,21 @@ test('읽기 API와 SSE는 로그인 없이 401, 로그인하면 200', async () 
   }
 });
 
+test('auth 상태는 쿠키 없으면 logged_in false, 있으면 true와 login을 준다', async () => {
+  const t = await makeServer();
+  try {
+    const loggedOut = await fetch(`${t.base}/api/auth/status`);
+    assert.equal(loggedOut.status, 200);
+    assert.equal((await loggedOut.json() as Record<string, unknown>)['logged_in'], false);
+    const loggedIn = await get(t, '/api/auth/status');
+    assert.equal(loggedIn.status, 200);
+    assert.equal(loggedIn.data['logged_in'], true);
+    assert.equal(loggedIn.data['login'], 'owner');
+  } finally {
+    await t.close();
+  }
+});
+
 test('viewer는 settings·operators·백업·원문 정리를 못 하고 owner만 된다', async () => {
   const t = await makeServer();
   try {

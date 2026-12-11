@@ -230,6 +230,15 @@ async function handleRequest(
     return;
   }
   let parsedBody: unknown = null;
+  if (method === 'GET' && segments[1] === 'auth' && segments[2] === 'status') {
+    const operator = operatorFromRequest(db, req.headers as Record<string, string | string[] | undefined>);
+    if (!operator) {
+      sendJson(res, { status: 200, body: { logged_in: false } });
+      return;
+    }
+    sendJson(res, { status: 200, body: { logged_in: true, login: operator.login, role: operator.role } });
+    return;
+  }
   if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
     const text = await readBody(req);
     if (text.trim()) {

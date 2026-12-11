@@ -120,8 +120,15 @@ Environment variables:
 | --- | --- | --- |
 | `FACTORY_DB_PATH` | `data/factory.db` | SQLite file location |
 | `FACTORY_WEB_PORT` | `8787` | Dashboard port |
+| `FACTORY_OPERATOR_TOKEN` | (required) | Operator token for dashboard login. Generate with `openssl rand -hex 32` and export before starting the web server. |
 
 The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `bash scripts/install.sh --with-tailscale` (see Installation).
+
+## Getting started
+
+1. Set the operator token: `export FACTORY_OPERATOR_TOKEN=$(openssl rand -hex 32)`.
+2. Start the web server and the daemon: `npm run start:web` and `npm run start:daemon`.
+3. Register the example goal ("README 한 줄 수정", "add one line to README.md") from the templates screen, or fill it in with the example button on the goals screen, then approve its plan when it appears in the inbox.
 
 ## Using the dashboard
 

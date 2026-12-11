@@ -257,6 +257,12 @@ else
   warn_msg 'Claude Code login was not confirmed. Run: claude auth login'
   MANUAL_STEPS+=('Log in to Claude Code: claude auth login (or claude setup-token for a token-based setup)')
 fi
+if [ -z "${FACTORY_OPERATOR_TOKEN:-}" ]; then
+  warn_msg 'FACTORY_OPERATOR_TOKEN is not set. Generate one with: openssl rand -hex 32'
+  MANUAL_STEPS+=('Set an operator token: export FACTORY_OPERATOR_TOKEN=$(openssl rand -hex 32) before starting the web server')
+else
+  ok_msg 'FACTORY_OPERATOR_TOKEN is set'
+fi
 
 WEB_PORT="${FACTORY_WEB_PORT:-8787}"
 TAILSCALE_CONNECTED=0

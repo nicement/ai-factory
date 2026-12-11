@@ -17,18 +17,20 @@ import {
 import type { ApiResult } from './helpers.ts';
 import { ok, fail } from './helpers.ts';
 
-export const KANBAN_ACTIVE_STATUSES: readonly string[] = [
-  'queued',
-  'planning',
-  'plan_review',
-  'running',
-  'reviewing',
-  'fixing',
-  'waiting_human',
-  'ready_to_merge',
-];
+export interface KanbanColumnDef {
+  key: string;
+  label: string;
+  statuses: readonly string[];
+}
 
-export const KANBAN_STOPPED_STATUSES: readonly string[] = ['paused', 'limited', 'failed', 'cancelled'];
+export const KANBAN_COLUMNS: readonly KanbanColumnDef[] = [
+  { key: 'queued', label: '대기', statuses: ['queued'] },
+  { key: 'planning', label: '계획', statuses: ['planning', 'plan_review'] },
+  { key: 'running', label: '실행', statuses: ['running'] },
+  { key: 'reviewing', label: '검토', statuses: ['reviewing', 'fixing'] },
+  { key: 'approval', label: '승인 대기', statuses: ['waiting_human', 'ready_to_merge'] },
+  { key: 'closed', label: '종료', statuses: ['done', 'paused', 'limited', 'failed', 'cancelled'] },
+];
 
 export function getKanban(db: DatabaseSync): ApiResult {
   const rows = db
@@ -39,15 +41,14 @@ export function getKanban(db: DatabaseSync): ApiResult {
         ORDER BY g.priority DESC, g.id DESC`,
     )
     .all() as Array<Record<string, unknown>>;
-  const columns: Array<{ status: string; label: string; goals: Array<Record<string, unknown>> }> = [];
-  for (const status of [...KANBAN_ACTIVE_STATUSES, 'done']) {
-    columns.push({ status, label: status, goals: rows.filter((g) => g['status'] === status) });
+  const columns: Array<{ key: string; label: string; goals: Array<Record<string, unknown>> }> = [];
+  for (const column of KANBAN_COLUMNS) {
+    columns.push({
+      key: column.key,
+      label: column.label,
+      goals: rows.filter((g) => column.statuses.includes(g['status'] as string)),
+    });
   }
-  columns.push({
-    status: 'stopped',
-    label: 'stopped',
-    goals: rows.filter((g) => KANBAN_STOPPED_STATUSES.includes(g['status'] as string)),
-  });
   return ok({ columns });
 }
 

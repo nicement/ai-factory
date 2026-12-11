@@ -51,6 +51,53 @@ function ageClass(createdAt) {
   if (m >= 30) return 'old30';
   return '';
 }
+const STATUS_LABELS = {
+  draft: '초안', queued: '대기', planning: '계획 중', plan_review: '계획 검토', running: '실행 중',
+  reviewing: '검토 중', fixing: '수정 중', waiting_human: '사람 대기', ready_to_merge: 'merge 준비',
+  done: '완료', paused: '일시정지', limited: '한도', failed: '실패', cancelled: '취소',
+  proposed: '제안됨', approved: '승인됨', rejected: '반려됨', superseded: '대체됨',
+};
+function statusLabel(s) {
+  return STATUS_LABELS[s] || s;
+}
+function formatBytes(n) {
+  if (n === null || n === undefined) return '-';
+  const v = Number(n);
+  if (!Number.isFinite(v)) return String(n);
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  let x = v;
+  while (x >= 1024 && i < units.length - 1) { x /= 1024; i++; }
+  return (i === 0 ? String(x) : x.toFixed(x >= 100 ? 0 : 1)) + ' ' + units[i];
+}
+function shortTs(value) {
+  if (!value) return '';
+  const t = Date.parse(String(value).includes('T') ? value : String(value).replace(' ', 'T') + 'Z');
+  if (Number.isNaN(t)) return esc(value);
+  const d = new Date(t);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return '<span title="' + esc(value) + '">' + mm + '-' + dd + ' ' + hh + ':' + mi + '</span>';
+}
+function messageText(m) {
+  const raw = m.body || m.preview || '';
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const keys = Object.keys(parsed);
+      if (keys.length === 1 && keys[0] === 'text' && typeof parsed.text === 'string') return parsed.text;
+    }
+  } catch (e) {
+    return raw;
+  }
+  return raw;
+}
+function inputHasFocus() {
+  const active = document.activeElement;
+  return !!active && app.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+}
 async function api(path, options) {
   const opts = options || {};
   opts.headers = opts.headers || {};
@@ -93,14 +140,18 @@ async function refreshAttention() {
   }
   badge.textContent = String(attention.total);
   badge.classList.toggle('zero', attention.total === 0);
+  badge.classList.toggle('hot', attention.total > 0);
+  const navInbox = document.getElementById('nav-inbox');
+  if (navInbox) navInbox.classList.toggle('attention', attention.total > 0);
   document.title = attention.total > 0 ? '(' + attention.total + ') AI factory' : 'AI factory';
   drawFaviconDot();
 }
 function loginForm() {
   return '<section><h1>로그인</h1><p class="muted">대시보드 모든 화면에 로그인이 필요합니다. 운영자 토큰을 입력하세요.</p>' +
-    '<input id="login-id" placeholder="login" value="owner"> ' +
-    '<input id="login-token" type="password" placeholder="operator token"> ' +
-    '<button class="primary" id="login-btn">로그인</button> <span id="login-msg" class="muted"></span></section>';
+    '<p class="muted">토큰이 없으면 새로 만드세요: <code>openssl rand -hex 32</code>로 만들고 웹 서버 시작 전에 <code>FACTORY_OPERATOR_TOKEN</code>으로 export하세요. 자세한 방법은 README의 Environment variables를 참고하세요.</p>' +
+    '<label>login <input id="login-id" aria-label="login" placeholder="login" value="owner"></label> ' +
+    '<label>운영자 토큰 <input id="login-token" aria-label="운영자 토큰" type="password" placeholder="operator token"></label> ' +
+    '<button class="primary" id="login-btn">로그인</button> <span id="login-msg" class="muted" aria-live="polite"></span></section>';
 }
 function wireLogin() {
   const btn = document.getElementById('login-btn');
@@ -128,7 +179,7 @@ function overviewHtml(o) {
     '<tr><td>' + esc(c.display_name) + '</td><td>' + esc(c.limit_status) + '</td><td>' +
     expiryCell(c.login_expires_at, c.login_expires_in_days) + '</td><td>' + esc(c.runs_today) + '</td></tr>').join('');
   const statusRows = Object.entries(o.goals_by_status).map(([s, c]) =>
-    '<tr><td>' + esc(s) + '</td><td>' + esc(c) + '</td></tr>').join('');
+    '<tr><td>' + esc(statusLabel(s)) + '</td><td>' + esc(c) + '</td></tr>').join('');
   return '<div class="cards">' +
     '<div class="card"><div class="num">' + esc(a.total) + '</div><div>처리할 일</div>' +
     '<div class="muted">계획 승인 ' + esc(a.plan_approval) + ' · 질문 ' + esc(a.question) + ' · 막힘 ' + esc(a.block) + ' · merge 준비 ' + esc(a.merge_ready) + ' · 경고 ' + esc(a.warning) + ' · knowledge ' + esc(a.knowledge) + '</div></div>' +
@@ -141,24 +192,26 @@ function overviewHtml(o) {
 }
 function goalsHtml(goals, query) {
   const rows = goals.map(g =>
-    '<tr><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td>' + esc(g.status) + '</td><td>' +
+    '<tr><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td>' + esc(statusLabel(g.status)) + '</td><td>' +
     esc(g.factory_id) + '</td><td>' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td>$' +
-    esc(g.cost_usd) + '</td><td>' + esc(g.created_at) + '</td></tr>').join('');
+    esc(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
   const repos = query.repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('');
+  const emptyRow = goals.length ? '' : '<tr><td colspan="7" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
   return '<section><h1>목표 등록</h1>' +
-    '<input id="g-title" placeholder="제목" size="40"> ' +
-    '<select id="g-repo">' + repos + '</select> ' +
-    '<input id="g-priority" type="number" value="0" style="width:70px"> ' +
-    '<input id="g-budget" type="number" step="0.01" placeholder="예산($)"> ' +
-    '<br><textarea id="g-body" rows="3" cols="80" placeholder="본문"></textarea><br>' +
-    '<button class="primary" id="g-create">등록</button> <span id="g-msg" class="muted"></span>' +
+    '<label>제목 <input id="g-title" aria-label="목표 제목" placeholder="제목" size="40"></label> ' +
+    '<label>레포 <select id="g-repo" aria-label="레포">' + repos + '</select></label> ' +
+    '<label>우선순위 <input id="g-priority" aria-label="우선순위" type="number" value="0" style="width:70px"></label> ' +
+    '<label>예산($) <input id="g-budget" aria-label="예산 달러" type="number" step="0.01" placeholder="예산($)"></label> ' +
+    '<br><label>본문 <textarea id="g-body" aria-label="목표 본문" rows="3" cols="80" placeholder="본문"></textarea></label><br>' +
+    '<button class="primary" id="g-create">등록</button> <span id="g-msg" class="muted" aria-live="polite"></span> ' +
+    '<button id="g-example">예시 채우기</button>' +
     (loggedIn ? '' : '<p class="muted">등록하려면 먼저 로그인하세요.</p>') + '</section>' +
     '<section><h2>목표 목록</h2>' +
-    '<label>상태 <select id="f-status"><option value="">전체</option>' +
-    ['draft','queued','planning','plan_review','running','reviewing','fixing','waiting_human','ready_to_merge','done','paused','limited','failed','cancelled'].map(s => '<option value="' + s + '">' + s + '</option>').join('') +
-    '</select></label> <label>공장 <input id="f-factory" size="6"></label> ' +
+    '<label>상태 <select id="f-status" aria-label="상태 필터"><option value="">전체</option>' +
+    ['draft','queued','planning','plan_review','running','reviewing','fixing','waiting_human','ready_to_merge','done','paused','limited','failed','cancelled'].map(s => '<option value="' + s + '">' + esc(statusLabel(s)) + '</option>').join('') +
+    '</select></label> <label>공장 <input id="f-factory" aria-label="공장 필터" size="6"></label> ' +
     '<button id="f-apply">필터</button>' +
-    '<table><tr><th>제목</th><th>상태</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + '</table></section>';
+    '<table><tr><th>제목</th><th>상태</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + emptyRow + '</table></section>';
 }
 function goalDetailHtml(d) {
   const g = d.goal;
@@ -179,20 +232,20 @@ function goalDetailHtml(d) {
   const reqRows = d.requests.map(r =>
     '<tr><td>' + esc(r.kind) + '</td><td>' + esc(r.prompt) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.answer) + '</td></tr>').join('');
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' +
-    '<p class="muted">상태 ' + esc(g.status) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
+    '<p class="muted">상태 ' + esc(statusLabel(g.status)) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 비용 $' + esc(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
     '<button data-control="pause">일시정지</button> <button data-control="cancel" class="danger">취소</button> ' +
     '<button data-control="resume" data-resume-to="queued">재개(queued)</button> ' +
-    '<span id="ctl-msg" class="muted"></span></section>' +
-    '<section><h2>계획</h2><table><tr><th>버전</th><th>요약</th><th>상태</th><th>승인자</th><th>승인 시각</th><th></th></tr>' + planRows + '</table></section>' +
-    '<section><h2>작업</h2><table><tr><th>key</th><th>종류</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + taskRows + '</table></section>' +
-    '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th>판정 덮어쓰기</th></tr>' + decRows + '</table></section>' +
-    '<section><h2>산출물</h2><table><tr><th>종류</th><th>ref</th><th>비고</th></tr>' + artRows + '</table></section>' +
+    '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
+    '<section><h2>계획</h2><table><tr><th>버전</th><th>요약</th><th>상태</th><th>승인자</th><th>승인 시각</th><th></th></tr>' + (planRows || '<tr><td colspan="6" class="muted">계획이 없습니다. 데몬이 계획을 만들면 여기에 나타납니다.</td></tr>') + '</table></section>' +
+    '<section><h2>작업</h2><table><tr><th>key</th><th>종류</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="6" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
+    '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th>판정 덮어쓰기</th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다.</td></tr>') + '</table></section>' +
+    '<section><h2>산출물</h2><table><tr><th>종류</th><th>ref</th><th>비고</th></tr>' + (artRows || '<tr><td colspan="3" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></section>' +
     '<section><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
     '<section><h2>diff 미리보기</h2><div id="diff-view"><span class="muted">불러오는 중…</span></div></section>' +
     '<section><h2>첨부</h2><div id="attachments"></div>' +
-    '<input type="file" id="att-file"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted"></span></section>' +
-    '<section><h2>요청</h2><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + reqRows + '</table></section>' +
+    '<input type="file" id="att-file" aria-label="첨부 파일"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted" aria-live="polite"></span></section>' +
+    '<section><h2>요청</h2><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></section>' +
     '<section><h2>run</h2><div id="runs"></div><h2>이벤트</h2><div id="events"></div></section>';
 }
 function planHtml(p) {
@@ -204,19 +257,20 @@ function planHtml(p) {
   const validation = (p.validation || []).map(e => '<li>' + esc(e) + '</li>').join('');
   const proposed = p.plan.status === 'proposed';
   const editTasks = (parsed.tasks || []).map(t =>
-    '<div><b>' + esc(t.key) + '</b> 제목 <input data-task-title="' + esc(t.key) + '" value="' + esc(t.title) + '" size="30"> ' +
-    'verify_cmd <input data-task-verify="' + esc(t.key) + '" value="' + esc(t.contract && t.contract.verify_cmd) + '" size="40"></div>').join('');
+    '<div><b>' + esc(t.key) + '</b> 제목 <input data-task-title="' + esc(t.key) + '" aria-label="작업 제목 ' + esc(t.key) + '" value="' + esc(t.title) + '" size="30"> ' +
+    'verify_cmd <input data-task-verify="' + esc(t.key) + '" aria-label="verify_cmd ' + esc(t.key) + '" value="' + esc(t.contract && t.contract.verify_cmd) + '" size="40"></div>').join('');
   const editDecisions = (parsed.decisions || []).map(x =>
-    '<div><b>' + esc(x.topic) + '</b> 선택 <input data-decision-choice="' + esc(x.topic) + '" value="' + esc(x.choice) + '" size="30"></div>').join('');
+    '<div><b>' + esc(x.topic) + '</b> 선택 <input data-decision-choice="' + esc(x.topic) + '" aria-label="결정 선택 ' + esc(x.topic) + '" value="' + esc(x.choice) + '" size="30"></div>').join('');
   return '<section><h1>계획 검토 v' + esc(p.plan.version) + ' — ' + esc(p.plan.goal_title) + '</h1>' +
-    '<p>' + esc(p.plan.summary) + '</p><p class="muted">상태 ' + esc(p.plan.status) + ' · 목표 상태 ' + esc(p.plan.goal_status) + '</p>' +
+    '<p>' + esc(p.plan.summary) + '</p><p class="muted">상태 ' + esc(statusLabel(p.plan.status)) + ' · 목표 상태 ' + esc(statusLabel(p.plan.goal_status)) + '</p>' +
     '<h2>작업</h2><table><tr><th>key</th><th>종류</th><th>제목</th><th>verify_cmd</th></tr>' + tasks + '</table>' +
     '<h2>결정</h2><table><tr><th>주제</th><th>선택</th><th>근거</th></tr>' + decisions + '</table>' +
     '<h2>검증 결과</h2>' + (validation ? '<ul>' + validation + '</ul>' : '<p>통과</p>') +
     (proposed ? '<h2>부분 수정</h2><p class="muted">승인 전에 요약·작업 제목·verify_cmd·결정 선택을 고칠 수 있습니다. 저장하면 다시 검증합니다.</p>' +
-      '요약 <input id="plan-summary" value="' + esc(p.plan.summary) + '" size="60"><br>' + editTasks + editDecisions +
-      '<br><button id="plan-save">수정 저장</button> <span id="plan-msg" class="muted"></span><br><br>' +
-      '<button class="primary" id="plan-approve">승인</button> <input id="reject-note" placeholder="반려 의견"> <button class="danger" id="plan-reject">반려</button>' : '') +
+      '요약 <input id="plan-summary" aria-label="계획 요약" value="' + esc(p.plan.summary) + '" size="60"><br>' + editTasks + editDecisions +
+      '<br><button id="plan-save">수정 저장</button> <span id="plan-msg" class="muted" aria-live="polite"></span><br><br>' +
+      '<p>승인하면 작업이 만들어지고 목표가 바로 실행됩니다. 반려하면 계획 단계로 돌아갑니다.</p>' +
+      '<button class="primary" id="plan-approve">승인</button> <label>반려 의견 (선택 사항) <input id="reject-note" aria-label="반려 의견, 선택 사항" placeholder="반려 의견"></label> <button class="danger" id="plan-reject">반려</button>' : '') +
     '</section>';
 }
 function inboxHtml(data, kind) {
@@ -225,35 +279,39 @@ function inboxHtml(data, kind) {
     '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '">' + label + '</button>').join(' ');
   const rows = data.items.map(item => {
     const isNew = !seenInboxIds.has(item.source + ':' + item.id);
-    const link = item.plan_id ? ' <a href="#/plans/' + item.plan_id + '">계획 검토</a>' : '';
+    const link = item.plan_id ? ' <a class="btn" href="#/plans/' + item.plan_id + '">검토</a>' : '';
     const goalLink = item.goal_id ? ' <a href="#/goals/' + item.goal_id + '">목표</a>' : '';
     const batchable = (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block' || item.source === 'knowledge';
-    const batchBox = batchable ? '<input type="checkbox" data-batch-source="' + item.source + '" data-batch-id="' + item.id + '" data-batch-kind="' + item.kind + '"> ' : '';
+    const batchBox = batchable ? '<input type="checkbox" aria-label="묶음 처리 선택" data-batch-source="' + item.source + '" data-batch-id="' + item.id + '" data-batch-kind="' + item.kind + '"> ' : '';
     let action = '';
     if (item.source === 'request' && item.kind === 'question') {
-      action = ' <input data-answer-for="' + item.id + '" placeholder="답변"> <button data-answer="' + item.id + '">답변</button>';
+      action = ' <input data-answer-for="' + item.id + '" aria-label="질문 답변" placeholder="답변"> <button data-answer="' + item.id + '">답변</button>';
     } else if (item.source === 'request' && item.kind === 'merge_ready') {
       action = ' <button data-answer="' + item.id + '" data-answer-text="merged">merge 완료 표시</button>';
     } else if (item.source === 'request' && item.kind === 'account_mismatch') {
       action = ' <button data-answer="' + item.id + '" data-answer-text="acknowledged">확인</button>';
     } else if (item.source === 'block') {
-      action = ' <input data-answer-for="' + item.id + '" placeholder="해결 방법"> <button data-block="' + item.id + '">해결</button>';
+      action = ' <input data-answer-for="' + item.id + '" aria-label="막힘 해결 방법" placeholder="해결 방법"> <button data-block="' + item.id + '">해결</button>';
     } else if (item.source === 'knowledge') {
       action = ' <button data-knowledge="' + item.id + '" data-kact="approve">승인</button> <button data-knowledge="' + item.id + '" data-kact="retire">폐기</button>';
     }
-    return '<tr class="' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '"><td>' + batchBox + esc(item.kind) + '</td><td>' + esc(item.title) + '</td><td>' + esc(item.prompt) + '</td><td>' + esc(item.created_at) + ' (' + ageMinutes(item.created_at) + '분)</td><td>' + link + goalLink + action + '</td></tr>';
+    return '<tr class="' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '"><td>' + batchBox + esc(item.kind) + '</td><td>' + esc(item.title) + '</td><td>' + esc(item.prompt) + '</td><td>' + shortTs(item.created_at) + ' (' + ageMinutes(item.created_at) + '분)</td><td>' + link + goalLink + action + '</td></tr>';
   }).join('');
   for (const item of data.items) seenInboxIds.add(item.source + ':' + item.id);
-  return '<section><h1>개입함 (' + esc(data.total) + ')</h1><div class="tabs">' + tabHtml + '</div>' +
-    '<div><input id="batch-answer" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted"></span></div>' +
-    '<table><tr><th>종류</th><th>목표</th><th>내용</th><th>생성</th><th>처리</th></tr>' + rows + '</table></section>';
+  const emptyRow = data.items.length ? '' : '<tr><td colspan="5" class="muted">처리할 요청이 없습니다.</td></tr>';
+  return '<section><h1>개입함 (' + esc(data.total) + ')</h1>' +
+    '<p class="muted">질문에 답하면 데몬이 다시 시작합니다 · 막힘은 10분마다 묶어서 처리합니다 · 승인된 knowledge는 이후 프롬프트에 들어갑니다 · 계획 승인은 묶음 처리가 아니라 여기서 직접 검토합니다</p>' +
+    '<p class="muted">30분 지나면 주황, 2시간 지나면 빨강으로 표시합니다</p>' +
+    '<div class="tabs">' + tabHtml + '</div>' +
+    '<div><input id="batch-answer" aria-label="묶음 처리 답변" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted" aria-live="polite"></span></div>' +
+    '<table><tr><th>종류</th><th>목표</th><th>내용</th><th>생성</th><th>처리</th></tr>' + rows + emptyRow + '</table></section>';
 }
 function runHtml(run, messages) {
   const r = run.run;
   const rows = messages.messages.map(m =>
     '<div class="msg"><span class="kind">' + esc(m.type) + (m.subtype ? '/' + esc(m.subtype) : '') + '</span> ' +
     (m.tool_name ? '<b>' + esc(m.tool_name) + '</b> ' : '') +
-    '<span class="muted">seq ' + esc(m.seq) + ' · 가림 ' + esc(m.redactions) + '개</span><pre>' + esc(m.body || m.preview) + '</pre></div>').join('');
+    '<span class="muted">seq ' + esc(m.seq) + ' · 가림 ' + esc(m.redactions) + '개</span><pre>' + esc(messageText(m)) + '</pre></div>').join('');
   return '<section><h1>run ' + esc(r.id) + ' — ' + esc(r.role) + '</h1>' +
     '<p class="muted">목표 ' + esc(r.goal_title) + ' · 계정 ' + esc(r.account_name) + ' · 공장 ' + esc(r.factory_id) +
     ' · 비용 $' + esc(r.cost_usd) + ' (' + esc(r.cost_source) + ') · 원문 ' + esc(r.transcript_state) +
@@ -268,8 +326,8 @@ function kanbanHtml(data) {
   const cols = data.columns.map(c => {
     const cards = c.goals.map(g =>
       '<div class="kanban-card"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><br>' +
-      '<span class="muted">' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · $' + esc(g.cost_usd) + '</span>' +
-      (c.status === 'ready_to_merge' ? ' <span class="merge-badge">merge 준비</span>' : '') + '</div>').join('');
+      '<span class="muted">' + esc(statusLabel(g.status)) + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · $' + esc(g.cost_usd) + '</span>' +
+      (g.status === 'ready_to_merge' ? ' <span class="merge-badge">merge 준비</span>' : '') + '</div>').join('');
     return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + c.goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + '</div>';
   }).join('');
   return '<section><h1>칸반</h1><div class="kanban">' + cols + '</div></section>';
@@ -296,10 +354,10 @@ function usageHtml(u) {
 }
 function activityHtml(data) {
   const rows = data.events.map(e =>
-    '<tr><td>' + esc(e.ts) + '</td><td>' + esc(e.actor_type) + '</td><td>' + esc(e.kind) + '</td><td>' + esc(e.message) + '</td><td>' + esc(e.goal_id) + '</td><td>' + esc(e.factory_id) + '</td></tr>').join('');
+    '<tr><td>' + shortTs(e.ts) + '</td><td>' + esc(e.actor_type) + '</td><td>' + esc(e.kind) + '</td><td>' + esc(e.message) + '</td><td>' + esc(e.goal_id) + '</td><td>' + esc(e.factory_id) + '</td></tr>').join('');
   return '<section><h1>활동 기록</h1>' +
-    '<label>행위자 <select id="ev-actor"><option value="">전체</option><option value="human">human</option><option value="daemon">daemon</option><option value="agent">agent</option></select></label> ' +
-    '<label>종류 <input id="ev-kind" size="12"></label> <button id="ev-apply">필터</button>' +
+    '<label>행위자 <select id="ev-actor" aria-label="행위자 필터"><option value="">전체</option><option value="human">human</option><option value="daemon">daemon</option><option value="agent">agent</option></select></label> ' +
+    '<label>종류 <input id="ev-kind" aria-label="종류 필터" size="12"></label> <button id="ev-apply">필터</button>' +
     '<table><tr><th>시각</th><th>행위자</th><th>종류</th><th>내용</th><th>목표</th><th>공장</th></tr>' + (rows || '<tr><td colspan="6" class="muted">없음</td></tr>') + '</table></section>';
 }
 function opsHtml(o) {
@@ -309,11 +367,11 @@ function opsHtml(o) {
   const accountRows = o.accounts.map(a =>
     '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + expiryCell(a.login_expires_at) + '</td></tr>').join('');
   const backupRows = o.backups.map(b =>
-    '<tr><td>' + esc(b.name) + '</td><td>' + esc(b.size_bytes) + '</td><td>' + esc(b.mtime) + '</td></tr>').join('');
+    '<tr><td>' + esc(b.name) + '</td><td>' + esc(formatBytes(b.size_bytes)) + '</td><td>' + shortTs(b.mtime) + '</td></tr>').join('');
   return '<section><h1>운영</h1><div class="cards">' +
     '<div class="card"><div class="num">' + esc(o.node_version) + '</div><div>Node 버전</div></div>' +
-    '<div class="card"><div class="num">' + esc(o.db_size_bytes) + '</div><div>DB 크기 (bytes)</div></div>' +
-    '<div class="card"><div class="num">' + (q ? Math.round(q.ratio * 100) + '%' : '-') + '</div><div>원문 용량 (' + (q ? esc(q.usedBytes) + ' / ' + esc(q.quotaBytes) + ' bytes' : '-') + ') · ' + (q ? esc(q.level) : '-') + '</div></div>' +
+    '<div class="card"><div class="num">' + esc(formatBytes(o.db_size_bytes)) + '</div><div>DB 크기</div></div>' +
+    '<div class="card"><div class="num">' + (q ? Math.round(q.ratio * 100) + '%' : '-') + '</div><div>원문 용량 (' + (q ? esc(formatBytes(q.usedBytes)) + ' / ' + esc(formatBytes(q.quotaBytes)) : '-') + ') · ' + (q ? esc(q.level) : '-') + '</div></div>' +
     '<div class="card"><div class="num">' + esc(o.next_backup_name) + '</div><div>다음 백업 파일명 · ' + esc(o.backup_keep_days) + '일 보관</div></div></div>' +
     '<h2>공장</h2><table><tr><th>id</th><th>상태</th><th>실행 중/상한</th><th>하트비트</th></tr>' + factoryRows + '</table>' +
     '<h2>계정</h2><table><tr><th>이름</th><th>한도</th><th>제한 해제</th><th>로그인 만료</th></tr>' + accountRows + '</table>' +
@@ -321,8 +379,8 @@ function opsHtml(o) {
     '<h2>운영 버튼</h2>' +
     '<button id="ops-archive">보관 대상 원문 지금 보관</button> ' +
     '<button id="ops-backup">DB 백업 지금 실행</button> ' +
-    '<input id="purge-before" placeholder="정리 기준 (예: 2026-01-01)"> <button id="ops-purge" class="danger">기준 이전 보관 원문 정리</button> ' +
-    '<span id="ops-msg" class="muted"></span></section>';
+    '<label>정리 기준 <input id="purge-before" aria-label="정리 기준 날짜" placeholder="정리 기준 (예: 2026-01-01)"></label> <button id="ops-purge" class="danger">기준 이전 보관 원문 정리</button> ' +
+    '<span id="ops-msg" class="muted" aria-live="polite"></span></section>';
 }
 function templatesHtml(data, repos) {
   const rows = data.templates.map(tp =>
@@ -330,26 +388,29 @@ function templatesHtml(data, repos) {
     '<button data-template-use="' + tp.id + '">이 템플릿으로 등록</button> <button data-template-del="' + tp.id + '" class="danger">삭제</button></td></tr>').join('');
   const repoOptions = repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('');
   return '<section><h1>목표 템플릿</h1>' +
-    '<input id="t-title" placeholder="제목" size="30"> <select id="t-repo">' + repoOptions + '</select> ' +
-    '<input id="t-priority" type="number" value="0" style="width:70px"><br>' +
-    '<textarea id="t-body" rows="3" cols="80" placeholder="본문"></textarea><br>' +
-    '<button class="primary" id="t-create">템플릿 만들기</button> <span id="t-msg" class="muted"></span>' +
+    '<h2>예시 목표</h2><p class="muted">README 한 줄 수정 — M1 검증에 쓴 예시 목표입니다. README.md 마지막 줄에 한 줄을 추가합니다.</p>' +
+    '<button class="primary" id="t-example">예시 목표로 등록</button> <span id="t-example-msg" class="muted" aria-live="polite"></span>' +
+    '<h2>템플릿 만들기</h2>' +
+    '<label>제목 <input id="t-title" aria-label="템플릿 제목" placeholder="제목" size="30"></label> <label>레포 <select id="t-repo" aria-label="템플릿 레포">' + repoOptions + '</select></label> ' +
+    '<label>우선순위 <input id="t-priority" aria-label="템플릿 우선순위" type="number" value="0" style="width:70px"></label><br>' +
+    '<label>본문 <textarea id="t-body" aria-label="템플릿 본문" rows="3" cols="80" placeholder="본문"></textarea></label><br>' +
+    '<button class="primary" id="t-create">템플릿 만들기</button> <span id="t-msg" class="muted" aria-live="polite"></span>' +
     '<h2>템플릿 목록</h2><table><tr><th>제목</th><th>본문</th><th>레포</th><th>우선순위</th><th></th></tr>' + (rows || '<tr><td colspan="5" class="muted">없음</td></tr>') + '</table></section>';
 }
 function rulesHtml(rules, knowledge, repos) {
   const ruleRows = rules.map(r =>
-    '<tr><td><input data-rule-topic="' + r.id + '" value="' + esc(r.topic_pattern) + '" size="20"></td>' +
-    '<td><input data-rule-answer="' + r.id + '" value="' + esc(r.answer) + '" size="30"></td>' +
+    '<tr><td><input data-rule-topic="' + r.id + '" aria-label="규칙 주제" value="' + esc(r.topic_pattern) + '" size="20"></td>' +
+    '<td><input data-rule-answer="' + r.id + '" aria-label="규칙 답변" value="' + esc(r.answer) + '" size="30"></td>' +
     '<td>' + esc(r.scope) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td>' +
     '<td><button data-rule-save="' + r.id + '">저장</button> <button data-rule="' + r.id + '" data-enabled="' + (r.enabled ? 'false' : 'true') + '">' + (r.enabled ? '끄기' : '켜기') + '</button></td></tr>').join('');
   const repoOptions = repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('');
   const knowRows = knowledge.map(k =>
     '<tr><td>' + esc(k.title) + '</td><td>' + esc(k.body) + '</td><td>' + esc(k.scope) + '</td><td>' + esc(k.status) + '</td><td>' +
-    (k.status === 'proposed' ? '<input data-know-title="' + k.id + '" value="' + esc(k.title) + '" size="20"> <button data-know-save="' + k.id + '">수정</button> <button data-knowledge="' + k.id + '" data-kact="approve">승인</button> <button data-knowledge="' + k.id + '" data-kact="retire">폐기</button>' : '') + '</td></tr>').join('');
+    (k.status === 'proposed' ? '<input data-know-title="' + k.id + '" aria-label="knowledge 제목" value="' + esc(k.title) + '" size="20"> <button data-know-save="' + k.id + '">수정</button> <button data-knowledge="' + k.id + '" data-kact="approve">승인</button> <button data-knowledge="' + k.id + '" data-kact="retire">폐기</button>' : '') + '</td></tr>').join('');
   return '<section><h1>규칙·지식</h1><h2>규칙</h2>' +
-    '<input id="r-topic" placeholder="주제 패턴" size="20"> <input id="r-answer" placeholder="답변" size="30"> ' +
-    '<select id="r-scope"><option value="global">global</option><option value="repo">repo</option></select> ' +
-    '<select id="r-repo">' + repoOptions + '</select> <button class="primary" id="r-create">규칙 만들기</button> <span id="r-msg" class="muted"></span>' +
+    '<label>주제 패턴 <input id="r-topic" aria-label="규칙 주제 패턴" placeholder="주제 패턴" size="20"></label> <label>답변 <input id="r-answer" aria-label="규칙 답변" placeholder="답변" size="30"></label> ' +
+    '<label>범위 <select id="r-scope" aria-label="규칙 범위"><option value="global">global</option><option value="repo">repo</option></select></label> ' +
+    '<label>레포 <select id="r-repo" aria-label="규칙 레포">' + repoOptions + '</select></label> <button class="primary" id="r-create">규칙 만들기</button> <span id="r-msg" class="muted" aria-live="polite"></span>' +
     '<table><tr><th>주제</th><th>답변</th><th>범위</th><th>상태</th><th></th></tr>' + ruleRows + '</table>' +
     '<h2>knowledge</h2><table><tr><th>제목</th><th>내용</th><th>범위</th><th>상태</th><th></th></tr>' + (knowRows || '<tr><td colspan="5" class="muted">없음</td></tr>') + '</table></section>';
 }
@@ -374,12 +435,34 @@ async function render() {
     if (parts[0] === 'goals' && parts[1]) {
       const d = await api('/api/goals/' + parts[1]);
       app.innerHTML = goalDetailHtml(d);
-      const runs = await api('/api/goals/' + parts[1] + '/runs');
-      document.getElementById('runs').innerHTML = runs.runs.map(r =>
-        '<div><a href="#/runs/' + r.id + '">run ' + r.id + ' ' + esc(r.role) + '</a> ' + esc(r.result_subtype) + ' $' + esc(r.cost_usd) + ' ' + esc(r.transcript_state) + '</div>').join('') || 'run 없음';
-      const events = await api('/api/goals/' + parts[1] + '/events');
-      document.getElementById('events').innerHTML = events.events.map(e =>
-        '<div>' + esc(e.ts) + ' ' + esc(e.actor_type) + ' ' + esc(e.kind) + ' ' + esc(e.message) + '</div>').join('') || '이벤트 없음';
+      const loadRuns = async () => {
+        const el = document.getElementById('runs');
+        if (!el) return;
+        try {
+          const runs = await api('/api/goals/' + parts[1] + '/runs');
+          el.innerHTML = runs.runs.map(r =>
+            '<div><a href="#/runs/' + r.id + '">run ' + r.id + ' ' + esc(r.role) + '</a> ' + esc(r.result_subtype) + ' $' + esc(r.cost_usd) + ' ' + esc(r.transcript_state) + '</div>').join('') || 'run 없음';
+        } catch (e) {
+          el.innerHTML = '<p>run 목록을 불러오지 못했습니다. ' + esc(e.message) + '</p><button data-retry-runs>다시 시도</button>';
+          const btn = el.querySelector('[data-retry-runs]');
+          if (btn) btn.onclick = loadRuns;
+        }
+      };
+      const loadEvents = async () => {
+        const el = document.getElementById('events');
+        if (!el) return;
+        try {
+          const events = await api('/api/goals/' + parts[1] + '/events');
+          el.innerHTML = events.events.map(e =>
+            '<div>' + shortTs(e.ts) + ' ' + esc(e.actor_type) + ' ' + esc(e.kind) + ' ' + esc(e.message) + '</div>').join('') || '이벤트 없음';
+        } catch (e) {
+          el.innerHTML = '<p>이벤트를 불러오지 못했습니다. ' + esc(e.message) + '</p><button data-retry-events>다시 시도</button>';
+          const btn = el.querySelector('[data-retry-events]');
+          if (btn) btn.onclick = loadEvents;
+        }
+      };
+      loadRuns();
+      loadEvents();
       try {
         const pr = await api('/api/goals/' + parts[1] + '/pr');
         const prEl = document.getElementById('pr-card');
@@ -407,11 +490,19 @@ async function render() {
         if (diffEl) diffEl.textContent = 'diff를 불러오지 못했습니다.';
       }
       const loadAttachments = async () => {
-        const atts = await api('/api/goals/' + parts[1] + '/attachments');
         const el = document.getElementById('attachments');
         if (!el) return;
+        let atts;
+        try {
+          atts = await api('/api/goals/' + parts[1] + '/attachments');
+        } catch (e) {
+          el.innerHTML = '<p>첨부를 불러오지 못했습니다. ' + esc(e.message) + '</p><button data-retry-atts>다시 시도</button>';
+          const btn = el.querySelector('[data-retry-atts]');
+          if (btn) btn.onclick = loadAttachments;
+          return;
+        }
         el.innerHTML = atts.attachments.map(a =>
-          '<div>' + esc(a.name) + ' (' + esc(a.size_bytes) + ' bytes) <button data-att-dl="' + a.id + '">받기</button> <button data-att-del="' + a.id + '" class="danger">삭제</button></div>').join('') || '<p class="muted">첨부 없음</p>';
+          '<div>' + esc(a.name) + ' (' + esc(formatBytes(a.size_bytes)) + ') <button data-att-dl="' + a.id + '">받기</button> <button data-att-del="' + a.id + '" class="danger">삭제</button></div>').join('') || '<p class="muted">첨부 없음</p>';
         el.querySelectorAll('[data-att-dl]').forEach(btn => {
           btn.onclick = async () => {
             const att = await api('/api/goals/' + parts[1] + '/attachments/' + btn.getAttribute('data-att-dl'));
@@ -471,6 +562,10 @@ async function render() {
       const q = '/api/goals' + ((status || factory) ? ('?status=' + encodeURIComponent(status) + '&factory=' + encodeURIComponent(factory)) : '');
       const data = await api(q);
       app.innerHTML = goalsHtml(data.goals, { repos: repos.repos });
+      document.getElementById('g-example').onclick = () => {
+        document.getElementById('g-title').value = 'README 한 줄 수정';
+        document.getElementById('g-body').value = 'README.md 마지막 줄에 한 줄을 추가한다';
+      };
       document.getElementById('g-create').onclick = async () => {
         try {
           const body = {
@@ -518,11 +613,19 @@ async function render() {
       }
       const approve = document.getElementById('plan-approve');
       if (approve) {
+        let approveArmed = false;
         approve.onclick = async () => {
+          if (!approveArmed) {
+            approveArmed = true;
+            approve.textContent = '정말 승인할까요? 다시 눌러 확인';
+            return;
+          }
           try {
             await api('/api/plans/' + parts[1] + '/approve', { method: 'POST', body: JSON.stringify({}) });
             render();
           } catch (e) {
+            approveArmed = false;
+            approve.textContent = '승인';
             document.getElementById('plan-msg').textContent = e.message;
           }
         };
@@ -675,6 +778,16 @@ async function render() {
       const data = await api('/api/templates');
       const repos = await api('/api/repos');
       app.innerHTML = templatesHtml(data, repos.repos);
+      document.getElementById('t-example').onclick = async () => {
+        const firstRepo = repos.repos[0];
+        if (!firstRepo) { document.getElementById('t-example-msg').textContent = '레포가 없습니다. 먼저 레포를 등록하세요.'; return; }
+        try {
+          const created = await api('/api/goals', { method: 'POST', body: JSON.stringify({ title: 'README 한 줄 수정', body: 'README.md 마지막 줄에 한 줄을 추가한다', repo_id: firstRepo.id, priority: 0, budget_usd: null }) });
+          location.hash = '#/goals/' + created.goal_id;
+        } catch (e) {
+          document.getElementById('t-example-msg').textContent = e.message;
+        }
+      };
       document.getElementById('t-create').onclick = async () => {
         try {
           await api('/api/templates', { method: 'POST', body: JSON.stringify({
@@ -756,8 +869,10 @@ async function render() {
       wireLogin();
     }
   } catch (e) {
-    app.innerHTML = '<section><h1>오류</h1><p>' + esc(e.message) + '</p></section>' + loginForm();
-    wireLogin();
+    app.innerHTML = '<section aria-live="polite"><h1>오류</h1><p>' + esc(e.message) + '</p><button class="primary" id="err-retry">다시 시도</button></section>' + (loggedIn ? '' : loginForm());
+    const retryBtn = document.getElementById('err-retry');
+    if (retryBtn) retryBtn.onclick = render;
+    if (!loggedIn) wireLogin();
   }
 }
 function startStream() {
@@ -771,10 +886,13 @@ function startStream() {
       }
       badge.textContent = String(attention.total);
       badge.classList.toggle('zero', attention.total === 0);
+      badge.classList.toggle('hot', attention.total > 0);
+      const navInbox = document.getElementById('nav-inbox');
+      if (navInbox) navInbox.classList.toggle('attention', attention.total > 0);
       document.title = attention.total > 0 ? '(' + attention.total + ') AI factory' : 'AI factory';
       drawFaviconDot();
     });
-    source.addEventListener('event', () => { render(); });
+    source.addEventListener('event', () => { if (!inputHasFocus()) render(); });
   } catch (e) {
     return;
   }
@@ -785,11 +903,23 @@ document.addEventListener('visibilitychange', () => {
   } else if (backgroundAt !== null) {
     backgroundAt = null;
     refreshAttention();
-    render();
+    if (!inputHasFocus()) render();
   }
 });
 window.addEventListener('hashchange', render);
-setInterval(refreshAttention, 15000);
-refreshAttention();
-render();
-startStream();
+async function init() {
+  try {
+    const status = await api('/api/auth/status');
+    if (status.logged_in) {
+      loggedIn = true;
+      loginState.textContent = '운영자: ' + esc(status.login);
+    }
+  } catch (e) {
+    loggedIn = false;
+  }
+  setInterval(refreshAttention, 15000);
+  refreshAttention();
+  render();
+  startStream();
+}
+init();
