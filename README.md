@@ -2,7 +2,7 @@
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
-It is not a product for other people, and it does not deploy anything. It does not use an external orchestrator such as Orca.
+It is a personal system built for the owner's own use, not a product for other people, and it does not deploy anything. It does not use an external orchestrator such as Orca.
 
 ## How it works
 
@@ -190,7 +190,7 @@ test/      machine, redact, migration, sessions, tools, limits, git, cleanup,
            ops, resume, dispatcher, expansion, m5, phase-b tests
 docs/
   agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md,
-           advancement-a.md, advancement-b.md
+           models.md, advancement-a.md, advancement-b.md, advancement-c.md
   ai-factory-plan.md
 ```
 
@@ -203,6 +203,7 @@ docs/
 ## Current status and limitations
 
 - M0–M5 code is complete and 207 tests pass.
+- Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: the live SDK connection, a real PR, and the iMac install. All verification so far has used a fake SDK session and a local practice repo.
 - The remaining iMac checks (disk, macOS/Node versions, non-login launchd authentication, pmset) could not be confirmed. The launchd branch (A–D) is TBD and no branch is assumed. Installation happens once the branch is decided.
