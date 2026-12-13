@@ -427,6 +427,16 @@ else
   ok_msg "Operator token generated and stored in $TOKEN_FILE (mode 600)"
 fi
 
+step 'Owner setup (Claude account, factory, repository)'
+if [ "$DRY_RUN" -eq 1 ]; then
+  printf '[dry-run] would run: (cd %s && node scripts/seed-owner.ts)\n' "$REPO_DIR"
+elif (cd "$REPO_DIR" && node scripts/seed-owner.ts); then
+  ok_msg 'Owner account, factory and repository are registered'
+else
+  warn_msg 'Owner setup could not read the Claude account. After logging in, run: (cd '"$REPO_DIR"' && node scripts/seed-owner.ts)'
+  MANUAL_STEPS+=("Register the owner account, factory and repository: (cd $REPO_DIR && node scripts/seed-owner.ts)")
+fi
+
 WEB_PORT="${FACTORY_WEB_PORT:-8787}"
 TAILSCALE_CONNECTED=0
 TAILSCALE_SERVING=0
@@ -585,6 +595,11 @@ else
     open "http://127.0.0.1:$WEB_PORT" || true
   else
     warn_msg "Dashboard did not answer on port $WEB_PORT yet. Check the log: $REPO_DIR/logs/web.log"
+  fi
+  if [ -f "$REPO_DIR/data/daemon.pid" ] && kill -0 "$(cat "$REPO_DIR/data/daemon.pid")" 2>/dev/null; then
+    ok_msg 'Daemon is running'
+  else
+    warn_msg "Daemon is not running. Check the log: $REPO_DIR/logs/daemon.log"
   fi
 fi
 
