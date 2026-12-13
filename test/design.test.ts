@@ -86,12 +86,20 @@ test('모델 프로파일 UI: 설정 화면에 프리셋 선택과 역할별 sel
 
 test('C1: 운영자 토큰 안내가 README·install.sh·로그인 폼에 있다', () => {
   assert.ok(README.includes('FACTORY_OPERATOR_TOKEN'));
-  assert.ok(README.includes('openssl rand -hex 32'));
+  assert.ok(README.includes('data/operator-token'));
   assert.ok(INSTALL_SH.includes('FACTORY_OPERATOR_TOKEN'));
   assert.ok(INSTALL_SH.includes('openssl rand -hex 32'));
+  assert.ok(INSTALL_SH.includes('data/operator-token'));
   assert.ok(APP_JS.includes('openssl rand -hex 32'));
   assert.ok(README.includes('## Getting started'));
-  assert.ok(README.includes('Set the operator token'));
+  assert.ok(README.includes('operator token it prints'));
+});
+
+test('온보딩이 대시보드·데몬 실행까지 포함한다', () => {
+  assert.ok(INSTALL_SH.includes('--no-start'));
+  assert.ok(INSTALL_SH.includes('start_service web app/web/server.ts'));
+  assert.ok(INSTALL_SH.includes('start_service daemon app/daemon/main.ts'));
+  assert.ok(README.includes('--no-start'));
 });
 
 test('C2: 예시 목표가 템플릿 화면과 목표 폼에 있다', () => {

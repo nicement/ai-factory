@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-207%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-208%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -74,15 +74,20 @@ Requirements:
 
 ```sh
 bash scripts/install.sh
-export FACTORY_OPERATOR_TOKEN=$(openssl rand -hex 32)
-npm run start:web     # Dashboard: http://127.0.0.1:8787
-npm run start:daemon  # Daemon
 ```
+
+The installer checks tools and logins, verifies the test suite, generates
+the operator token (stored in `data/operator-token`, mode 600), starts the
+dashboard and daemon in the background, and opens the dashboard at
+http://127.0.0.1:8787. Log in with the token it prints. Use `--no-start` to
+install and verify only.
 
 ## Getting started
 
-1. Set the operator token: `export FACTORY_OPERATOR_TOKEN=$(openssl rand -hex 32)`.
-2. Start the web server and the daemon: `npm run start:web` and `npm run start:daemon`.
+1. Run `bash scripts/install.sh` and log in to the dashboard with the
+   operator token it prints.
+2. The dashboard and daemon are already running. To restart them manually:
+   `npm run start:web` and `npm run start:daemon`.
 3. Register the example goal ("README 한 줄 수정", "add one line to README.md") from the templates screen, or fill it in with the example button on the goals screen, then approve its plan when it appears in the inbox.
 
 ## Installation
@@ -167,7 +172,7 @@ Environment variables:
 | --- | --- | --- |
 | `FACTORY_DB_PATH` | `data/factory.db` | SQLite file location |
 | `FACTORY_WEB_PORT` | `8787` | Dashboard port |
-| `FACTORY_OPERATOR_TOKEN` | (required) | Operator token for dashboard login. Generate with `openssl rand -hex 32` and export before starting the web server. |
+| `FACTORY_OPERATOR_TOKEN` | (required) | Operator token for dashboard login. The installer generates one into `data/operator-token`; export this variable to override it. |
 
 The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `bash scripts/install.sh --with-tailscale` (see Installation).
 
@@ -237,7 +242,7 @@ docs/
 
 ## Status and roadmap
 
-- M0–M5 code is complete and 207 tests pass.
+- M0–M5 code is complete and 208 tests pass.
 - Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: the live SDK connection, a real PR, and the iMac install. All verification so far has used a fake SDK session and a local practice repo.

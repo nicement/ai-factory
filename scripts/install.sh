@@ -4,6 +4,9 @@ set -euo pipefail
 DRY_RUN=0
 WITH_TAILSCALE=0
 WITH_SKILLS=0
+START_SERVICES=1
+OPERATOR_TOKEN=""
+SERVICES_STARTED=0
 MODEL_PROFILE=""
 MODEL_PLANNER=""
 MODEL_IMPLEMENT=""
@@ -15,15 +18,19 @@ REPO_DIR=""
 MANUAL_STEPS=()
 
 print_usage() {
-  printf 'Usage: bash scripts/install.sh [--dry-run] [--with-tailscale] [--with-skills] [--model-profile=balanced|quality|savings|custom] [--help]\n'
+  printf 'Usage: bash scripts/install.sh [--dry-run] [--no-start] [--with-tailscale] [--with-skills] [--model-profile=balanced|quality|savings|custom] [--help]\n'
   printf '\n'
   printf 'Installs and onboards ai-factory on macOS, one command at a time.\n'
   printf 'Everything already installed is skipped. Nothing is installed twice.\n'
   printf 'Logins are checked, never fixed automatically.\n'
   printf 'Launchd is never installed by this script.\n'
+  printf 'When onboarding finishes, the dashboard and daemon are started\n'
+  printf 'in the background and the dashboard is opened, unless --no-start.\n'
   printf '\n'
   printf 'Options:\n'
   printf '  --dry-run         Print what would be done, install nothing.\n'
+  printf '  --no-start        Install and verify only. Do not start the\n'
+  printf '                    dashboard or daemon at the end.\n'
   printf '  --with-tailscale  Also set up Tailscale access to the dashboard.\n'
   printf '                    The dashboard stays bound to 127.0.0.1 and is\n'
   printf '                    exposed only inside the tailnet via tailscale serve.\n'
@@ -86,6 +93,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run)
       DRY_RUN=1
+      ;;
+    --no-start)
+      START_SERVICES=0
       ;;
     --with-tailscale)
       WITH_TAILSCALE=1
@@ -397,11 +407,24 @@ else
   warn_msg 'Claude Code login was not confirmed. Run: claude auth login'
   MANUAL_STEPS+=('Log in to Claude Code: claude auth login (or claude setup-token for a token-based setup)')
 fi
-if [ -z "${FACTORY_OPERATOR_TOKEN:-}" ]; then
-  warn_msg 'FACTORY_OPERATOR_TOKEN is not set. Generate one with: openssl rand -hex 32'
-  MANUAL_STEPS+=('Set an operator token: export FACTORY_OPERATOR_TOKEN=$(openssl rand -hex 32) before starting the web server')
+TOKEN_FILE="$REPO_DIR/data/operator-token"
+if [ -n "${FACTORY_OPERATOR_TOKEN:-}" ]; then
+  OPERATOR_TOKEN="$FACTORY_OPERATOR_TOKEN"
+  ok_msg 'FACTORY_OPERATOR_TOKEN is set in the environment'
+elif [ -f "$TOKEN_FILE" ] && [ "$(wc -c < "$TOKEN_FILE" | tr -d ' ')" -ge 32 ]; then
+  OPERATOR_TOKEN="$(cat "$TOKEN_FILE")"
+  ok_msg "Operator token found in $TOKEN_FILE"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  printf '[dry-run] would generate an operator token and store it in %s (mode 600)\n' "$TOKEN_FILE"
 else
-  ok_msg 'FACTORY_OPERATOR_TOKEN is set'
+  if command -v openssl >/dev/null 2>&1; then
+    OPERATOR_TOKEN="$(openssl rand -hex 32)"
+  else
+    OPERATOR_TOKEN="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
+  fi
+  (umask 077 && printf '%s' "$OPERATOR_TOKEN" > "$TOKEN_FILE")
+  chmod 600 "$TOKEN_FILE"
+  ok_msg "Operator token generated and stored in $TOKEN_FILE (mode 600)"
 fi
 
 WEB_PORT="${FACTORY_WEB_PORT:-8787}"
@@ -524,6 +547,47 @@ else
   fi
 fi
 
+step 'Start dashboard and daemon'
+start_service() {
+  local name="$1"
+  local entry="$2"
+  local pid_file="$REPO_DIR/data/$name.pid"
+  local log_file="$REPO_DIR/logs/$name.log"
+  if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+    skip_msg "$name is already running (PID $(cat "$pid_file"))"
+    return 0
+  fi
+  (cd "$REPO_DIR" && FACTORY_OPERATOR_TOKEN="$OPERATOR_TOKEN" FACTORY_WEB_PORT="$WEB_PORT" nohup node "$entry" >> "$log_file" 2>&1 & echo $! > "$pid_file")
+  ok_msg "$name started (PID $(cat "$pid_file"), log: $log_file)"
+}
+if [ "$DRY_RUN" -eq 1 ]; then
+  printf '[dry-run] would start the dashboard (node app/web/server.ts) and daemon (node app/daemon/main.ts) in the background\n'
+  printf '[dry-run] would open http://127.0.0.1:%s in the browser\n' "$WEB_PORT"
+elif [ "$START_SERVICES" -eq 0 ]; then
+  skip_msg 'Not starting services (--no-start).'
+  MANUAL_STEPS+=("Start the dashboard and daemon: (cd $REPO_DIR && FACTORY_OPERATOR_TOKEN=\$(cat data/operator-token) npm run start:web) and (cd $REPO_DIR && npm run start:daemon)")
+elif [ "$FAILURES" -ne 0 ]; then
+  warn_msg 'Verification failed above, so services were not started. Fix the failures and run this script again.'
+else
+  start_service web app/web/server.ts
+  start_service daemon app/daemon/main.ts
+  SERVICES_STARTED=1
+  DASHBOARD_UP=0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    if curl -s -o /dev/null "http://127.0.0.1:$WEB_PORT/"; then
+      DASHBOARD_UP=1
+      break
+    fi
+    sleep 0.5
+  done
+  if [ "$DASHBOARD_UP" -eq 1 ]; then
+    ok_msg "Dashboard is up at http://127.0.0.1:$WEB_PORT"
+    open "http://127.0.0.1:$WEB_PORT" || true
+  else
+    warn_msg "Dashboard did not answer on port $WEB_PORT yet. Check the log: $REPO_DIR/logs/web.log"
+  fi
+fi
+
 printf '\n'
 say 'Done. Summary:'
 if [ "${#MANUAL_STEPS[@]}" -eq 0 ]; then
@@ -534,7 +598,14 @@ else
     printf '  - %s\n' "$manual_step"
   done
 fi
-say 'Next: start the dashboard with npm run start:web and the daemon with npm run start:daemon.'
+if [ "$SERVICES_STARTED" -eq 1 ]; then
+  say "Dashboard: http://127.0.0.1:$WEB_PORT"
+  say "Log in with the operator token: $OPERATOR_TOKEN"
+  say "The token is stored in $TOKEN_FILE. Keep it private."
+  say "Stop the services with: kill \$(cat $REPO_DIR/data/web.pid) \$(cat $REPO_DIR/data/daemon.pid)"
+else
+  say 'Next: start the dashboard with npm run start:web and the daemon with npm run start:daemon.'
+fi
 say "Launchd is not installed by this script. The non-login auth branch (A/A', B, C, D) is still TBD."
 say 'Before installing launchd, reboot with no one logged in and check which branch works.'
 if [ "$FAILURES" -ne 0 ]; then
