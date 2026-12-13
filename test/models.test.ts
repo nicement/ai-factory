@@ -339,7 +339,12 @@ test('seed 스크립트는 프로파일을 쓰고 이미 정한 값은 덮지 �
     } finally {
       db3.close();
     }
-    assert.throws(() => runSeed('turbo'), /Usage: node scripts\/seed-models\.ts/);
+    const bad = spawnSync(process.execPath, ['scripts/seed-models.ts', 'turbo', dbPath], {
+      cwd: repoRoot,
+      encoding: 'utf-8',
+    });
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /Usage: node scripts\/seed-models\.ts/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

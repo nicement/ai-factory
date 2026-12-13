@@ -167,7 +167,7 @@ export function createWebServer(
   return http.createServer((req, res) => {
     void handleRequest(db, req, res, indexHtml, appJs, webDirs).catch((err: unknown) => {
       if (res.writableEnded) return;
-      console.error(err instanceof Error ? (err.stack ?? err.message) : err);
+      console.error(`web: request failed: ${err instanceof Error ? err.message : String(err)}`);
       sendJson(res, { status: 500, body: { error: 'internal error' } });
     });
   });
@@ -588,10 +588,8 @@ export async function startWeb(options: WebOptions = {}): Promise<http.Server> {
   });
   console.log(`factory-web ready: db=${dbPath} schema=${version} http://${host}:${port}`);
   const shutdown = (): void => {
-    server.close(() => {
-      db.close();
-      process.exit(0);
-    });
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
