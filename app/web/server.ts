@@ -584,7 +584,7 @@ export async function startWeb(options: WebOptions = {}): Promise<http.Server> {
   const host = options.host ?? DEFAULT_WEB_HOST;
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, host, () => resolve());
+    server.listen({ port, host, reusePort: true }, () => resolve());
   });
   console.log(`factory-web ready: db=${dbPath} schema=${version} http://${host}:${port}`);
   const shutdown = (): void => {

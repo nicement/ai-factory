@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-211%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-212%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -107,6 +107,32 @@ Useful options:
 ```sh
 bash scripts/install.sh --dry-run   # print what would be done, install nothing
 bash scripts/install.sh --help      # print usage
+```
+
+### Updating
+
+Install once; after that, update in place with one command:
+
+```sh
+bash scripts/update.sh
+```
+
+The updater pulls the latest code (fast-forward only), reinstalls
+dependencies only when the lockfile changed, backs up the database to
+`backups/`, applies migrations, and verifies with `npm test` and
+`npm run typecheck`. On verification failure it rolls the checkout back
+and leaves the running services untouched. On success it swaps the
+dashboard blue-green on the same port (no downtime) and restarts the
+daemon after draining its current loop; interrupted goals resume on
+start. `--dry-run` shows the incoming commits and changes nothing.
+`bash scripts/refresh.sh` is the same flow, with `--no-pull` for a
+restart-only refresh.
+
+Start and stop the services any time with:
+
+```sh
+bash scripts/start.sh   # dashboard + daemon in the background
+bash scripts/stop.sh    # stop both
 ```
 
 ### Tailscale access (optional)
@@ -242,7 +268,7 @@ docs/
 
 ## Status and roadmap
 
-- M0–M5 code is complete and 211 tests pass.
+- M0–M5 code is complete and 212 tests pass.
 - Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: the live SDK connection, a real PR, and the iMac install. All verification so far has used a fake SDK session and a local practice repo.

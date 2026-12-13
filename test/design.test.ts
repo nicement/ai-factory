@@ -99,7 +99,25 @@ test('온보딩이 대시보드·데몬 실행까지 포함한다', () => {
   assert.ok(INSTALL_SH.includes('--no-start'));
   assert.ok(INSTALL_SH.includes('start_service web app/web/server.ts'));
   assert.ok(INSTALL_SH.includes('start_service daemon app/daemon/main.ts'));
+  assert.ok(INSTALL_SH.includes('seed-owner.ts'));
   assert.ok(README.includes('--no-start'));
+});
+
+test('업데이트 스크립트가 풀·백업·검증·재시작을 포함한다', () => {
+  const updateSh = fs.readFileSync(new URL('../scripts/update.sh', import.meta.url), 'utf-8');
+  const refreshSh = fs.readFileSync(new URL('../scripts/refresh.sh', import.meta.url), 'utf-8');
+  assert.ok(updateSh.includes('refresh.sh'));
+  assert.ok(refreshSh.includes('git pull --ff-only'));
+  assert.ok(refreshSh.includes('backups/factory-'));
+  assert.ok(refreshSh.includes('git reset --hard'));
+  assert.ok(refreshSh.includes('blue-green'));
+  assert.ok(README.includes('scripts/update.sh'));
+  assert.ok(README.includes('scripts/refresh.sh'));
+  const stopSh = fs.readFileSync(new URL('../scripts/stop.sh', import.meta.url), 'utf-8');
+  const startSh = fs.readFileSync(new URL('../scripts/start.sh', import.meta.url), 'utf-8');
+  assert.ok(stopSh.includes('data/$name.pid'));
+  assert.ok(startSh.includes('data/operator-token'));
+  assert.ok(README.includes('scripts/stop.sh'));
 });
 
 test('C2: 예시 목표가 템플릿 화면과 목표 폼에 있다', () => {

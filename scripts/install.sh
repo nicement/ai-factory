@@ -617,7 +617,7 @@ if [ "$SERVICES_STARTED" -eq 1 ]; then
   say "Dashboard: http://127.0.0.1:$WEB_PORT"
   say "Log in with the operator token: $OPERATOR_TOKEN"
   say "The token is stored in $TOKEN_FILE. Keep it private."
-  say "Stop the services with: kill \$(cat $REPO_DIR/data/web.pid) \$(cat $REPO_DIR/data/daemon.pid)"
+  say "Stop the services with: bash scripts/stop.sh"
 else
   say 'Next: start the dashboard with npm run start:web and the daemon with npm run start:daemon.'
 fi
