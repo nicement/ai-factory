@@ -83,8 +83,12 @@ export function bootstrapOperatorToken(
       `FACTORY_OPERATOR_TOKEN must be at least ${OPERATOR_TOKEN_MIN_LENGTH} characters`,
     );
   }
-  const operator = findOperatorByLogin(db, 'owner');
-  if (!operator || (operator.token_hash && operator.token_salt)) return false;
+  let operator = findOperatorByLogin(db, 'owner');
+  if (!operator) {
+    db.prepare(`INSERT INTO operators (display_name, login, role) VALUES ('owner', 'owner', 'owner')`).run();
+    operator = findOperatorByLogin(db, 'owner');
+    if (!operator) return false;
+  }
   setOperatorToken(db, operator.id, token);
   return true;
 }

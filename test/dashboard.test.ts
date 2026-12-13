@@ -738,7 +738,29 @@ test('짧은 FACTORY_OPERATOR_TOKEN은 시작 시 거부된다', () => {
     };
     assert.ok(row.token_hash && row.token_hash.length === 128);
     assert.ok(row.token_salt && row.token_salt.length === 32);
-    assert.equal(bootstrapOperatorToken(db, { FACTORY_OPERATOR_TOKEN: 'b'.repeat(32) }), false);
+    assert.equal(bootstrapOperatorToken(db, { FACTORY_OPERATOR_TOKEN: 'b'.repeat(32) }), true);
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('운영자 행이 없는 새 DB에서도 토큰 부트스트랩이 owner를 만든다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-token-fresh-'));
+  try {
+    const db = openDatabase(path.join(dir, 'test.db'));
+    applyMigration(db, 1, MIGRATION);
+    applyMigration(db, 2, MIGRATION2);
+    applyMigration(db, 3, MIGRATION3);
+    assert.equal(bootstrapOperatorToken(db, { FACTORY_OPERATOR_TOKEN: 'c'.repeat(32) }), true);
+    const row = db.prepare(`SELECT login, role, token_hash FROM operators`).get() as {
+      login: string;
+      role: string;
+      token_hash: string | null;
+    };
+    assert.equal(row.login, 'owner');
+    assert.equal(row.role, 'owner');
+    assert.ok(row.token_hash);
     db.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
