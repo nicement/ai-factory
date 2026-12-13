@@ -297,6 +297,7 @@ async function handleRequest(
   if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
     const ownerOnly =
       segments[1] === 'settings' ||
+      segments[1] === 'repos' ||
       segments[1] === 'operators' ||
       segments[1] === 'transcripts' ||
       (segments[1] === 'ops' && segments[2] === 'backup');
@@ -545,7 +546,9 @@ async function routeWrite(
     return api.knowledgeAction(db, id, segments[3] as string, operatorId);
   }
   if (segments[1] === 'repos' && method === 'POST' && segments.length === 2) {
-    return api.createRepo(db, body, operatorId);
+    return api.createRepo(db, body, operatorId, {
+      reposRoot: dirs.dbPath ? path.join(path.dirname(dirs.dbPath), 'repos') : undefined,
+    });
   }
   if (segments[1] === 'repos' && method === 'PATCH' && segments.length === 3) {
     const id = parseId(segments[2]);

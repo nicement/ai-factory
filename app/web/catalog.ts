@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db.ts';
 import { validateSettingValue, SETTING_REGISTRY } from '../shared/settings.ts';
@@ -142,34 +145,90 @@ export function knowledgeAction(
 }
 
 export function listRepos(db: DatabaseSync): ApiResult {
-  const rows = db.prepare(`SELECT id, name, default_branch, owner_factory_id, enabled FROM repos ORDER BY id`).all();
+  const rows = db.prepare(`SELECT id, name, default_branch, owner_factory_id, enabled, local_path FROM repos ORDER BY id`).all();
   return ok({ repos: rows });
+}
+
+export interface RepoDeps {
+  reposRoot?: string;
+  execute?: (command: string[]) => string;
+}
+
+const REPO_NAME_PATTERN = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)?$/;
+
+function defaultExecute(command: string[]): string {
+  return execFileSync(command[0] as string, command.slice(1), {
+    encoding: 'utf-8',
+    timeout: 120000,
+  });
 }
 
 export function createRepo(
   db: DatabaseSync,
   body: unknown,
   operatorId: number,
+  deps: RepoDeps = {},
 ): ApiResult {
   const record = asRecord(body);
   if (!record) return fail(400, 'body must be an object');
-  const name = reqString(record, 'name');
-  if (!name) return fail(400, 'name is required');
+  const rawName = reqString(record, 'name');
+  if (!rawName) return fail(400, 'name is required');
+  if (!REPO_NAME_PATTERN.test(rawName) || rawName.includes('..')) {
+    return fail(400, 'name must be owner/name or a plain repo name');
+  }
+  const mode = reqString(record, 'mode') ?? 'register';
+  if (mode !== 'register' && mode !== 'clone' && mode !== 'create') {
+    return fail(400, 'mode must be register, clone, or create');
+  }
+  const visibility = reqString(record, 'visibility') ?? 'private';
+  if (visibility !== 'private' && visibility !== 'public') {
+    return fail(400, 'visibility must be private or public');
+  }
   const branch = reqString(record, 'default_branch') ?? 'main';
   const factoryId = reqString(record, 'owner_factory_id');
-  try {
-    const row = db
-      .prepare(`INSERT INTO repos (name, default_branch, owner_factory_id) VALUES (?, ?, ?)`)
-      .run(name, branch, factoryId);
-    humanEvent(db, operatorId, {
-      goalId: null,
-      kind: 'repo_create',
-      message: `repo ${name} created`,
-    });
-    return ok({ repo_id: Number(row.lastInsertRowid) }, 201);
-  } catch {
-    return fail(400, 'repo name already exists');
+  const execute = deps.execute ?? defaultExecute;
+  let name = rawName;
+  let localPath: string | null = null;
+  if (mode !== 'register') {
+    try {
+      if (!name.includes('/')) {
+        if (mode === 'clone') return fail(400, 'clone needs owner/name');
+        const login = execute(['gh', 'api', 'user', '--jq', '.login']).trim();
+        if (!login) return fail(502, 'could not resolve GitHub account');
+        name = `${login}/${name}`;
+      }
+      const reposRoot = deps.reposRoot ?? path.join(process.cwd(), 'data', 'repos');
+      localPath = path.join(reposRoot, name.replace('/', '-'));
+      if (!fs.existsSync(path.join(localPath, '.git'))) {
+        fs.mkdirSync(reposRoot, { recursive: true });
+        if (mode === 'create') {
+          execute(['gh', 'repo', 'create', name, `--${visibility}`, '--add-readme']);
+        }
+        execute(['gh', 'repo', 'clone', name, localPath]);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'gh command failed';
+      return fail(502, `repo ${mode} failed: ${message.split('\n')[0]}`);
+    }
   }
+  const existing = db.prepare(`SELECT id, local_path FROM repos WHERE name = ?`).get(name) as
+    | { id: number; local_path: string | null }
+    | undefined;
+  if (existing) {
+    if (localPath && !existing.local_path) {
+      db.prepare(`UPDATE repos SET local_path = ? WHERE id = ?`).run(localPath, existing.id);
+    }
+    return ok({ repo_id: existing.id, name, local_path: localPath ?? existing.local_path }, 200);
+  }
+  const row = db
+    .prepare(`INSERT INTO repos (name, default_branch, owner_factory_id, local_path) VALUES (?, ?, ?, ?)`)
+    .run(name, branch, factoryId, localPath);
+  humanEvent(db, operatorId, {
+    goalId: null,
+    kind: 'repo_create',
+    message: `repo ${name} ${mode === 'register' ? 'registered' : mode === 'create' ? 'created and cloned' : 'cloned'}`,
+  });
+  return ok({ repo_id: Number(row.lastInsertRowid), name, local_path: localPath }, 201);
 }
 
 export function patchRepo(

@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-212%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-215%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -38,7 +38,7 @@ It is a personal system built for the owner's own use, not a product for other p
 
 ## How it works
 
-1. The owner registers a goal in the dashboard: title, body, target repo, priority, and budget.
+1. The owner registers a goal in the dashboard: title, body, target repo, priority, and budget. The repo picker can also create a brand-new GitHub repo (private by default, cloned into `data/repos/`) or clone an existing `owner/name` repo; each repo keeps its own local checkout for worktrees.
 2. The daemon picks one factory by its rules. The pilot starts with one factory, and a second factory can be enabled in settings.
 3. The planner writes a plan. A plan contains the task list, ownership scope, and a verification command (`verify_cmd`).
 4. The owner reviews the plan in the dashboard and approves it before anything runs. Without approval, nothing runs.
@@ -268,7 +268,7 @@ docs/
 
 ## Status and roadmap
 
-- M0–M5 code is complete and 212 tests pass.
+- M0–M5 code is complete and 215 tests pass.
 - Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: the live SDK connection, a real PR, and the iMac install. All verification so far has used a fake SDK session and a local practice repo.

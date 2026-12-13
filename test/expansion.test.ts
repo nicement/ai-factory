@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { openDatabase, applyMigration } from '../app/shared/db.ts';
+import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { runLoop } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
@@ -38,7 +38,7 @@ function seedAccount(db: DatabaseSync): void {
 function openTestDb(): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-expansion-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyMigration(db, 1, MIGRATION);
+  applyPendingMigrations(db, 5);
   seedAccount(db);
   return { db, dir };
 }

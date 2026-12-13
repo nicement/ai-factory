@@ -196,11 +196,15 @@ function goalsHtml(goals, query) {
     '<tr><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td>' + esc(statusLabel(g.status)) + '</td><td>' +
     esc(g.factory_id) + '</td><td>' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td>$' +
     esc(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
-  const repos = query.repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('');
+  const repos = query.repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
+    '<option value="new">+ 새 레포 만들기</option>' +
+    '<option value="clone">+ 기존 레포 가져오기</option>';
   const emptyRow = goals.length ? '' : '<tr><td colspan="7" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
   return '<section><h1>목표 등록</h1>' +
     '<label>제목 <input id="g-title" aria-label="목표 제목" placeholder="제목" size="40"></label> ' +
     '<label>레포 <select id="g-repo" aria-label="레포">' + repos + '</select></label> ' +
+    '<span id="g-repo-new" hidden><label>레포 이름 <input id="g-repo-name" aria-label="새 레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
+    '<label>공개 범위 <select id="g-repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label></span> ' +
     '<label>우선순위 <input id="g-priority" aria-label="우선순위" type="number" value="0" style="width:70px"></label> ' +
     '<label>예산($) <input id="g-budget" aria-label="예산 달러" type="number" step="0.01" placeholder="예산($)"></label> ' +
     '<br><label>본문 <textarea id="g-body" aria-label="목표 본문" rows="3" cols="80" placeholder="본문"></textarea></label><br>' +
@@ -436,7 +440,7 @@ function settingsHtml(settings, rules, repos, operators) {
   const ruleRows = rules.map(r =>
     '<tr><td>' + esc(r.topic_pattern) + '</td><td>' + esc(r.answer) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td><td><button data-rule="' + r.id + '" data-enabled="' + (r.enabled ? 'false' : 'true') + '">' + (r.enabled ? '끄기' : '켜기') + '</button></td></tr>').join('');
   const repoRows = repos.map(r =>
-    '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.default_branch) + '</td><td>' + esc(r.owner_factory_id) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td></tr>').join('');
+    '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.default_branch) + '</td><td>' + esc(r.owner_factory_id) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td><td class="muted">' + esc(r.local_path || '-') + '</td></tr>').join('');
   const opRows = operators.map(o =>
     '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(o.role) + '</td><td>' + esc(o.disabled_at) + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
   const storedKeys = new Set(settings.stored_keys || []);
@@ -458,7 +462,11 @@ function settingsHtml(settings, rules, repos, operators) {
   return '<section><h1>설정</h1><h2>settings</h2><p class="muted">기본값으로 표시된 값은 저장된 선택이 아니라 내장 기본값입니다. 저장하면 그 값이 적용됩니다.</p>' + modelSection +
     '<h2>기타 설정</h2><table><tr><th>키</th><th>값</th><th></th><th></th></tr>' + settingRows + '</table>' +
     '<h2>rules (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + ruleRows + '</table>' +
-    '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th></tr>' + repoRows + '</table>' +
+    '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + repoRows + '</table>' +
+    '<p><label>레포 이름 <input id="repo-name" aria-label="레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
+    '<label>공개 범위 <select id="repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label> ' +
+    '<button id="repo-create">새 레포 만들기</button> <button id="repo-clone">기존 레포 가져오기</button> ' +
+    '<span id="repo-msg" class="muted" aria-live="polite"></span></p>' +
     '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th><th>토큰 만료</th></tr>' + opRows + '</table></section>';
 }
 async function render() {
@@ -599,12 +607,26 @@ async function render() {
         document.getElementById('g-title').value = 'README 한 줄 수정';
         document.getElementById('g-body').value = 'README.md 마지막 줄에 한 줄을 추가한다';
       };
+      const repoSelect = document.getElementById('g-repo');
+      repoSelect.onchange = () => {
+        document.getElementById('g-repo-new').hidden = repoSelect.value !== 'new' && repoSelect.value !== 'clone';
+      };
       document.getElementById('g-create').onclick = async () => {
         try {
+          let repoId = Number(repoSelect.value);
+          if (repoSelect.value === 'new' || repoSelect.value === 'clone') {
+            document.getElementById('g-msg').textContent = repoSelect.value === 'new' ? '레포 생성·클론 중…' : '레포 클론 중…';
+            const repo = await api('/api/repos', { method: 'POST', body: JSON.stringify({
+              name: document.getElementById('g-repo-name').value,
+              mode: repoSelect.value === 'new' ? 'create' : 'clone',
+              visibility: document.getElementById('g-repo-visibility').value
+            }) });
+            repoId = repo.repo_id;
+          }
           const body = {
             title: document.getElementById('g-title').value,
             body: document.getElementById('g-body').value,
-            repo_id: Number(document.getElementById('g-repo').value),
+            repo_id: repoId,
             priority: Number(document.getElementById('g-priority').value),
             budget_usd: document.getElementById('g-budget').value ? Number(document.getElementById('g-budget').value) : null
           };
@@ -752,6 +774,22 @@ async function render() {
       const repos = await api('/api/repos');
       const operators = await api('/api/operators');
       app.innerHTML = settingsHtml(settings, rules.rules, repos.repos, operators.operators);
+      const addRepo = async (mode) => {
+        const msg = document.getElementById('repo-msg');
+        try {
+          msg.textContent = mode === 'create' ? '레포 생성·클론 중…' : '레포 클론 중…';
+          await api('/api/repos', { method: 'POST', body: JSON.stringify({
+            name: document.getElementById('repo-name').value,
+            mode,
+            visibility: document.getElementById('repo-visibility').value
+          }) });
+          render();
+        } catch (e) {
+          msg.textContent = e.message;
+        }
+      };
+      document.getElementById('repo-create').onclick = () => addRepo('create');
+      document.getElementById('repo-clone').onclick = () => addRepo('clone');
       app.querySelectorAll('[data-setting-save]').forEach(btn => {
         btn.onclick = async () => {
           const key = btn.getAttribute('data-setting-save');

@@ -39,10 +39,7 @@ const MIGRATION4 = fs.readFileSync(
 );
 
 function applyAll(db: ReturnType<typeof openDatabase>): void {
-  applyMigration(db, 1, MIGRATION1);
-  applyMigration(db, 2, MIGRATION2);
-  applyMigration(db, 3, MIGRATION3);
-  applyMigration(db, 4, MIGRATION4);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
 }
 
 function seedBase(db: ReturnType<typeof openDatabase>): void {
@@ -526,14 +523,14 @@ test('B11: migrationPath pads versions and applyPendingMigrations reaches the la
   assert.ok(migrationPath(1).endsWith('001_init.sql'));
   assert.ok(migrationPath(10).endsWith('010_init.sql'));
   assert.ok(migrationPath(100).endsWith('100_init.sql'));
-  assert.equal(LATEST_SCHEMA_VERSION, 4);
+  assert.equal(LATEST_SCHEMA_VERSION, 5);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-b11-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
     const version = applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
-    assert.equal(version, 4);
-    assert.equal(getSchemaVersion(db), 4);
-    assert.equal(applyPendingMigrations(db, LATEST_SCHEMA_VERSION), 4);
+    assert.equal(version, 5);
+    assert.equal(getSchemaVersion(db), 5);
+    assert.equal(applyPendingMigrations(db, LATEST_SCHEMA_VERSION), 5);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -375,12 +375,13 @@ export async function runTaskStage(
     }
     const worktreeAbs = path.join(deps.workRoot, worktreeRel);
     const repo = db
-      .prepare(`SELECT default_branch FROM repos WHERE id = ?`)
-      .get(goal.repo_id) as { default_branch: string };
+      .prepare(`SELECT default_branch, local_path FROM repos WHERE id = ?`)
+      .get(goal.repo_id) as { default_branch: string; local_path: string | null };
+    const repoRoot = repo.local_path ?? deps.repoRoot;
     if (kind !== 'verify') {
       try {
-        executeGit(buildFetchCommand(deps.repoRoot));
-        executeGit(buildWorktreeAddCommand(deps.repoRoot, worktreeAbs, branch, repo.default_branch));
+        executeGit(buildFetchCommand(repoRoot));
+        executeGit(buildWorktreeAddCommand(repoRoot, worktreeAbs, branch, repo.default_branch));
       } catch {
         db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
@@ -472,11 +473,11 @@ export function buildPrPayload(
     return { ok: false, branch, title: '', body: '', pushCommand: [], prCommand: [] };
   }
   const repo = db
-    .prepare(`SELECT name, default_branch FROM repos WHERE id = ?`)
-    .get(goal.repo_id) as { name: string; default_branch: string };
+    .prepare(`SELECT name, default_branch, local_path FROM repos WHERE id = ?`)
+    .get(goal.repo_id) as { name: string; default_branch: string; local_path: string | null };
   const title = goal.title;
   const body = `Goal ${goal.id}: ${goal.title}\nBranch: ${branch}\nBase: ${repo.default_branch}`;
-  const pushCommand = buildPushCommand(branch, 'daemon', deps.repoRoot);
+  const pushCommand = buildPushCommand(branch, 'daemon', repo.local_path ?? deps.repoRoot);
   const prCommand = buildPrCreateCommand(title, body, repo.default_branch, 'daemon', repo.name);
   const executeGit = deps.executeGit ?? defaultExecuteGit;
   try {

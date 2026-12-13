@@ -283,9 +283,12 @@ export async function checkMergeReadyGoals(
       const tasks = db
         .prepare(`SELECT worktree_path FROM tasks WHERE goal_id = ? AND worktree_path IS NOT NULL`)
         .all(goal.id) as Array<{ worktree_path: string }>;
+      const repoRow = db
+        .prepare(`SELECT local_path FROM repos WHERE id = ?`)
+        .get(goal.repo_id) as { local_path: string | null } | undefined;
       for (const task of tasks) {
         try {
-          executeGit(buildWorktreeRemoveCommand(deps.repoRoot, path.join(deps.workRoot, task.worktree_path)));
+          executeGit(buildWorktreeRemoveCommand(repoRow?.local_path ?? deps.repoRoot, path.join(deps.workRoot, task.worktree_path)));
         } catch {
           insertEvent(db, {
             actorType: 'daemon',

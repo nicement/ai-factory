@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { openDatabase, applyMigration } from '../app/shared/db.ts';
+import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { parsePrView, prBranchFromArtifactRef } from '../app/daemon/merge.ts';
 import { checkMergeReadyGoals, getGoal } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
@@ -53,7 +53,7 @@ function setup(viewJson: string): {
 } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-merge-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyMigration(db, 1, MIGRATION);
+  applyPendingMigrations(db, 5);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name) VALUES (1, 'owner@example.com|org-1', 'owner', 'owner@example.com', 'Owner Org')`,
