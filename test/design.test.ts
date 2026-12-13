@@ -24,7 +24,7 @@ const INSTALL_SH = fs.readFileSync(new URL('../scripts/install.sh', import.meta.
 function stripRootBlocks(css: string): string {
   return css
     .replace(/:root\s*{[^}]*}/g, '')
-    .replace(/@media \(prefers-color-scheme: dark\)\s*{\s*:root\s*{[^}]*}\s*}/g, '');
+    .replace(/@media \(prefers-color-scheme: light\)\s*{\s*:root\s*{[^}]*}\s*}/g, '');
 }
 
 test('C4: CSS 변수가 있고 하드코딩된 색상 리터럴이 남지 않는다', () => {
@@ -32,16 +32,18 @@ test('C4: CSS 변수가 있고 하드코딩된 색상 리터럴이 남지 않는
   for (const token of ['--bg', '--surface', '--border', '--text', '--muted', '--accent', '--danger', '--success', '--warn-bg', '--danger-bg', '--radius']) {
     assert.ok(style.includes(token + ':'), `missing token ${token}`);
   }
-  assert.ok(style.includes('--muted: #666'), 'muted must be #666 for 4.5:1 contrast');
+  assert.ok(style.includes('--accent: #00d992'), 'accent must be electric green per DESIGN.md');
   const rest = stripRootBlocks(style);
   for (const hex of ['#222', '#ddd', '#eee', '#f0f0ee', '#f6f6f4', '#777', '#c0392b', '#2e7d32']) {
     assert.ok(!rest.includes(hex), `hard-coded ${hex} remains outside :root`);
   }
 });
 
-test('C5: 다크 모드가 prefers-color-scheme로 정의된다', () => {
-  assert.ok(INDEX_HTML.includes('@media (prefers-color-scheme: dark)'));
-  assert.ok(INDEX_HTML.includes('--bg: #1a1a18'));
+test('C5: 다크가 기본이고 라이트가 prefers-color-scheme로 정의된다', () => {
+  assert.ok(INDEX_HTML.includes('--bg: #101010'));
+  assert.ok(INDEX_HTML.includes('@media (prefers-color-scheme: light)'));
+  const design = fs.readFileSync(new URL('../DESIGN.md', import.meta.url), 'utf-8');
+  assert.ok(design.includes('#00d992'));
 });
 
 test('C8: 로딩 플레이스홀더와 다시 시도 버튼이 있다', () => {
