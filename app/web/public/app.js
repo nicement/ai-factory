@@ -413,7 +413,9 @@ function inboxHtml(data, kind) {
     '<p class="muted">질문에 답하면 데몬이 다시 시작합니다 · 막힘은 10분마다 묶어서 처리합니다 · 승인된 knowledge는 이후 프롬프트에 들어갑니다 · 계획 승인은 묶음 처리가 아니라 여기서 직접 검토합니다</p>' +
     '<p class="muted">30분 지나면 주황, 2시간 지나면 빨강으로 표시합니다</p>' +
     '<div class="tabs">' + tabHtml + '</div>' +
-    '<div><input id="batch-answer" aria-label="묶음 처리 답변" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted" aria-live="polite"></span></div>' +
+    (data.items.some(item => (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block' || item.source === 'knowledge')
+      ? '<div><input id="batch-answer" aria-label="묶음 처리 답변" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted" aria-live="polite"></span></div>'
+      : '') +
     rows + emptyRow + '</section>';
 }
 function shortText(s, n) {
@@ -962,7 +964,7 @@ async function render() {
       });
       app.querySelectorAll('[data-kind]').forEach(btn => {
         btn.onclick = () => {
-          location.search = btn.getAttribute('data-kind') ? ('?kind=' + encodeURIComponent(btn.getAttribute('data-kind'))) : '';
+          location.hash = '#/inbox' + (btn.getAttribute('data-kind') ? ('?kind=' + encodeURIComponent(btn.getAttribute('data-kind'))) : '');
           render();
         };
       });
