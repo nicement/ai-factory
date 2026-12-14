@@ -1,4 +1,6 @@
 import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
@@ -109,10 +111,24 @@ export function scrubbedVerifyEnv(
   return out;
 }
 
+export function ensureWorktreeDeps(cwd: string): void {
+  try {
+    if (!fs.existsSync(path.join(cwd, 'package.json'))) return;
+    if (fs.existsSync(path.join(cwd, 'node_modules'))) return;
+    const hasLock = fs.existsSync(path.join(cwd, 'package-lock.json'));
+    const argv = hasLock ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'];
+    console.log(`verify: installing dependencies in ${cwd} (npm ${argv[0]})`);
+    execFileSync('npm', argv, { cwd, stdio: 'pipe', timeout: 600000, env: scrubbedVerifyEnv() });
+  } catch (err) {
+    console.log(`verify: dependency install failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export function runVerifyCommand(
   cmd: string,
   cwd: string,
 ): { ok: boolean; exitCode: number | null; argv: string[] } {
+  ensureWorktreeDeps(cwd);
   const parsed = parseVerifyCommand(cmd);
   if (!parsed.ok) {
     console.log(`verify rejected: ${cmd} (${parsed.reason})`);
