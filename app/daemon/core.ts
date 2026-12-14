@@ -153,6 +153,7 @@ export function buildSessionPrompt(role: string, goal: GoalRow, knowledge: strin
       '',
       'You are the planner. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything.',
       'submit_plan input: { summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
+      'Every contract field is required: spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics. Do not leave any empty.',
       'verify_cmd must be a single allowed command (npm test, npm run typecheck, node --test, grep ..., git status, ls, cat) with no shell metacharacters.',
       'Record reversible assumptions with record_assumption instead of asking questions.',
     );
@@ -239,7 +240,11 @@ export function waitingHumanPrompt(db: DatabaseSync, goalId: number): string {
       '계획 제출 도구 연결을 고쳤으므로, 다시 시작하면 계획부터 다시 세웁니다.',
     );
   } else if (message.includes('plan validation failed')) {
-    lines.push('플래너가 제출한 계획이 규칙에 맞지 않아 멈췄습니다.', message);
+    lines.push(
+      '플래너가 계획을 제출했지만 필수 항목이 빠져서 멈췄습니다.',
+      '다시 시작하면 플래너가 빠진 항목을 채워서 다시 제출합니다.',
+      message,
+    );
   } else if (message.includes('session failed')) {
     lines.push('세션이 실패해서 멈췄습니다.', message);
   } else if (message) {

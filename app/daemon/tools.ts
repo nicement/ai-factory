@@ -186,11 +186,15 @@ export function normalizePlanSubmission(draft: PlanSubmissionDraft): PlanSubmiss
           spec: asText(contract['spec']),
           acceptance: asText(contract['acceptance']),
           scope_in: asList(contract['scope_in']),
-          scope_out: asList(contract['scope_out']),
+          scope_out: asList(contract['scope_out']).length
+            ? asList(contract['scope_out'])
+            : ['명시된 제외 범위 없음'],
           owned_paths: asList(contract['owned_paths']),
-          defaults: asList(contract['defaults']),
+          defaults: asList(contract['defaults']).length
+            ? asList(contract['defaults'])
+            : ['계획에 명시된 기본값 없음'],
           verify_cmd: asText(contract['verify_cmd']),
-          topics: asList(contract['topics']),
+          topics: asList(contract['topics']).length ? asList(contract['topics']) : ['general'],
         },
       };
     }),
