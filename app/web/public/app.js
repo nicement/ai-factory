@@ -308,9 +308,9 @@ function goalDetailHtml(d) {
     ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
     goalControlsHtml(g.status) +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
+    '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></section>' +
     '<section><h2>계획</h2>' + planSection + '</section>' +
     '<section><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
-    '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></section>' +
     '<section><h2>산출물</h2><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></section>' +
     '<section><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
     '<section><h2>diff 미리보기</h2><div id="diff-view"><span class="muted">불러오는 중…</span></div></section>' +
