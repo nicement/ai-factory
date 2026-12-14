@@ -320,7 +320,7 @@ export function getRun(db: DatabaseSync, runId: number): ApiResult {
               r.terminal_reason, r.cost_usd, r.cost_source, r.input_tokens, r.output_tokens,
               r.cache_read_tokens, r.cache_write_tokens, r.thinking_tokens, r.num_turns,
               r.started_at, r.ended_at, r.transcript_state, r.message_count, r.redaction_count,
-              r.account_verified,
+              r.account_verified, r.prompt,
               (SELECT COUNT(*) FROM run_messages WHERE run_id = r.id) AS stored_messages
          FROM runs r JOIN goals g ON g.id = r.goal_id
          LEFT JOIN claude_accounts a ON a.id = r.claude_account_id

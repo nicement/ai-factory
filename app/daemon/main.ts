@@ -65,6 +65,18 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
   await resumeInterrupted(db, deps);
   await probeLimitedGoals(db, deps);
   ensureFactories(db, deps.expectedAccount.claudeAccountId);
+  const waiting = db
+    .prepare(
+      `SELECT g.id FROM goals g WHERE g.status = 'waiting_human'
+        AND NOT EXISTS (SELECT 1 FROM human_requests hr WHERE hr.goal_id = g.id AND hr.status = 'open')`,
+    )
+    .all() as Array<{ id: number }>;
+  for (const goal of waiting) {
+    db.prepare(`INSERT INTO human_requests (goal_id, kind, prompt) VALUES (?, 'question', ?)`).run(
+      goal.id,
+      '사람 확인이 필요합니다. 목표 상세의 이벤트와 run 내용을 확인하고, 재시도하거나 취소하세요.',
+    );
+  }
   applyPendingFactoryControls(db);
   const dispatchResult = dispatchQueuedGoals(db);
   summary.dispatched = dispatchResult.dispatched;

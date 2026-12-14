@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { openDatabase, applyMigration } from '../app/shared/db.ts';
+import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { insertRun, finishRun, computeRunCost } from '../app/daemon/sessions.ts';
 import {
   resumeInterrupted,
@@ -67,7 +67,7 @@ function seedBase(db: DatabaseSync): void {
 function setup(): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-resume-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyMigration(db, 1, MIGRATION);
+  applyPendingMigrations(db, 6);
   seedBase(db);
   return { db, dir };
 }

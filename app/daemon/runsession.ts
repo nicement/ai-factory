@@ -13,6 +13,7 @@ import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
 import { detectLimitSignal, canStartRun, canAutoResume, probeDelayMs, MAX_AUTO_RESUME_PROBES } from './limits.ts';
 import { resolveModel } from './models.ts';
 import { storeRunMessage, markRunHot, mergeToolResultFile } from './run_messages.ts';
+import { redact } from './redact.ts';
 import { archiveEligibleRuns, transcriptQuota } from './archive.ts';
 import {
   recordAssumption,
@@ -171,6 +172,7 @@ export async function runSession(
     sessionId: input.sessionId ?? null,
     model,
     sdkVersion: CURRENT_SDK_VERSION,
+    prompt: redact(input.prompt, knownSecrets).text,
   });
   const guard = buildSdkToolGuard(input.cwd ?? deps.workRoot);
   let handle: ReturnType<SdkQueryFactory['query']>;

@@ -8,7 +8,7 @@ import {
   markRunHot,
   listRunMessages,
 } from '../app/daemon/run_messages.ts';
-import { openDatabase, applyMigration } from '../app/shared/db.ts';
+import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { insertRun } from '../app/daemon/sessions.ts';
 
 const MIGRATION = fs.readFileSync(
@@ -19,7 +19,7 @@ const MIGRATION = fs.readFileSync(
 function setup(): { db: ReturnType<typeof openDatabase>; dir: string; runId: number } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-msg-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyMigration(db, 1, MIGRATION);
+  applyPendingMigrations(db, 6);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name) VALUES (1, 'k', 'hk')`,

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { openDatabase, applyMigration } from '../app/shared/db.ts';
+import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { insertRun, finishRun, computeRunCost } from '../app/daemon/sessions.ts';
 import {
   storeRunMessage,
@@ -30,7 +30,7 @@ function setup(): { db: DatabaseSync; dir: string; transcriptsDir: string; runId
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-archive-test-'));
   const transcriptsDir = path.join(dir, 'transcripts');
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyMigration(db, 1, MIGRATION);
+  applyPendingMigrations(db, 6);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name) VALUES (1, 'k', 'hk', 'owner@example.com', 'Owner Org')`,

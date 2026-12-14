@@ -126,7 +126,7 @@ export async function runGoalStep(
           message: `planner session failed: ${outcome.error}`,
         });
         const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '계획 세션이 실패했습니다. run 내용을 확인하고 재시도하거나 취소하세요.' });
         return { goalId, status: 'waiting_human', prBranch };
       }
       const call = outcome.toolCalls.find((c) => c.name === 'submit_plan');
@@ -182,7 +182,8 @@ export async function runGoalStep(
         )
         .get(goalId) as { id: number; body: string } | undefined;
       if (!plan) return { goalId, status, prBranch };
-      const approve = deps.approvePlan ? deps.approvePlan(goalId, plan.id) : false;
+      if (!deps.approvePlan) return { goalId, status, prBranch };
+      const approve = deps.approvePlan(goalId, plan.id);
       const current = getGoal(db, goalId);
       if (!current) return { goalId, status, prBranch };
       if (!approve) {

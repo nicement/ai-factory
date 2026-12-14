@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { redact, collectKnownSecrets } from '../app/daemon/redact.ts';
-import { openDatabase, applyMigration } from '../app/shared/db.ts';
+import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { insertRun } from '../app/daemon/sessions.ts';
 import { storeRunMessage, mergeToolResultFile } from '../app/daemon/run_messages.ts';
 
@@ -98,7 +98,7 @@ test('planted env value is redacted in stored messages and tool result files', (
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-redact-a2-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyMigration(db, 1, MIGRATION);
+    applyPendingMigrations(db, 6);
     db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
     db.prepare(`INSERT INTO claude_accounts (id, account_key, display_name) VALUES (1, 'k', 'hk')`).run();
     db.prepare(`INSERT INTO factories (id, label, expected_account_id) VALUES ('f1', 'f1', 1)`).run();

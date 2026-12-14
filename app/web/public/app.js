@@ -58,6 +58,10 @@ const STATUS_LABELS = {
   done: '완료', paused: '일시정지', limited: '한도', failed: '실패', cancelled: '취소',
   proposed: '제안됨', approved: '승인됨', rejected: '반려됨', superseded: '대체됨',
 };
+function fmtMoney(v) {
+  const n = Number(v);
+  return '$' + (Number.isFinite(n) ? n.toFixed(2) : '0.00');
+}
 function statusLabel(s) {
   return STATUS_LABELS[s] || s;
 }
@@ -174,7 +178,7 @@ function overviewHtml(o) {
   const a = o.attention;
   const factoryRows = o.factories.map(f =>
     '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.label) + '</td><td>' + esc(f.status) + '</td><td>' +
-    esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>$' + esc(f.today_cost_usd) + '</td><td>' +
+    esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>' + fmtMoney(f.today_cost_usd) + '</td><td>' +
     esc(f.heartbeat_at) + '</td></tr>').join('');
   const accountRows = o.accounts.map(c =>
     '<tr><td>' + esc(c.display_name) + '</td><td>' + esc(c.limit_status) + '</td><td>' +
@@ -194,8 +198,7 @@ function overviewHtml(o) {
 function goalsHtml(goals, query) {
   const rows = goals.map(g =>
     '<tr><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td>' + esc(statusLabel(g.status)) + '</td><td>' +
-    esc(g.factory_id) + '</td><td>' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td>$' +
-    esc(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
+    esc(g.factory_id) + '</td><td>' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td>' + fmtMoney(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
   const repos = query.repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
     '<option value="new">+ 새 레포 만들기</option>' +
     '<option value="clone">+ 기존 레포 가져오기</option>';
@@ -258,7 +261,7 @@ function goalDetailHtml(d) {
     '<tr><td>' + esc(r.kind) + '</td><td>' + esc(r.prompt) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.answer) + '</td></tr>').join('');
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' +
     '<p class="muted">상태 ' + esc(statusLabel(g.status)) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
-    ' · 비용 $' + esc(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
+    ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
     goalControlsHtml(g.status) +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     '<section><h2>계획</h2><table><tr><th>버전</th><th>요약</th><th>상태</th><th>승인자</th><th>승인 시각</th><th></th></tr>' + (planRows || '<tr><td colspan="6" class="muted">계획이 없습니다. 데몬이 계획을 만들면 여기에 나타납니다.</td></tr>') + '</table></section>' +
@@ -330,30 +333,101 @@ function inboxHtml(data, kind) {
     '<div><input id="batch-answer" aria-label="묶음 처리 답변" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted" aria-live="polite"></span></div>' +
     '<table><tr><th>종류</th><th>목표</th><th>내용</th><th>생성</th><th>처리</th></tr>' + rows + emptyRow + '</table></section>';
 }
+function shortText(s, n) {
+  const text = String(s ?? '');
+  return text.length > n ? text.slice(0, n) + '…' : text;
+}
+function toolInputSummary(input) {
+  if (!input || typeof input !== 'object') return '';
+  for (const key of ['command', 'file_path', 'pattern', 'path', 'url', 'query', 'description', 'title', 'summary']) {
+    if (typeof input[key] === 'string' && input[key]) return shortText(input[key], 120);
+  }
+  return '';
+}
+function contentBlocks(parsed) {
+  const content = parsed && parsed.message && parsed.message.content;
+  return Array.isArray(content) ? content : null;
+}
+function blockText(block) {
+  if (!block || typeof block !== 'object') return '';
+  if (typeof block.text === 'string') return block.text;
+  if (typeof block.content === 'string') return block.content;
+  if (Array.isArray(block.content)) {
+    return block.content.map(b => (b && typeof b.text === 'string') ? b.text : '').filter(Boolean).join('\n');
+  }
+  return '';
+}
+function renderMessage(m) {
+  const raw = m.body || m.preview || '';
+  let parsed = null;
+  try { parsed = JSON.parse(raw); } catch (e) { parsed = null; }
+  const rawDetails = '<details class="raw"><summary>원문</summary><pre>' + esc(raw) + '</pre></details>';
+  if (!parsed || typeof parsed !== 'object') {
+    return '<div class="chat-row"><div class="bubble agent">' + esc(raw) + rawDetails + '</div></div>';
+  }
+  if (parsed.type === 'system' && parsed.subtype === 'init') {
+    return '<div class="chat-divider">세션 시작 · ' + esc(parsed.model || '-') + '</div>';
+  }
+  if (parsed.type === 'result') {
+    const secs = parsed.duration_ms ? Math.round(parsed.duration_ms / 1000) + '초' : '-';
+    const cost = typeof parsed.total_cost_usd === 'number' ? fmtMoney(parsed.total_cost_usd) : '-';
+    return '<div class="chat-divider">결과 ' + esc(parsed.subtype || '') + ' · ' + secs +
+      ' · 턴 ' + esc(parsed.num_turns ?? '-') + ' · ' + cost + '</div>' +
+      (parsed.result ? '<div class="chat-row"><div class="bubble agent">' + esc(shortText(parsed.result, 3000)) + rawDetails + '</div></div>' : '');
+  }
+  const blocks = contentBlocks(parsed);
+  if (blocks) {
+    return blocks.map(block => {
+      if (!block || typeof block !== 'object') return '';
+      if (block.type === 'text' && block.text) {
+        return '<div class="chat-row"><div class="bubble agent">' + esc(block.text) + rawDetails + '</div></div>';
+      }
+      if (block.type === 'thinking') {
+        return '<div class="chat-row"><details class="bubble thinking"><summary>생각 과정</summary><pre>' +
+          esc(block.thinking || '') + '</pre>' + rawDetails + '</details></div>';
+      }
+      if (block.type === 'tool_use') {
+        const summary = toolInputSummary(block.input);
+        return '<div class="chat-row"><details class="bubble tool"><summary><span class="kind">도구</span> <b>' +
+          esc(block.name || '') + '</b>' + (summary ? ' <code>' + esc(summary) + '</code>' : '') +
+          '</summary><pre>' + esc(JSON.stringify(block.input ?? {}, null, 2)) + '</pre>' + rawDetails + '</details></div>';
+      }
+      if (block.type === 'tool_result') {
+        const text = blockText(block);
+        return '<div class="chat-row right"><details class="bubble tool-result' + (block.is_error ? ' error' : '') +
+          '"><summary>도구 결과' + (block.is_error ? ' (오류)' : '') + ' · ' + text.length + '자</summary><pre>' +
+          esc(shortText(text, 6000)) + '</pre>' + rawDetails + '</details></div>';
+      }
+      return '<div class="chat-row"><div class="bubble agent">' + esc(shortText(JSON.stringify(block), 500)) + rawDetails + '</div></div>';
+    }).join('');
+  }
+  if (typeof parsed.text === 'string') {
+    return '<div class="chat-row"><div class="bubble agent">' + esc(parsed.text) + rawDetails + '</div></div>';
+  }
+  return '<div class="chat-divider">' + esc(m.type) + (m.subtype ? '/' + esc(m.subtype) : '') + rawDetails + '</div>';
+}
 function runHtml(run, messages) {
   const r = run.run;
-  const rows = messages.messages.map(m =>
-    '<div class="msg"><span class="kind">' + esc(m.type) + (m.subtype ? '/' + esc(m.subtype) : '') + '</span> ' +
-    (m.tool_name ? '<b>' + esc(m.tool_name) + '</b> ' : '') +
-    '<span class="muted">seq ' + esc(m.seq) + ' · 가림 ' + esc(m.redactions) + '개</span><pre>' + esc(messageText(m)) + '</pre></div>').join('');
+  const rows = messages.messages.map(renderMessage).join('');
   return '<section><h1>run ' + esc(r.id) + ' — ' + esc(r.role) + '</h1>' +
     '<p class="muted">목표 ' + esc(r.goal_title) + ' · 계정 ' + esc(r.account_name) + ' · 공장 ' + esc(r.factory_id) +
     ' · 모델 ' + esc(r.model ?? '기본값') +
-    ' · 비용 $' + esc(r.cost_usd) + ' (' + esc(r.cost_source) + ') · 원문 ' + esc(r.transcript_state) +
+    ' · 비용 ' + fmtMoney(r.cost_usd) + ' (' + esc(r.cost_source) + ') · 원문 ' + esc(r.transcript_state) +
     ' · 메시지 ' + esc(r.stored_messages) + '개</p>' +
+    (r.prompt ? '<div class="chat-row right"><div class="bubble user"><span class="kind">지시</span><div>' + esc(r.prompt) + '</div></div></div>' : '') +
     (rows || '<p class="muted">' + (r.ended_at ? '저장된 메시지가 없습니다.' : '실행 중입니다. 메시지가 도착하는 대로 여기에 쌓입니다. 새로고침해서 확인하세요.') + '</p>') +
     rows + '</section>';
 }
 function accountsHtml(accounts) {
   const rows = accounts.map(a =>
-    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.email) + '</td><td>' + esc(a.org_name) + '</td><td>' + esc(a.subscription_type) + '</td><td>' + esc(a.limit_status) + '</td><td>' + expiryCell(a.login_expires_at, a.login_expires_in_days) + '</td><td>' + esc(a.runs) + '</td><td>$' + esc(a.cost_usd) + '</td></tr>').join('');
+    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.email) + '</td><td>' + esc(a.org_name) + '</td><td>' + esc(a.subscription_type) + '</td><td>' + esc(a.limit_status) + '</td><td>' + expiryCell(a.login_expires_at, a.login_expires_in_days) + '</td><td>' + esc(a.runs) + '</td><td>' + fmtMoney(a.cost_usd) + '</td></tr>').join('');
   return '<section><h1>계정</h1><table><tr><th>이름</th><th>이메일</th><th>조직</th><th>구독</th><th>한도</th><th>로그인 만료</th><th>run</th><th>비용</th></tr>' + rows + '</table></section>';
 }
 function kanbanHtml(data) {
   const cols = data.columns.map(c => {
     const cards = c.goals.map(g =>
       '<div class="kanban-card"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><br>' +
-      '<span class="muted">' + esc(statusLabel(g.status)) + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · $' + esc(g.cost_usd) + '</span>' +
+      '<span class="muted">' + esc(statusLabel(g.status)) + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · ' + fmtMoney(g.cost_usd) + '</span>' +
       (g.status === 'ready_to_merge' ? ' <span class="merge-badge">merge 준비</span>' : '') + '</div>').join('');
     return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + c.goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + '</div>';
   }).join('');
@@ -361,19 +435,19 @@ function kanbanHtml(data) {
 }
 function usageHtml(u) {
   const dailyRows = u.daily.map(d =>
-    '<tr><td>' + esc(d.day) + '</td><td>' + esc(d.runs) + '</td><td>$' + esc(d.cost_usd) + '</td><td>' + esc(d.input_tokens) + '</td><td>' + esc(d.output_tokens) + '</td></tr>').join('');
+    '<tr><td>' + esc(d.day) + '</td><td>' + esc(d.runs) + '</td><td>' + fmtMoney(d.cost_usd) + '</td><td>' + esc(d.input_tokens) + '</td><td>' + esc(d.output_tokens) + '</td></tr>').join('');
   const factoryRows = u.by_factory.map(d =>
-    '<tr><td>' + esc(d.factory_id) + '</td><td>' + esc(d.runs) + '</td><td>$' + esc(d.cost_usd) + '</td></tr>').join('');
+    '<tr><td>' + esc(d.factory_id) + '</td><td>' + esc(d.runs) + '</td><td>' + fmtMoney(d.cost_usd) + '</td></tr>').join('');
   const roleRows = u.by_role.map(d =>
-    '<tr><td>' + esc(d.role) + '</td><td>' + esc(d.runs) + '</td><td>$' + esc(d.cost_usd) + '</td></tr>').join('');
+    '<tr><td>' + esc(d.role) + '</td><td>' + esc(d.runs) + '</td><td>' + fmtMoney(d.cost_usd) + '</td></tr>').join('');
   const modelRows = (u.by_model || []).map(d =>
-    '<tr><td>' + esc(d.model) + '</td><td>' + esc(d.runs) + '</td><td>$' + esc(d.cost_usd) + '</td><td>' + esc(d.input_tokens) + '</td><td>' + esc(d.output_tokens) + '</td></tr>').join('');
+    '<tr><td>' + esc(d.model) + '</td><td>' + esc(d.runs) + '</td><td>' + fmtMoney(d.cost_usd) + '</td><td>' + esc(d.input_tokens) + '</td><td>' + esc(d.output_tokens) + '</td></tr>').join('');
   const accountRows = u.accounts.map(a =>
     '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + esc(a.rate_limit_type) + '</td><td>' + esc(a.rate_limit_utilization) + '</td><td>' + esc(a.rate_limit_seen_at) + '</td></tr>').join('');
   const limitRows = u.limit_events.map(e =>
     '<tr><td>' + esc(e.ts) + '</td><td>' + esc(e.kind) + '</td><td>' + esc(e.message) + '</td></tr>').join('');
   const budgetRows = u.budgets.map(b =>
-    '<tr><td>' + esc(b.id) + '</td><td>$' + esc(b.today_cost_usd) + ' / $' + esc(b.daily_budget_usd) + '</td><td>' + esc(b.active_goals) + '</td></tr>').join('');
+    '<tr><td>' + esc(b.id) + '</td><td>' + fmtMoney(b.today_cost_usd) + ' / ' + fmtMoney(b.daily_budget_usd) + '</td><td>' + esc(b.active_goals) + '</td></tr>').join('');
   return '<section><h1>사용량·한도</h1><h2>일별 사용량</h2><table><tr><th>날짜</th><th>run</th><th>비용</th><th>입력 토큰</th><th>출력 토큰</th></tr>' + dailyRows + '</table>' +
     '<h2>공장별</h2><table><tr><th>공장</th><th>run</th><th>비용</th></tr>' + factoryRows + '</table>' +
     '<h2>역할별</h2><table><tr><th>역할</th><th>run</th><th>비용</th></tr>' + roleRows + '</table>' +
@@ -503,7 +577,7 @@ async function render() {
         try {
           const runs = await api('/api/goals/' + parts[1] + '/runs');
           el.innerHTML = runs.runs.map(r =>
-            '<div><a href="#/runs/' + r.id + '">run ' + r.id + ' ' + esc(r.role) + '</a> ' + esc(r.result_subtype) + ' $' + esc(r.cost_usd) + ' ' + esc(r.transcript_state) + '</div>').join('') || 'run 없음';
+            '<div><a href="#/runs/' + r.id + '">run ' + r.id + ' ' + esc(r.role) + '</a> ' + esc(r.result_subtype) + ' ' + fmtMoney(r.cost_usd) + ' ' + esc(r.transcript_state) + '</div>').join('') || 'run 없음';
         } catch (e) {
           el.innerHTML = '<p>run 목록을 불러오지 못했습니다. ' + esc(e.message) + '</p><button data-retry-runs>다시 시도</button>';
           const btn = el.querySelector('[data-retry-runs]');

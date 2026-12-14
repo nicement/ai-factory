@@ -91,7 +91,27 @@ code { font-family: var(--mono); font-size: 13px; }
 .tabs button { border: 1px solid var(--border); background: transparent; border-radius: 6px; }
 .tabs button.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 .msg { border-bottom: 1px solid var(--border-soft); padding: 8px 0; font-size: 13px; }
-.msg .kind { font-weight: 700; font-family: var(--mono); font-size: 12px; }
+.msg .kind { font-weight: 700; font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.msg > div { white-space: pre-wrap; margin: 4px 0; }
+.msg details { margin: 4px 0; }
+.msg summary { cursor: pointer; font-size: 12px; }
+.msg code { background: var(--surface-muted); border: 1px solid var(--border-soft); border-radius: 4px; padding: 1px 5px; }
+.chat-row { display: flex; margin: 8px 0; }
+.chat-row.right { justify-content: flex-end; }
+.bubble { max-width: 82%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.55; }
+.bubble.agent { background: var(--surface-muted); border: 1px solid var(--border-soft); border-bottom-left-radius: 4px; }
+.bubble.user { background: var(--accent); color: var(--on-accent); border-bottom-right-radius: 4px; }
+.bubble.user .kind { color: var(--on-accent); }
+.bubble.tool, .bubble.tool-result, .bubble.thinking { background: transparent; border: 1px dashed var(--border); border-radius: 10px; font-size: 13px; }
+.bubble.tool-result.error { border-color: var(--danger); }
+.bubble summary { cursor: pointer; }
+.bubble pre { margin: 8px 0 0; }
+.bubble code { background: var(--surface); border: 1px solid var(--border-soft); border-radius: 4px; padding: 1px 5px; font-family: var(--mono); font-size: 12px; }
+.bubble .kind { font-weight: 700; font-family: var(--mono); font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.06em; }
+details.raw { margin-top: 8px; }
+details.raw summary { cursor: pointer; font-size: 11px; color: var(--muted); }
+.chat-divider { text-align: center; color: var(--muted); font-size: 12px; font-family: var(--mono); margin: 14px 0 6px; }
+.chat-divider details.raw { text-align: left; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 640px) { main { padding: 8px; } .cards { flex-direction: column; } header { gap: 8px; flex-wrap: nowrap; overflow-x: auto; } header a, header .brand, header #login-state { flex-shrink: 0; } header a { padding: 4px 0; } section { padding: 12px; } input, select, textarea { max-width: 100%; } table { display: block; overflow-x: auto; } .kanban { flex-direction: column; } }
 .kanban { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; scroll-snap-type: x mandatory; }

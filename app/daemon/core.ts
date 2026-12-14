@@ -29,7 +29,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 5;
+export const LATEST_SCHEMA_VERSION = 6;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 export const MAX_GOAL_STEPS = 12;
@@ -199,7 +199,7 @@ export function setGoalStatus(
   db: DatabaseSync,
   goal: GoalRow,
   event: Parameters<typeof transition>[1],
-  opts: { fixRounds?: number; resumeTo?: GoalStatus } = {},
+  opts: { fixRounds?: number; resumeTo?: GoalStatus; reason?: string } = {},
 ): TransitionResult {
   const result = transition(goal.status, event, opts);
   if (!result.ok) return result;
@@ -211,6 +211,20 @@ export function setGoalStatus(
     kind: 'state',
     message: `${goal.status} -> ${result.to} (${event})`,
   });
+  if (event === 'escalate' && result.to === 'waiting_human') {
+    const open = db
+      .prepare(`SELECT id FROM human_requests WHERE goal_id = ? AND status = 'open' LIMIT 1`)
+      .get(goal.id);
+    if (!open) {
+      db.prepare(
+        `INSERT INTO human_requests (goal_id, kind, prompt) VALUES (?, 'question', ?)`,
+      ).run(
+        goal.id,
+        opts.reason ??
+          '사람 확인이 필요합니다. 목표 상세의 이벤트와 run 내용을 확인하고, 재시도하거나 취소하세요.',
+      );
+    }
+  }
   return result;
 }
 

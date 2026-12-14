@@ -301,6 +301,7 @@ export interface NewRunInput {
   model?: string;
   sdkVersion?: string;
   cliVersion?: string;
+  prompt?: string;
 }
 
 function ensureSessionRow(db: DatabaseSync, runId: number, sessionId: string): void {
@@ -313,8 +314,8 @@ function ensureSessionRow(db: DatabaseSync, runId: number, sessionId: string): v
 export function insertRun(db: DatabaseSync, input: NewRunInput): number {
   const row = db
     .prepare(
-      `INSERT INTO runs (session_id, goal_id, task_id, role, factory_id, trigger, model, sdk_version, cli_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO runs (session_id, goal_id, task_id, role, factory_id, trigger, model, sdk_version, cli_version, prompt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.sessionId ?? null,
@@ -326,6 +327,7 @@ export function insertRun(db: DatabaseSync, input: NewRunInput): number {
       input.model ?? null,
       input.sdkVersion ?? null,
       input.cliVersion ?? null,
+      input.prompt ?? null,
     );
   const runId = Number(row.lastInsertRowid);
   if (input.sessionId) ensureSessionRow(db, runId, input.sessionId);
