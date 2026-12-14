@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
@@ -7,6 +8,7 @@ import { dispatch } from './dispatcher.ts';
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
 import {
   validatePlanSubmission,
+  normalizePlanSubmission,
   normalizePlanTasks,
   validateBranchForPush,
   checkOnePrPerGoal,
@@ -152,7 +154,7 @@ export async function runGoalStep(
         if (current) setGoalStatus(db, current, 'escalate', { reason: '플래너가 submit_plan 없이 끝났습니다. run 내용을 확인하고, 답변하면 계획부터 다시 시작합니다.' });
         return { goalId, status: 'waiting_human', prBranch };
       }
-      const draft = call.input as PlanSubmissionDraft;
+      const draft = normalizePlanSubmission(call.input as PlanSubmissionDraft);
       const errors = validatePlanSubmission(draft);
       if (errors.length > 0) {
         insertEvent(db, {
@@ -233,20 +235,72 @@ export async function runGoalStep(
         if (current) setGoalStatus(db, current, 'all_done_pr');
         continue;
       }
+      const implTask = db
+        .prepare(`SELECT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL ORDER BY id LIMIT 1`)
+        .get(goalId) as { branch: string } | undefined;
+      if (implTask?.branch) {
+        const repoRow = db
+          .prepare(`SELECT local_path FROM repos WHERE id = ?`)
+          .get(goal.repo_id) as { local_path: string | null } | undefined;
+        try {
+          (deps.executeGit ?? defaultExecuteGit)(
+            buildPushCommand(implTask.branch, 'daemon', repoRow?.local_path ?? deps.repoRoot),
+          );
+        } catch (err) {
+          insertEvent(db, {
+            actorType: 'daemon',
+            factoryId: goal.factory_id,
+            goalId,
+            kind: 'error',
+            message: `fix push failed for ${implTask.branch}: ${err instanceof Error ? err.message : 'push failed'}`,
+          });
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 수정 내용을 PR 브랜치에 올리지 못했습니다. 개입함에서 다시 시작하면 수정 단계부터 재시도합니다.' });
+          return { goalId, status: 'waiting_human', prBranch };
+        }
+        prBranch = implTask.branch;
+      }
       const current = getGoal(db, goalId);
       if (current) setGoalStatus(db, current, 'fix_done');
       continue;
     }
     if (status === 'reviewing') {
       const knowledge = knowledgePrompt(db, goal.repo_id);
+      const implTask = db
+        .prepare(
+          `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+        )
+        .get(goalId) as { branch: string | null; worktree_path: string } | undefined;
+      const planRow = db
+        .prepare(`SELECT summary, body FROM plans WHERE goal_id = ? ORDER BY version DESC LIMIT 1`)
+        .get(goalId) as { summary: string; body: string } | undefined;
+      const repoRow = db
+        .prepare(`SELECT default_branch FROM repos WHERE id = ?`)
+        .get(goal.repo_id) as { default_branch: string } | undefined;
+      const reviewCwd = implTask
+        ? path.join(deps.workRoot, implTask.worktree_path)
+        : repoCwd(db, goal.repo_id, deps);
+      const reviewPrompt = [
+        buildSessionPrompt('Review', goal, knowledge),
+        '',
+        `Branch under review: ${implTask?.branch ?? '(unknown)'}`,
+        `Base branch: ${repoRow?.default_branch ?? 'main'}`,
+        'You are in the implementation worktree. Review the actual change with `git diff origin/' +
+          (repoRow?.default_branch ?? 'main') +
+          '...HEAD` and `git log --oneline`, then check it against the approved plan below.',
+        'Use verdict "changes" with one finding per required fix when anything must change.',
+        '',
+        'Approved plan:',
+        planRow?.body ?? planRow?.summary ?? '(no plan recorded)',
+      ].join('\n');
       const outcome = await runSession(db, deps, {
         goalId,
         taskId: null,
         role: 'review',
         factoryId: goal.factory_id ?? '',
         trigger: 'start',
-        prompt: buildSessionPrompt('Review', goal, knowledge),
-        cwd: repoCwd(db, goal.repo_id, deps),
+        prompt: reviewPrompt,
+        cwd: reviewCwd,
       });
       if (outcome.concurrencyBlocked) {
         return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
@@ -304,6 +358,30 @@ export async function runGoalStep(
       }
       const rounds = goal.fix_rounds + 1;
       db.prepare(`UPDATE goals SET fix_rounds = ? WHERE id = ?`).run(rounds, goalId);
+      if (rounds < MAX_FIX_ROUNDS) {
+        const implTask = db
+          .prepare(
+            `SELECT plan_id, contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`,
+          )
+          .get(goalId) as { plan_id: number | null; contract: string } | undefined;
+        if (implTask) {
+          const baseContract = parseJson<Record<string, unknown>>(implTask.contract);
+          const findings = (review.findings ?? [])
+            .map((finding) => finding.summary ?? '')
+            .filter(Boolean);
+          const fixContract = {
+            ...(baseContract.ok ? baseContract.value : {}),
+            spec:
+              'Fix every review finding below in the existing implementation worktree, then commit.\n' +
+              (findings.length ? findings.map((finding) => `- ${finding}`).join('\n') : '- See the latest review run.'),
+            acceptance: 'Every review finding is addressed and the verify command passes.',
+          };
+          db.prepare(
+            `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
+             VALUES (?, ?, ?, 'fix', '리뷰 수정', ?, '[]', 'todo')`,
+          ).run(goalId, implTask.plan_id, `FIX${rounds}`, JSON.stringify(fixContract));
+        }
+      }
       judgeAssumptions(db, goalId, outcome.runId, review.assumptions ?? []);
       const current = getGoal(db, goalId);
       if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: rounds });
@@ -378,7 +456,7 @@ export async function runTaskStage(
     const factoryId = goal.factory_id ?? '';
     let branch = branchName(factoryId, goal.id, task.key);
     let worktreeRel = worktreePath(factoryId, goal.id, task.id);
-    if (kind === 'verify') {
+    if (kind === 'verify' || kind === 'fix') {
       const impl = db
         .prepare(
           `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
@@ -398,10 +476,12 @@ export async function runTaskStage(
       .prepare(`SELECT default_branch, local_path FROM repos WHERE id = ?`)
       .get(goal.repo_id) as { default_branch: string; local_path: string | null };
     const repoRoot = repo.local_path ?? deps.repoRoot;
-    if (kind !== 'verify') {
+    if (kind === 'implement') {
       try {
         executeGit(buildFetchCommand(repoRoot));
-        executeGit(buildWorktreeAddCommand(repoRoot, worktreeAbs, branch, repo.default_branch));
+        if (!fs.existsSync(path.join(worktreeAbs, '.git'))) {
+          executeGit(buildWorktreeAddCommand(repoRoot, worktreeAbs, branch, repo.default_branch));
+        }
       } catch {
         db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
@@ -509,7 +589,7 @@ export function buildPrPayload(
   const title = goal.title;
   const body = `Goal ${goal.id}: ${goal.title}\nBranch: ${branch}\nBase: ${repo.default_branch}`;
   const pushCommand = buildPushCommand(branch, 'daemon', repo.local_path ?? deps.repoRoot);
-  const prCommand = buildPrCreateCommand(title, body, repo.default_branch, 'daemon', repo.name);
+  const prCommand = buildPrCreateCommand(title, body, repo.default_branch, 'daemon', repo.name, branch);
   const executeGit = deps.executeGit ?? defaultExecuteGit;
   try {
     executeGit(pushCommand);

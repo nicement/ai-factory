@@ -150,16 +150,63 @@ export interface PlanSubmissionDraft {
 
 const TASK_KINDS: ReadonlySet<string> = new Set(['implement', 'fix', 'review', 'verify']);
 
+function asText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map((item) => String(item)).join('\n');
+  return '';
+}
+
+function asList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item));
+  if (typeof value === 'string' && value.trim()) return [value];
+  return [];
+}
+
+export function normalizePlanSubmission(draft: PlanSubmissionDraft): PlanSubmissionDraft {
+  const raw = draft as unknown as Record<string, unknown>;
+  const tasks = Array.isArray(raw['tasks']) ? (raw['tasks'] as Array<Record<string, unknown>>) : [];
+  return {
+    summary: asText(raw['summary']),
+    decisions: (Array.isArray(raw['decisions']) ? raw['decisions'] : []).map((item) => {
+      const decision = item as Record<string, unknown>;
+      return {
+        topic: asText(decision['topic']),
+        choice: asText(decision['choice']),
+        rationale: asText(decision['rationale']),
+      };
+    }),
+    tasks: tasks.map((task) => {
+      const contract = (task['contract'] ?? {}) as Record<string, unknown>;
+      return {
+        key: asText(task['key']),
+        kind: asText(task['kind']),
+        title: asText(task['title']),
+        depends_on: asList(task['depends_on']),
+        contract: {
+          spec: asText(contract['spec']),
+          acceptance: asText(contract['acceptance']),
+          scope_in: asList(contract['scope_in']),
+          scope_out: asList(contract['scope_out']),
+          owned_paths: asList(contract['owned_paths']),
+          defaults: asList(contract['defaults']),
+          verify_cmd: asText(contract['verify_cmd']),
+          topics: asList(contract['topics']),
+        },
+      };
+    }),
+  };
+}
+
 export function validatePlanContract(contract: Partial<PlanContract> | undefined): string[] {
   const errors: string[] = [];
   if (!contract) return ['contract: missing'];
-  if (!contract.spec?.trim()) errors.push('contract.spec: missing');
-  if (!contract.acceptance?.trim()) errors.push('contract.acceptance: missing');
+  if (typeof contract.spec !== 'string' || !contract.spec.trim()) errors.push('contract.spec: missing');
+  if (typeof contract.acceptance !== 'string' || !contract.acceptance.trim()) errors.push('contract.acceptance: missing');
   if (!contract.scope_in?.length) errors.push('contract.scope_in: empty');
   if (!contract.scope_out?.length) errors.push('contract.scope_out: empty');
   if (!contract.owned_paths?.length) errors.push('contract.owned_paths: empty');
   if (!contract.defaults?.length) errors.push('contract.defaults: empty');
-  if (!contract.verify_cmd?.trim()) errors.push('contract.verify_cmd: missing');
+  if (typeof contract.verify_cmd !== 'string' || !contract.verify_cmd.trim()) errors.push('contract.verify_cmd: missing');
   else {
     const parsed = parseVerifyCommand(contract.verify_cmd);
     if (!parsed.ok) errors.push(`contract.verify_cmd: ${parsed.reason}`);
@@ -265,7 +312,7 @@ export interface ReviewSubmission {
 
 export function validateReviewSubmission(review: ReviewSubmission): string[] {
   const errors: string[] = [];
-  if (review.verdict !== 'pass' && review.verdict !== 'changes') {
+  if (review.verdict !== 'pass' && review.verdict !== 'changes' && review.verdict !== 'fail') {
     errors.push('verdict must be pass or changes');
   }
   for (const finding of review.findings ?? []) {
