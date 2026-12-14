@@ -221,6 +221,8 @@ function overviewHtml(o) {
         (run ? '<div class="agent-row"><span class="pulse"></span>' + esc(roleLabel[run.role] || run.role) + ' 수행 중 · ' + esc(run.model || '-') + '</div>' : '') +
         '<span class="bar-track"><span class="bar-fill" style="width:' + pct + '%"></span></span>' +
         '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
+        '<div class="fleet-gate">' + (g.plan_approved ? '<span class="gate-open">승인 게이트 통과</span>' : '<span class="gate-closed">승인 게이트 대기 — 실행 불가</span>') +
+        ' <span class="muted">사람 개입 ' + esc(g.human_questions || 0) + '회 · 마스터 자동 해결 ' + esc(g.master_resolved || 0) + '회</span></div>' +
         (g.last_message ? '<div class="fleet-msg">' + esc(shortText(g.last_message, 120)) + '</div>' : '') +
         '</a>';
     }).join('') || '<p class="muted">진행 중인 목표가 없습니다.</p>') +
@@ -1348,3 +1350,7 @@ async function init() {
   startStream();
 }
 init();
+
+document.getElementById('fab-back')?.addEventListener('click', () => history.back());
+document.getElementById('fab-forward')?.addEventListener('click', () => history.forward());
+document.getElementById('fab-top')?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));

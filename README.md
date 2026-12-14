@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-223%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-233%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -27,7 +27,9 @@ It is a personal system built for the owner's own use, not a product for other p
 
 ## Features
 
-- **Approval gate**: nothing runs without the owner's approval. A goal is planned, reviewed, and only then executed.
+- **Approval gate**: nothing runs without the owner's approval. A goal is planned, reviewed, and only then executed. The gate is enforced by a deterministic daemon, not by prompting the model to behave.
+- **Master session per goal**: a master coordinates subagent sessions, pre-judges questions it can resolve itself, and escalates only real decisions (preference, cost, irreversible) to the owner. Intervention counts are visible per goal.
+- **Fleet view**: every active goal as a card with status, running agent, task progress, cost, gate state, and the latest master/agent message.
 - Goal registration, plan drafting and approval, implementation, review, and retrospectives.
 - Work branch pushes and PR creation; merging stays with the owner on GitHub.
 - Per-run cost and token records, with account, factory, and session tracked — including cost by model.
@@ -268,7 +270,7 @@ docs/
 
 ## Status and roadmap
 
-- M0–M5 code is complete and 223 tests pass.
+- M0–M5 code is complete and 233 tests pass.
 - Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: the live SDK connection, a real PR, and the iMac install. All verification so far has used a fake SDK session and a local practice repo.
