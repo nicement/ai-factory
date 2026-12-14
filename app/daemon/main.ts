@@ -38,6 +38,7 @@ import {
   checkSchemaVersion,
   collectDaemonKnownSecrets,
   waitingHumanPrompt,
+  deriveRetryTarget,
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
 import { runGoalStep, runTaskStage, buildPrPayload } from './stages.ts';
@@ -142,6 +143,79 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, ?, datetime('now'))`,
     ).run(comment.goal_id, reply, outcome.runId);
     db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
+  }
+  const triageRequests = db
+    .prepare(
+      `SELECT hr.id, hr.goal_id, hr.prompt, g.factory_id, g.master_session_id, g.title, g.body AS goal_body, r.local_path
+         FROM human_requests hr JOIN goals g ON g.id = hr.goal_id JOIN repos r ON r.id = g.repo_id
+        WHERE hr.status = 'open' AND hr.kind = 'question' AND g.status = 'waiting_human'
+          AND g.factory_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage' AND e.message LIKE 'request ' || hr.id || ':%')
+        ORDER BY hr.id ASC LIMIT 3`,
+    )
+    .all() as Array<{
+    id: number;
+    goal_id: number;
+    prompt: string;
+    factory_id: string;
+    master_session_id: string | null;
+    title: string;
+    goal_body: string;
+    local_path: string | null;
+  }>;
+  for (const request of triageRequests) {
+    const outcome = await runSession(db, deps, {
+      goalId: request.goal_id,
+      taskId: null,
+      role: 'planner',
+      factoryId: request.factory_id,
+      trigger: 'resume_answer',
+      prompt: [
+        `You are the master session coordinating goal ${request.goal_id}: ${request.title}`,
+        request.goal_body,
+        '',
+        'Work stalled and the system was about to ask the owner:',
+        request.prompt,
+        '',
+        'Decide first. The owner wants minimal dependence, not zero questions.',
+        'If you can resolve this yourself (retry with a concrete instruction, choose a reasonable default, re-split work), call master_decision with action "retry" and the instruction.',
+        'Only when the owner truly must decide (preference, cost, irreversible choice, missing information only they have), call master_decision with action "ask_human" and one specific question in Korean stating what they must decide and why.',
+        'Do not implement anything yourself.',
+      ].join('\n'),
+      cwd: request.local_path ?? deps.repoRoot,
+      sessionId: request.master_session_id ?? undefined,
+    });
+    if (outcome.sessionId) {
+      db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(
+        outcome.sessionId,
+        request.goal_id,
+      );
+    }
+    const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
+      | { action?: string; instruction?: string; question?: string }
+      | undefined;
+    insertEvent(db, {
+      actorType: 'daemon',
+      runId: outcome.runId,
+      factoryId: request.factory_id,
+      goalId: request.goal_id,
+      kind: 'master_triage',
+      message: `request ${request.id}: ${decision?.action ?? 'no_decision'}`,
+    });
+    if (decision?.action === 'retry') {
+      db.prepare(
+        `UPDATE human_requests SET status = 'answered', answer = ?, answered_at = datetime('now') WHERE id = ?`,
+      ).run(`마스터 판단으로 재시도: ${decision.instruction ?? ''}`, request.id);
+      const goal = getGoal(db, request.goal_id);
+      if (goal && goal.status === 'waiting_human') {
+        setGoalStatus(db, goal, 'answer', { resumeTo: deriveRetryTarget(db, goal, {}) });
+      }
+    } else if (decision?.action === 'ask_human' && decision.question) {
+      db.prepare(`UPDATE human_requests SET prompt = ? WHERE id = ?`).run(
+        `${request.prompt}\n\n마스터 질문: ${decision.question}`,
+        request.id,
+      );
+    }
   }
   applyPendingFactoryControls(db);
   const controlled = db

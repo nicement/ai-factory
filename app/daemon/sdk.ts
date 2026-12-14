@@ -91,6 +91,11 @@ export function buildFactoryMcpServer(): ReturnType<typeof createSdkMcpServer> {
       tool('escalate_to_human', 'Escalate to the owner', {
         reason: z.string().optional(),
       }, ack),
+      tool('master_decision', 'Master triage decision for a stalled goal', {
+        action: z.enum(['retry', 'ask_human']),
+        instruction: z.string().optional(),
+        question: z.string().optional(),
+      }, ack),
       tool('report_progress', 'Report progress', {
         message: z.string().optional(),
       }, ack),

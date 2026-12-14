@@ -22,6 +22,7 @@ export const SDK_ALLOWED_TOOLS: readonly string[] = [
   'lookup_decisions',
   'resolve_blocks',
   'escalate_to_human',
+  'master_decision',
   'report_progress',
   'attach_artifact',
   'mcp__factory__submit_plan',
@@ -32,6 +33,7 @@ export const SDK_ALLOWED_TOOLS: readonly string[] = [
   'mcp__factory__lookup_decisions',
   'mcp__factory__resolve_blocks',
   'mcp__factory__escalate_to_human',
+  'mcp__factory__master_decision',
   'mcp__factory__report_progress',
   'mcp__factory__attach_artifact',
 ];

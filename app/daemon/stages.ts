@@ -182,7 +182,7 @@ export async function runGoalStep(
       }
       if (!draft || !outcome) {
         const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '마스터가 3번 시도해도 유효한 계획을 제출하지 못했습니다. 추가 지시를 적고 다시 시작하거나 취소하세요.' });
         return { goalId, status: 'waiting_human', prBranch };
       }
       const versionRow = db
@@ -243,7 +243,7 @@ export async function runGoalStep(
         const pr = buildPrPayload(db, deps, goal);
         if (!pr.ok) {
           const current = getGoal(db, goalId);
-          if (current) setGoalStatus(db, current, 'escalate');
+          if (current) setGoalStatus(db, current, 'escalate', { reason: 'PR을 만들지 못했습니다. 목표 상세의 이벤트에서 실패 이유를 확인하고, 다시 시작하면 PR 단계부터 재시도합니다.' });
           return { goalId, status: 'waiting_human', prBranch };
         }
         prBranch = pr.branch;
@@ -341,13 +341,13 @@ export async function runGoalStep(
           message: `review session failed: ${outcome.error}`,
         });
         const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 세션이 실패했습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
         return { goalId, status: 'waiting_human', prBranch };
       }
       const call = outcome.toolCalls.find((c) => c.name === 'submit_review');
       if (!call) {
         const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 세션이 판정(submit_review) 없이 끝났습니다. PR은 이미 만들어져 있습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
         return { goalId, status: 'waiting_human', prBranch };
       }
       const review = call.input as {
@@ -358,7 +358,7 @@ export async function runGoalStep(
       const errors = validateReviewSubmission(review);
       if (errors.length > 0) {
         const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 판정이 형식에 맞지 않습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
         return { goalId, status: 'waiting_human', prBranch };
       }
       db.prepare(
@@ -444,7 +444,7 @@ export async function runTaskStage(
       withTransaction(db, () => {
         db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '작업이 최대 시도 횟수를 넘었습니다. 추가 지시를 적고 다시 시작하거나 취소하세요.' });
       });
       return { ok: false };
     }
@@ -461,7 +461,7 @@ export async function runTaskStage(
       withTransaction(db, () => {
         db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 계약 정보가 깨져 있습니다. 다시 시작하면 계획부터 확인합니다.' });
       });
       return { ok: false };
     }
@@ -481,7 +481,7 @@ export async function runTaskStage(
       if (!impl) {
         db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '구현 작업의 worktree를 찾을 수 없어 검증/수정을 진행할 수 없습니다. 다시 시작하면 구현부터 확인합니다.' });
         return { ok: false };
       }
       branch = impl.branch;
@@ -498,10 +498,18 @@ export async function runTaskStage(
         if (!fs.existsSync(path.join(worktreeAbs, '.git'))) {
           executeGit(buildWorktreeAddCommand(repoRoot, worktreeAbs, branch, repo.default_branch));
         }
-      } catch {
+      } catch (err) {
+        insertEvent(db, {
+          actorType: 'daemon',
+          factoryId: goal.factory_id,
+          goalId: goal.id,
+          taskId: task.id,
+          kind: 'error',
+          message: `worktree setup failed: ${err instanceof Error ? err.message : 'git failed'}`,
+        });
         db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 공간(worktree)을 만들지 못했습니다. 레포 상태를 확인하고 다시 시작하세요.' });
         return { ok: false };
       }
     }
@@ -549,7 +557,7 @@ export async function runTaskStage(
       withTransaction(db, () => {
         db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 세션이 실패했습니다. 다시 시작하면 이 작업부터 재시도합니다.' });
       });
       return { ok: false };
     }
@@ -613,7 +621,7 @@ export async function runTaskStage(
     withTransaction(db, () => {
       db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
       const current = getGoal(db, goal.id);
-      if (current) setGoalStatus(db, current, 'escalate');
+      if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 검증 명령이 실패했습니다. 다시 시작하면 이 작업부터 재시도합니다.' });
     });
     return { ok: false };
   }
