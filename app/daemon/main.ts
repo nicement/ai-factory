@@ -82,7 +82,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
     .prepare(
       `SELECT hr.id, hr.goal_id FROM human_requests hr JOIN goals g ON g.id = hr.goal_id
         WHERE hr.status = 'open' AND hr.kind = 'question' AND g.status = 'waiting_human'
-          AND hr.prompt LIKE '사람 확인이 필요합니다. 목표 상세%'`,
+          AND hr.prompt LIKE '사람 확인이 필요합니다.%'`,
     )
     .all() as Array<{ id: number; goal_id: number }>;
   for (const request of generic) {

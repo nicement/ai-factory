@@ -226,16 +226,27 @@ export function waitingHumanPrompt(db: DatabaseSync, goalId: number): string {
       `SELECT message, ts FROM events WHERE goal_id = ? AND kind = 'error' ORDER BY id DESC LIMIT 1`,
     )
     .get(goalId) as { message: string; ts: string } | undefined;
-  const run = db
-    .prepare(
-      `SELECT id, role, result_subtype FROM runs WHERE goal_id = ? ORDER BY id DESC LIMIT 1`,
-    )
-    .get(goalId) as { id: number; role: string; result_subtype: string | null } | undefined;
-  const lines = ['사람 확인이 필요합니다.'];
-  if (goal) lines.push('', `목표: ${goal.title}`, goal.body);
-  if (error) lines.push('', `마지막 오류: ${error.message}`);
-  if (run) lines.push(`마지막 run: ${run.id} (${run.role}${run.result_subtype ? ', ' + run.result_subtype : ''})`);
-  lines.push('', '답변하면 해당 단계부터 다시 시작합니다. 취소하려면 목표 상세에서 취소하세요.');
+  const lines: string[] = [];
+  if (goal) lines.push(`목표: ${goal.title}`, goal.body, '');
+  const message = error?.message ?? '';
+  if (message.includes('without submit_plan')) {
+    lines.push(
+      '플래너가 계획을 제출하지 못하고 끝났습니다.',
+      '계획 제출 도구 연결을 고쳤으므로, 다시 시작하면 계획부터 다시 세웁니다.',
+    );
+  } else if (message.includes('plan validation failed')) {
+    lines.push('플래너가 제출한 계획이 규칙에 맞지 않아 멈췄습니다.', message);
+  } else if (message.includes('session failed')) {
+    lines.push('세션이 실패해서 멈췄습니다.', message);
+  } else if (message) {
+    lines.push('작업이 멈췄습니다.', message);
+  } else {
+    lines.push('작업이 멈춰서 사람 확인이 필요합니다.');
+  }
+  lines.push(
+    '',
+    '결정할 것: 다시 시작할지, 취소할지입니다. 추가 지시가 있으면 입력란에 적어주세요.',
+  );
   return lines.join('\n');
 }
 

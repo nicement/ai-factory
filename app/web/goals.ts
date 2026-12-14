@@ -126,13 +126,13 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
   if (!goal) return fail(404, 'goal not found');
   const plans = db
     .prepare(
-      `SELECT id, version, summary, status, decided_by, decided_note, created_at, decided_at
+      `SELECT id, version, summary, body, status, decided_by, decided_note, created_at, decided_at
          FROM plans WHERE goal_id = ? ORDER BY version DESC`,
     )
     .all(goalId);
   const tasks = db
     .prepare(
-      `SELECT id, plan_id, key, kind, title, status, attempts, branch, worktree_path, started_at, finished_at
+      `SELECT id, plan_id, key, kind, title, contract, depends_on, status, attempts, branch, worktree_path, started_at, finished_at
          FROM tasks WHERE goal_id = ? ORDER BY id`,
     )
     .all(goalId);

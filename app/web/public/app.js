@@ -241,33 +241,77 @@ function goalControlsHtml(status) {
   }
   return pause + cancel;
 }
+function planStatusLabel(s) {
+  return { proposed: '승인 대기', approved: '승인됨', rejected: '반려됨' }[s] || s;
+}
+function taskStatusLabel(s) {
+  return { todo: '대기', running: '실행 중', done: '완료', failed: '실패', cancelled: '취소' }[s] || s;
+}
+function parseJsonSafe(text) {
+  try { return JSON.parse(text); } catch { return null; }
+}
 function goalDetailHtml(d) {
   const g = d.goal;
-  const planRows = d.plans.map(p =>
-    '<tr><td>v' + esc(p.version) + '</td><td>' + esc(p.summary) + '</td><td>' + esc(p.status) + '</td><td>' +
-    esc(p.decided_by) + '</td><td>' + esc(p.decided_at) + '</td><td><a href="#/plans/' + p.id + '">검토</a></td></tr>').join('');
-  const taskRows = d.tasks.map(t =>
-    '<tr><td>' + esc(t.key) + '</td><td>' + esc(t.kind) + '</td><td>' + esc(t.title) + '</td><td>' + esc(t.status) + '</td><td>' + esc(t.attempts) + '</td><td>' + esc(t.branch) + '</td></tr>').join('');
+  const latestPlan = d.plans[0];
+  let planSection;
+  if (latestPlan) {
+    const parsed = parseJsonSafe(latestPlan.body) || {};
+    const planTasks = (parsed.tasks || []).map(t =>
+      '<div class="plan-task"><b>' + esc(t.key) + ' ' + esc(t.title) + '</b>' +
+      (t.contract && t.contract.spec ? '<div>' + esc(t.contract.spec) + '</div>' : '') +
+      (t.contract && t.contract.acceptance ? '<div class="muted">완료 기준: ' + esc(t.contract.acceptance) + '</div>' : '') +
+      (t.contract && t.contract.verify_cmd ? '<div class="muted">검증: <code>' + esc(t.contract.verify_cmd) + '</code></div>' : '') +
+      '</div>').join('');
+    const planDecisions = (parsed.decisions || []).map(x =>
+      '<div class="muted">결정 · ' + esc(x.topic) + ': ' + esc(x.choice) + (x.rationale ? ' (' + esc(x.rationale) + ')' : '') + '</div>').join('');
+    const history = d.plans.slice(1).map(p =>
+      '<div class="muted">v' + esc(p.version) + ' ' + esc(planStatusLabel(p.status)) + ' · ' + esc(p.summary) + '</div>').join('');
+    planSection = '<div><b>v' + esc(latestPlan.version) + ' · ' + esc(planStatusLabel(latestPlan.status)) + '</b>' +
+      (latestPlan.status === 'proposed' ? ' <a class="btn" href="#/plans/' + latestPlan.id + '">검토하고 승인</a>' : '') +
+      '<p>' + esc(latestPlan.summary) + '</p>' + planDecisions + planTasks + history + '</div>';
+  } else if (g.status === 'planning' || g.status === 'queued' || g.status === 'draft') {
+    planSection = '<p class="muted">아직 계획이 없습니다. 플래너가 계획을 제출하면 여기에 나타납니다.</p>';
+  } else if (g.status === 'waiting_human' || g.status === 'failed') {
+    planSection = '<p class="muted">계획이 제출되지 않았습니다. 플래너가 계획을 내지 못하고 멈춘 상태입니다. 개입함에서 다시 시작하면 계획부터 다시 세웁니다.</p>';
+  } else {
+    planSection = '<p class="muted">계획이 없습니다.</p>';
+  }
+  const taskRows = d.tasks.map(t => {
+    const contract = parseJsonSafe(t.contract) || {};
+    return '<tr><td>' + esc(t.key) + '</td><td>' + esc(t.title) +
+      (contract.spec ? '<div class="muted">' + esc(contract.spec) + '</div>' : '') +
+      (contract.verify_cmd ? '<div class="muted">검증: <code>' + esc(contract.verify_cmd) + '</code></div>' : '') +
+      '</td><td>' + esc(taskStatusLabel(t.status)) + '</td><td>' + esc(t.attempts) + '</td><td>' + esc(t.branch || '-') + '</td></tr>';
+  }).join('');
   const decRows = d.decisions.map(x => {
     let action = '';
     if (x.source === 'assumption' && x.status === 'pending_review') {
       action = ' <button data-override="' + x.id + '" data-verdict="accepted">받아들이기</button> <button data-override="' + x.id + '" data-verdict="rejected" class="danger">거부</button>';
     }
-    return '<tr><td>' + esc(x.topic) + '</td><td>' + esc(x.choice) + '</td><td>' + esc(x.source) + '</td><td>' + esc(x.status) + '</td><td>' + action + '</td></tr>';
+    const source = { plan: '계획', assumption: '가정', human: '사람' }[x.source] || x.source;
+    const status = { accepted: '받아들임', rejected: '거부', pending_review: '검토 대기', active: '적용 중' }[x.status] || x.status;
+    return '<tr><td>' + esc(x.topic) + '</td><td>' + esc(x.choice) +
+      (x.rationale ? '<div class="muted">' + esc(x.rationale) + '</div>' : '') +
+      '</td><td>' + esc(source) + '</td><td>' + esc(status) + '</td><td>' + action + '</td></tr>';
   }).join('');
-  const artRows = d.artifacts.map(a =>
-    '<tr><td>' + esc(a.kind) + '</td><td>' + esc(a.ref) + '</td><td>' + esc(a.note) + '</td></tr>').join('');
+  const artRows = d.artifacts.map(a => {
+    const ref = /^https?:\/\//.test(a.ref || '')
+      ? '<a href="' + esc(a.ref) + '" target="_blank" rel="noreferrer">' + esc(a.ref) + '</a>'
+      : esc(a.ref);
+    const kind = { pr: 'PR', branch: '브랜치', commit: '커밋', review: '리뷰', file: '파일' }[a.kind] || a.kind;
+    return '<tr><td>' + esc(kind) + '</td><td>' + ref + '</td><td>' + esc(a.note) + '</td><td>' + shortTs(a.created_at) + '</td></tr>';
+  }).join('');
   const reqRows = d.requests.map(r =>
-    '<tr><td>' + esc(r.kind) + '</td><td>' + esc(r.prompt) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.answer) + '</td></tr>').join('');
+    '<tr><td>' + esc(r.kind) + '</td><td class="pre-wrap">' + esc(r.prompt) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.answer) + '</td></tr>').join('');
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' +
     '<p class="muted">상태 ' + esc(statusLabel(g.status)) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
     goalControlsHtml(g.status) +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
-    '<section><h2>계획</h2><table><tr><th>버전</th><th>요약</th><th>상태</th><th>승인자</th><th>승인 시각</th><th></th></tr>' + (planRows || '<tr><td colspan="6" class="muted">계획이 없습니다. 데몬이 계획을 만들면 여기에 나타납니다.</td></tr>') + '</table></section>' +
-    '<section><h2>작업</h2><table><tr><th>key</th><th>종류</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="6" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
-    '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th>판정 덮어쓰기</th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다.</td></tr>') + '</table></section>' +
-    '<section><h2>산출물</h2><table><tr><th>종류</th><th>ref</th><th>비고</th></tr>' + (artRows || '<tr><td colspan="3" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></section>' +
+    '<section><h2>계획</h2>' + planSection + '</section>' +
+    '<section><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
+    '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></section>' +
+    '<section><h2>산출물</h2><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></section>' +
     '<section><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
     '<section><h2>diff 미리보기</h2><div id="diff-view"><span class="muted">불러오는 중…</span></div></section>' +
     '<section><h2>첨부</h2><div id="attachments"></div>' +
@@ -312,7 +356,9 @@ function inboxHtml(data, kind) {
     const batchBox = batchable ? '<input type="checkbox" aria-label="묶음 처리 선택" data-batch-source="' + item.source + '" data-batch-id="' + item.id + '" data-batch-kind="' + item.kind + '"> ' : '';
     let action = '';
     if (item.source === 'request' && item.kind === 'question') {
-      action = ' <input data-answer-for="' + item.id + '" aria-label="질문 답변" placeholder="답변 또는 지시" size="40"> <button class="primary" data-answer="' + item.id + '">답변하고 재개</button>';
+      action = ' <button class="primary" data-answer="' + item.id + '" data-answer-text="다시 시작">다시 시작</button>' +
+        ' <input data-answer-for="' + item.id + '" aria-label="추가 지시" placeholder="추가 지시 (선택)" size="32">' +
+        ' <button data-answer="' + item.id + '">지시하고 재개</button>';
     } else if (item.source === 'request' && item.kind === 'merge_ready') {
       action = ' <button data-answer="' + item.id + '" data-answer-text="merged">merge 완료 표시</button>';
     } else if (item.source === 'request' && item.kind === 'account_mismatch') {
@@ -903,7 +949,7 @@ async function render() {
           const id = btn.getAttribute('data-answer');
           const fixed = btn.getAttribute('data-answer-text');
           const input = app.querySelector('[data-answer-for="' + id + '"]');
-          const answer = fixed || (input ? input.value : '');
+          const answer = fixed || (input && input.value ? input.value : '다시 시작');
           if (!answer) return;
           await api('/api/requests/' + id + '/answer', { method: 'POST', body: JSON.stringify({ answer }) });
           render();
