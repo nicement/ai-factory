@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
 import { getSetting, DAEMON_POLL_MS_KEY } from '../shared/settings.ts';
+import { ACTIVE_GOAL_STATUSES } from '../shared/types.ts';
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
 import { buildProductionLoopDeps } from './sdk.ts';
 import { archiveEligibleRuns, transcriptQuota } from './archive.ts';
@@ -92,6 +93,18 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
     );
   }
   applyPendingFactoryControls(db);
+  const controlled = db
+    .prepare(
+      `SELECT DISTINCT goal_id AS id FROM controls WHERE applied_at IS NULL AND goal_id IS NOT NULL`,
+    )
+    .all() as Array<{ id: number }>;
+  for (const row of controlled) {
+    const goal = getGoal(db, row.id);
+    if (goal && ACTIVE_GOAL_STATUSES.includes(goal.status)) continue;
+    const controls = applyPendingControls(db, row.id);
+    if (controls.paused) summary.waitingHuman += 1;
+    if (controls.cancelled) summary.failed += 1;
+  }
   const dispatchResult = dispatchQueuedGoals(db);
   summary.dispatched = dispatchResult.dispatched;
   summary.skipped = dispatchResult.skipped;
