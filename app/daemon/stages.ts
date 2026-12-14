@@ -106,62 +106,66 @@ export async function runGoalStep(
     }
     if (status === 'planning') {
       const knowledge = knowledgePrompt(db, goal.repo_id);
-      const outcome = await runSession(db, deps, {
-        goalId,
-        taskId: null,
-        role: 'planner',
-        factoryId: goal.factory_id ?? '',
-        trigger: 'start',
-        prompt: buildSessionPrompt('Plan', goal, knowledge),
-        cwd: repoCwd(db, goal.repo_id, deps),
-        sessionId: goal.master_session_id ?? undefined,
-      });
-      if (outcome.sessionId) {
-        db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(outcome.sessionId, goalId);
-      }
-      if (outcome.concurrencyBlocked) {
-        return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
-      }
-      if (!outcome.accountOk) {
-        const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'account_mismatch');
-        return { goalId, status: getGoal(db, goalId)?.status ?? 'failed', prBranch };
-      }
-      if (outcome.limited) {
-        const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'limit');
-        return { goalId, status: 'limited', prBranch };
-      }
-      if (outcome.error) {
-        insertEvent(db, {
-          actorType: 'daemon',
-          runId: outcome.runId,
-          factoryId: goal.factory_id,
+      let prompt = buildSessionPrompt('Plan', goal, knowledge);
+      let outcome: Awaited<ReturnType<typeof runSession>> | null = null;
+      let draft: ReturnType<typeof normalizePlanSubmission> | null = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        outcome = await runSession(db, deps, {
           goalId,
-          kind: 'error',
-          message: `planner session failed: ${outcome.error}`,
+          taskId: null,
+          role: 'planner',
+          factoryId: goal.factory_id ?? '',
+          trigger: attempt === 0 ? 'start' : 'resume_answer',
+          prompt,
+          cwd: repoCwd(db, goal.repo_id, deps),
+          sessionId: (getGoal(db, goalId)?.master_session_id ?? goal.master_session_id) ?? undefined,
         });
-        const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate', { reason: '계획 세션이 실패했습니다. run 내용을 확인하고 재시도하거나 취소하세요.' });
-        return { goalId, status: 'waiting_human', prBranch };
-      }
-      const call = outcome.toolCalls.find((c) => c.name === 'submit_plan');
-      if (!call) {
-        insertEvent(db, {
-          actorType: 'daemon',
-          runId: outcome.runId,
-          factoryId: goal.factory_id,
-          goalId,
-          kind: 'error',
-          message: 'planner finished without submit_plan',
-        });
-        const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate', { reason: '플래너가 submit_plan 없이 끝났습니다. run 내용을 확인하고, 답변하면 계획부터 다시 시작합니다.' });
-        return { goalId, status: 'waiting_human', prBranch };
-      }
-      const draft = normalizePlanSubmission(call.input as PlanSubmissionDraft);
-      const errors = validatePlanSubmission(draft);
-      if (errors.length > 0) {
+        if (outcome.sessionId) {
+          db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(outcome.sessionId, goalId);
+        }
+        if (outcome.concurrencyBlocked) {
+          return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+        }
+        if (!outcome.accountOk) {
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'account_mismatch');
+          return { goalId, status: getGoal(db, goalId)?.status ?? 'failed', prBranch };
+        }
+        if (outcome.limited) {
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'limit');
+          return { goalId, status: 'limited', prBranch };
+        }
+        if (outcome.error) {
+          insertEvent(db, {
+            actorType: 'daemon',
+            runId: outcome.runId,
+            factoryId: goal.factory_id,
+            goalId,
+            kind: 'error',
+            message: `planner session failed: ${outcome.error}`,
+          });
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'escalate', { reason: '계획 세션이 실패했습니다. 다시 시작하면 계획부터 다시 세웁니다.' });
+          return { goalId, status: 'waiting_human', prBranch };
+        }
+        const call = outcome.toolCalls.find((c) => c.name === 'submit_plan');
+        if (!call) {
+          insertEvent(db, {
+            actorType: 'daemon',
+            runId: outcome.runId,
+            factoryId: goal.factory_id,
+            goalId,
+            kind: 'error',
+            message: 'planner finished without submit_plan',
+          });
+          prompt =
+            'You finished without calling submit_plan. Call submit_plan now with the full plan. Every contract field is required: spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics.';
+          continue;
+        }
+        draft = normalizePlanSubmission(call.input as PlanSubmissionDraft);
+        const errors = validatePlanSubmission(draft);
+        if (errors.length === 0) break;
         insertEvent(db, {
           actorType: 'daemon',
           runId: outcome.runId,
@@ -170,6 +174,13 @@ export async function runGoalStep(
           kind: 'error',
           message: `plan validation failed: ${errors.join('; ')}`,
         });
+        draft = null;
+        prompt =
+          'Your submitted plan failed validation:\n' +
+          errors.map((e) => '- ' + e).join('\n') +
+          '\nFix every item and call submit_plan again with the complete corrected plan.';
+      }
+      if (!draft || !outcome) {
         const current = getGoal(db, goalId);
         if (current) setGoalStatus(db, current, 'escalate');
         return { goalId, status: 'waiting_human', prBranch };
