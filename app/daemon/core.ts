@@ -252,6 +252,28 @@ export function waitingHumanPrompt(db: DatabaseSync, goalId: number): string {
     lines.push('작업이 멈췄습니다.', message);
   } else {
     lines.push('작업이 멈춰서 사람 확인이 필요합니다.');
+    const events = db
+      .prepare(
+        `SELECT kind, message FROM events WHERE goal_id = ? ORDER BY id DESC LIMIT 3`,
+      )
+      .all(goalId) as Array<{ kind: string; message: string }>;
+    if (events.length > 0) {
+      lines.push('', '최근 기록:');
+      for (const event of events.reverse()) lines.push(`- ${event.message}`);
+    }
+    const run = db
+      .prepare(
+        `SELECT id, role, result_subtype FROM runs WHERE goal_id = ? ORDER BY id DESC LIMIT 1`,
+      )
+      .get(goalId) as { id: number; role: string; result_subtype: string | null } | undefined;
+    if (run) lines.push(`마지막 run: ${run.id} (${run.role}${run.result_subtype ? ', ' + run.result_subtype : ''})`);
+    const tasks = db
+      .prepare(`SELECT key, title, status FROM tasks WHERE goal_id = ? ORDER BY id`)
+      .all(goalId) as Array<{ key: string; title: string; status: string }>;
+    if (tasks.length > 0) {
+      lines.push('', '작업 상태:');
+      for (const task of tasks) lines.push(`- ${task.key} ${task.title}: ${task.status}`);
+    }
   }
   lines.push(
     '',
