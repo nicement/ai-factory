@@ -5,6 +5,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db.ts';
 import { validateSettingValue, SETTING_REGISTRY } from '../shared/settings.ts';
 import { matchStoredProfile, MODEL_PROFILE_DEFAULTS } from '../daemon/models.ts';
+import { ensureModuleBoundary } from '../daemon/git.ts';
 import { newOperatorToken, setOperatorToken, OPERATOR_TOKEN_VALID_DAYS } from './auth.ts';
 import type { ApiResult } from './helpers.ts';
 import { ok, fail, asRecord, reqString, optInt, humanEvent, daysUntilExpiry } from './helpers.ts';
@@ -204,8 +205,8 @@ export function createRepo(
       }
       const reposRoot = path.resolve(deps.reposRoot ?? path.join(process.cwd(), 'data', 'repos'));
       localPath = path.join(reposRoot, name.replace('/', '-'));
+      ensureModuleBoundary(reposRoot);
       if (!fs.existsSync(path.join(localPath, '.git'))) {
-        fs.mkdirSync(reposRoot, { recursive: true });
         if (mode === 'create') {
           try {
             execute(['gh', 'repo', 'create', name, `--${visibility}`, '--add-readme']);

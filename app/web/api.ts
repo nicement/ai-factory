@@ -38,7 +38,6 @@ export function getAttention(db: DatabaseSync): {
       `SELECT MIN(created_at) AS t FROM (
          SELECT created_at FROM human_requests WHERE status = 'open'
          UNION ALL SELECT created_at FROM blocks WHERE status = 'open'
-         UNION ALL SELECT created_at FROM knowledge WHERE status = 'proposed'
        )`,
     )
     .get() as { t: string | null };
@@ -47,8 +46,7 @@ export function getAttention(db: DatabaseSync): {
     (byKind['question'] ?? 0) +
     blockRow.c +
     (byKind['merge_ready'] ?? 0) +
-    (byKind['account_mismatch'] ?? 0) +
-    knowledgeRow.c;
+    (byKind['account_mismatch'] ?? 0);
   return {
     total,
     plan_approval: byKind['plan_approval'] ?? 0,
@@ -239,34 +237,6 @@ export function listInbox(
         plan_id: null,
         block_id: row.id,
         status: 'open',
-      });
-    }
-  }
-  if (!kind || kind === 'knowledge') {
-    const rows = db
-      .prepare(
-        `SELECT id, title, body, source_goal_id, created_at FROM knowledge
-          WHERE status = 'proposed' ORDER BY created_at ASC`,
-      )
-      .all() as Array<{
-      id: number;
-      title: string;
-      body: string;
-      source_goal_id: number | null;
-      created_at: string;
-    }>;
-    for (const row of rows) {
-      items.push({
-        source: 'knowledge',
-        id: row.id,
-        kind: 'knowledge',
-        goal_id: row.source_goal_id,
-        title: row.title,
-        prompt: row.body,
-        created_at: row.created_at,
-        plan_id: null,
-        block_id: null,
-        status: 'proposed',
       });
     }
   }

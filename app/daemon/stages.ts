@@ -15,7 +15,7 @@ import {
   normalizeReviewSubmission,
 } from './tools.ts';
 import type { PlanSubmissionDraft } from './tools.ts';
-import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand } from './git.ts';
+import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand, ensureModuleBoundary } from './git.ts';
 import {
   recordAssumption,
   resolveBlock,
@@ -395,6 +395,7 @@ export async function runGoalStep(
       const reviewCwd = implTask
         ? path.join(deps.workRoot, implTask.worktree_path)
         : repoCwd(db, goal.repo_id, deps);
+      if (implTask) ensureModuleBoundary(deps.workRoot);
       if (implTask?.branch) {
         const siblings = db
           .prepare(
@@ -405,6 +406,7 @@ export async function runGoalStep(
         for (const sibling of siblings) {
           try {
             executeGit(['git', '-C', reviewCwd, 'merge', '--no-ff', '--no-edit', sibling.branch]);
+            executeGit(['git', '-C', reviewCwd, 'merge-base', '--is-ancestor', sibling.branch, 'HEAD']);
             recordGoalMessage(db, {
               goalId,
               author: 'system',
@@ -436,9 +438,26 @@ export async function runGoalStep(
             return { goalId, status: 'waiting_human', prBranch };
           }
         }
-        if (siblings.length > 0) {
+        if (fs.existsSync(path.join(reviewCwd, '.git'))) {
           try {
-            executeGit(buildPushCommand(implTask.branch, 'daemon', reviewCwd));
+            const reviewBranch = implTask.branch;
+            const gitOutput = deps.gitOutput ?? (deps.executeGit ? null : defaultGitOutput);
+            if (gitOutput) {
+              const head = gitOutput(['git', '-C', reviewCwd, 'rev-parse', 'HEAD']).trim();
+              const remoteSha = () =>
+                gitOutput(['git', '-C', reviewCwd, 'ls-remote', 'origin', reviewBranch])
+                  .trim()
+                  .split(/\s+/)[0];
+              if (remoteSha() !== head) {
+                executeGit(buildPushCommand(implTask.branch, 'daemon', reviewCwd));
+              }
+              const remote = remoteSha();
+              if (!head || remote !== head) {
+                throw new Error(`remote ${implTask.branch} is ${remote || 'missing'}, local HEAD is ${head || 'missing'}`);
+              }
+            } else if (siblings.length > 0) {
+              executeGit(buildPushCommand(implTask.branch, 'daemon', reviewCwd));
+            }
           } catch (err) {
             insertEvent(db, {
               actorType: 'daemon',
@@ -451,8 +470,8 @@ export async function runGoalStep(
             if (current) {
               setGoalStatus(db, current, 'escalate', {
                 reason: [
-                  `합친 PR 브랜치 ${implTask.branch}를 원격에 올리지 못했습니다.`,
-                  'PR이 최신 상태가 아니라 리뷰를 돌리지 않고 멈췄습니다.',
+                  `PR 브랜치 ${implTask.branch}를 원격에 올리거나 원격 상태가 로컬과 같은지 확인하지 못했습니다.`,
+                  'PR 파일이 최신 상태인지 보장할 수 없어 리뷰를 돌리지 않고 멈췄습니다.',
                   '결정할 것: 원격 상태를 확인한 뒤 다시 시작할지, 취소할지입니다.',
                 ].join('\n'),
               });
@@ -700,6 +719,7 @@ export async function runTaskStage(
       worktreeRel = impl.worktree_path;
     }
     const worktreeAbs = path.join(deps.workRoot, worktreeRel);
+    ensureModuleBoundary(deps.workRoot);
     const repo = db
       .prepare(`SELECT default_branch, local_path FROM repos WHERE id = ?`)
       .get(goal.repo_id) as { default_branch: string; local_path: string | null };

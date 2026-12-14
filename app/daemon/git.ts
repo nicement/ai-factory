@@ -1,3 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+export function ensureModuleBoundary(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true });
+  const marker = path.join(dir, 'package.json');
+  if (!fs.existsSync(marker)) {
+    fs.writeFileSync(marker, '{\n  "private": true\n}\n', { mode: 0o600 });
+  }
+}
+
 export function slugify(text: string): string {
   return text
     .toLowerCase()

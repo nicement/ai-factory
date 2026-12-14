@@ -300,7 +300,7 @@ test('목표 등록에 제목이 없으면 400, 없는 레포면 400', async () 
   }
 });
 
-test('개입함은 계획 승인·질문·막힘·knowledge를 합치고 주의 개수를 센다', async () => {
+test('개입함은 계획 승인·질문·막힘만 합치고 knowledge는 주의 개수에서 제외한다', async () => {
   const t = await makeServer();
   try {
     const { planId } = seedPlanReviewGoal(t.db);
@@ -336,16 +336,16 @@ test('개입함은 계획 승인·질문·막힘·knowledge를 합치고 주의 
     assert.equal(attentionData.question, 1);
     assert.equal(attentionData.block, 1);
     assert.equal(attentionData.knowledge, 1);
-    assert.equal(attentionData.total, 4);
+    assert.equal(attentionData.total, 3);
     assert.ok(attentionData.oldest_open_at);
     const inbox = await get(t, '/api/inbox');
     const inboxData = inbox.data as {
       items: Array<{ kind: string; source: string }>;
       total: number;
     };
-    assert.equal(inboxData.total, 4);
+    assert.equal(inboxData.total, 3);
     const kinds = inboxData.items.map((i) => i.kind).sort();
-    assert.deepEqual(kinds, ['block', 'knowledge', 'plan_approval', 'question']);
+    assert.deepEqual(kinds, ['block', 'plan_approval', 'question']);
     const filtered = await get(t, '/api/inbox?kind=question');
     const filteredData = filtered.data as { items: Array<{ kind: string }> };
     assert.equal(filteredData.items.length, 1);

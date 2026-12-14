@@ -8,6 +8,7 @@ import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { runLoop } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import { answerRequest } from '../app/web/plans.ts';
+import { ensureModuleBoundary } from '../app/daemon/git.ts';
 import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
 
 const GIT_ENV = {
@@ -256,6 +257,53 @@ test('작업 브랜치 merge가 충돌하면 리뷰 없이 사람 대기로 멈�
     );
     const originFiles = git(scenario.origin, 'ls-tree', '--name-only', 'factory/f1/g3-core');
     assert.doesNotMatch(originFiles, /game\.js/);
+  } finally {
+    cleanup(scenario);
+  }
+});
+
+test('worktree 경계 파일이 ai-factory의 type module 상속을 끊는다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-module-boundary-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}\n');
+    const workRoot = path.join(dir, 'data', 'worktrees');
+    ensureModuleBoundary(workRoot);
+    const nested = path.join(workRoot, 'worktrees', 'f1-g3-t3');
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(nested, 'core.js'), 'module.exports = { value: 42 };\n');
+    fs.writeFileSync(
+      path.join(nested, 'check.js'),
+      "const core = require('./core.js'); if (core.value !== 42) process.exit(1);\n",
+    );
+    execFileSync(process.execPath, [path.join(nested, 'check.js')], { stdio: 'pipe' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('원격 PR 브랜치가 갈라져 있으면 리뷰 없이 사람 대기로 멈춘다', async () => {
+  const scenario = makeScenario({ reviewVerdicts: ['pass'] });
+  try {
+    const other = path.join(scenario.dir, 'other');
+    execFileSync('git', ['clone', '-q', scenario.origin, other]);
+    git(other, 'checkout', '-q', 'factory/f1/g3-core');
+    fs.writeFileSync(path.join(other, 'divergent.txt'), 'remote only\n');
+    git(other, 'add', '.');
+    git(other, 'commit', '-q', '-m', 'divergent');
+    git(other, 'push', '-q', 'origin', 'factory/f1/g3-core');
+    answerRequest(scenario.db, scenario.requestId, { answer: '다시 시작' }, 1);
+    await runLoop(scenario.db, scenario.deps);
+    const goal = scenario.db
+      .prepare(`SELECT status FROM goals WHERE id = 3`)
+      .get() as { status: string };
+    assert.equal(goal.status, 'waiting_human');
+    assert.equal(scenario.reviewCalls(), 0);
+    const request = scenario.db
+      .prepare(
+        `SELECT prompt FROM human_requests WHERE goal_id = 3 AND status = 'open' ORDER BY id DESC LIMIT 1`,
+      )
+      .get() as { prompt: string };
+    assert.match(request.prompt, /원격 상태가 로컬과 같은지 확인하지 못했습니다/);
   } finally {
     cleanup(scenario);
   }

@@ -342,10 +342,20 @@ export async function runSession(
         const repo = db
           .prepare(`SELECT repo_id FROM goals WHERE id = ?`)
           .get(input.goalId) as { repo_id: number } | undefined;
-        db.prepare(
-          `INSERT INTO knowledge (scope, repo_id, title, body, status, proposed_run_id, source_goal_id)
-           VALUES (?, ?, ?, ?, 'proposed', ?, ?)`,
-        ).run(scope, scope === 'repo' ? (repo?.repo_id ?? null) : null, title, body, runId, input.goalId);
+        const repoId = scope === 'repo' ? (repo?.repo_id ?? null) : null;
+        const duplicate = db
+          .prepare(
+            `SELECT id FROM knowledge
+              WHERE scope = ? AND repo_id IS ? AND title = ? AND status IN ('proposed', 'approved')
+              LIMIT 1`,
+          )
+          .get(scope, repoId, title) as { id: number } | undefined;
+        if (!duplicate) {
+          db.prepare(
+            `INSERT INTO knowledge (scope, repo_id, title, body, status, proposed_run_id, source_goal_id)
+             VALUES (?, ?, ?, ?, 'proposed', ?, ?)`,
+          ).run(scope, repoId, title, body, runId, input.goalId);
+        }
       }
     }
   }

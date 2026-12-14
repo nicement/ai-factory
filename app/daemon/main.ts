@@ -69,6 +69,10 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
   db.prepare(
     `UPDATE decisions SET status = 'active' WHERE source = 'assumption' AND status = 'pending_review'`,
   ).run();
+  db.prepare(
+    `DELETE FROM repos WHERE name LIKE '%/ai-factory'
+      AND NOT EXISTS (SELECT 1 FROM goals WHERE goals.repo_id = repos.id)`,
+  ).run();
   await resumeInterrupted(db, deps);
   await probeLimitedGoals(db, deps);
   ensureFactories(db, deps.expectedAccount.claudeAccountId);

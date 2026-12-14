@@ -398,7 +398,7 @@ function planHtml(p) {
     '</section>';
 }
 function inboxHtml(data, kind) {
-  const kindLabels = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: 'merge 준비', account_mismatch: '계정', knowledge: 'knowledge' };
+  const kindLabels = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: 'merge 준비', account_mismatch: '계정' };
   const tabs = [['', '전체'], ...Object.entries(kindLabels)];
   const tabHtml = tabs.map(([k, label]) =>
     '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '">' + label + '</button>').join(' ');
@@ -406,7 +406,7 @@ function inboxHtml(data, kind) {
     const isNew = !seenInboxIds.has(item.source + ':' + item.id);
     const link = item.plan_id ? ' <a class="btn" href="#/plans/' + item.plan_id + '">검토</a>' : '';
     const goalLink = item.goal_id ? ' <a href="#/goals/' + item.goal_id + '">목표</a>' : '';
-    const batchable = (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block' || item.source === 'knowledge';
+    const batchable = (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block';
     const batchBox = batchable ? '<input type="checkbox" aria-label="묶음 처리 선택" data-batch-source="' + item.source + '" data-batch-id="' + item.id + '" data-batch-kind="' + item.kind + '"> ' : '';
     let action = '';
     if (item.source === 'request' && item.kind === 'question') {
@@ -421,8 +421,6 @@ function inboxHtml(data, kind) {
       action = ' <input data-answer-for="' + item.id + '" aria-label="막힘 해결 방법" placeholder="해결 방법"> <button data-block="' + item.id + '">해결</button>';
     } else if (item.source === 'assumption') {
       action = ' <button class="primary" data-override="' + item.id + '" data-verdict="accepted">받아들이기</button> <button data-override="' + item.id + '" data-verdict="rejected" class="danger">거부</button>';
-    } else if (item.source === 'knowledge') {
-      action = ' <button data-knowledge="' + item.id + '" data-kact="approve">승인</button> <button data-knowledge="' + item.id + '" data-kact="retire">폐기</button>';
     }
     return '<div class="inbox-card ' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '">' +
       '<div class="inbox-head">' + batchBox + '<span class="kind">' + esc(kindLabels[item.kind] || item.kind) + '</span> ' +
@@ -433,10 +431,10 @@ function inboxHtml(data, kind) {
   for (const item of data.items) seenInboxIds.add(item.source + ':' + item.id);
   const emptyRow = data.items.length ? '' : '<p class="muted">처리할 요청이 없습니다.</p>';
   return '<section><h1>개입함 (' + esc(data.total) + ')</h1>' +
-    '<p class="muted">질문에 답하면 데몬이 다시 시작합니다 · 막힘은 10분마다 묶어서 처리합니다 · 승인된 knowledge는 이후 프롬프트에 들어갑니다 · 계획 승인은 묶음 처리가 아니라 여기서 직접 검토합니다</p>' +
+    '<p class="muted">질문에 답하면 데몬이 다시 시작합니다 · 막힘은 10분마다 묶어서 처리합니다 · knowledge 제안은 규칙 화면에서 검토합니다 · 계획 승인은 묶음 처리가 아니라 여기서 직접 검토합니다</p>' +
     '<p class="muted">30분 지나면 주황, 2시간 지나면 빨강으로 표시합니다</p>' +
     '<div class="tabs">' + tabHtml + '</div>' +
-    (data.items.some(item => (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block' || item.source === 'knowledge')
+    (data.items.some(item => (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block')
       ? '<div><input id="batch-answer" aria-label="묶음 처리 답변" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted" aria-live="polite"></span></div>'
       : '') +
     rows + emptyRow + '</section>';

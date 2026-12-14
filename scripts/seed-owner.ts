@@ -48,7 +48,7 @@ if (!account) {
 const db = openDatabase(resolveDbPath(process.env));
 try {
   applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
-  const repoName = process.env['FACTORY_REPO_NAME'] ?? repoNameFromGit();
+  const repoName = process.env['FACTORY_REPO_NAME'] ?? null;
   const result = ensureOwnerSetup(db, account, repoName);
   console.log(
     `owner setup done: account=${account.email} account_id=${result.accountId} repo=${repoName ?? 'none'} repo_id=${result.repoId ?? 'none'}`,
