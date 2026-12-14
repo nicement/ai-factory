@@ -92,6 +92,10 @@ export function defaultExecuteGit(argv: string[]): void {
   execFileSync(argv[0], argv.slice(1), { stdio: 'pipe' });
 }
 
+export function defaultGitOutput(argv: string[]): string {
+  return execFileSync(argv[0], argv.slice(1), { encoding: 'utf-8' });
+}
+
 export function scrubbedVerifyEnv(
   env: Record<string, string | undefined> = process.env,
 ): Record<string, string | undefined> {

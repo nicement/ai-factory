@@ -50,6 +50,7 @@ function setup(viewJson: string): {
   dir: string;
   deps: LoopDeps;
   gitCalls: string[][];
+  viewCalls: Array<[string, string | undefined]>;
 } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-merge-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
@@ -67,25 +68,30 @@ function setup(viewJson: string): {
     `INSERT INTO artifacts (goal_id, kind, ref, note) VALUES (1, 'pr', 'pr:factory/f1/g1-readme-line', 't')`,
   ).run();
   const gitCalls: string[][] = [];
+  const viewCalls: Array<[string, string | undefined]> = [];
   const sdk: SdkQueryFactory = { query: () => fakeHandle() };
   const deps: LoopDeps = {
     sdk,
     repoRoot: dir,
     workRoot: dir,
     expectedAccount: { email: 'owner@example.com', orgName: 'Owner Org', claudeAccountId: 1 },
-    viewPr: () => viewJson,
+    viewPr: (target, repo) => {
+      viewCalls.push([target, repo]);
+      return viewJson;
+    },
     executeGit: (argv) => {
       gitCalls.push(argv);
     },
   };
-  return { db, dir, deps, gitCalls };
+  return { db, dir, deps, gitCalls, viewCalls };
 }
 
 test('merge 감지: MERGED면 done이 되고 worktree 제거와 회고 run이 돈다', async () => {
-  const { db, dir, deps, gitCalls } = setup('{"state":"MERGED","mergedAt":"2026-12-10T05:00:00Z"}');
+  const { db, dir, deps, gitCalls, viewCalls } = setup('{"state":"MERGED","mergedAt":"2026-12-10T05:00:00Z"}');
   try {
     const summary = await checkMergeReadyGoals(db, deps);
     assert.deepEqual(summary, { checked: 1, merged: 1, closed: 0, open: 0, unknown: 0 });
+    assert.deepEqual(viewCalls, [['factory/f1/g1-readme-line', 'practice/repo']]);
     assert.equal(getGoal(db, 1)?.status, 'done');
     const finished = db.prepare(`SELECT finished_at FROM goals WHERE id = 1`).get() as {
       finished_at: string | null;

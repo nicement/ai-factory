@@ -14,7 +14,7 @@ import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
 import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand } from './git.ts';
 import { detectLimitSignal, canStartRun, canAutoResume, probeDelayMs, MAX_AUTO_RESUME_PROBES } from './limits.ts';
 import { storeRunMessage, markRunHot, mergeToolResultFile } from './run_messages.ts';
-import { parsePrView, defaultViewPr } from './merge.ts';
+import { parsePrView, defaultViewPr, prTargetFromArtifactRef } from './merge.ts';
 import {
   recordAssumption,
   resolveBlock,
@@ -237,7 +237,7 @@ export async function checkMergeReadyGoals(
         `SELECT ref FROM artifacts WHERE goal_id = ? AND kind = 'pr' ORDER BY id DESC LIMIT 1`,
       )
       .get(goal.id) as { ref: string } | undefined;
-    const branch = artifact ? artifact.ref.replace(/^pr:/, '') : '';
+    const branch = artifact ? (prTargetFromArtifactRef(artifact.ref) ?? '') : '';
     if (!branch) {
       summary.unknown += 1;
       continue;
@@ -253,9 +253,12 @@ export async function checkMergeReadyGoals(
       summary.unknown += 1;
       continue;
     }
+    const prRepo = db
+      .prepare(`SELECT name FROM repos WHERE id = ?`)
+      .get(goal.repo_id) as { name: string } | undefined;
     let view;
     try {
-      view = parsePrView(viewPr(branch));
+      view = parsePrView(viewPr(branch, prRepo?.name));
     } catch {
       summary.unknown += 1;
       continue;

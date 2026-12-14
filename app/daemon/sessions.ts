@@ -248,10 +248,11 @@ export interface LoopDeps {
   repoRoot: string;
   workRoot: string;
   transcriptsDir?: string;
-  viewPr?: (branch: string) => string;
+  viewPr?: (target: string, repo?: string) => string;
   expectedAccount: { email: string; orgName: string; claudeAccountId: number };
   approvePlan?: (goalId: number, planId: number) => boolean;
   executeGit?: (argv: string[]) => void;
+  gitOutput?: (argv: string[]) => string;
   verify?: (cmd: string, cwd: string) => boolean;
   knownSecrets?: ReadonlyArray<{ name: string; value: string }>;
 }

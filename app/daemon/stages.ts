@@ -38,6 +38,7 @@ import {
   rejectPlan,
   buildSessionPrompt,
   defaultExecuteGit,
+  defaultGitOutput,
   defaultVerify,
   dispatchQueuedGoals,
   applyPendingControls,
@@ -545,6 +546,48 @@ export async function runTaskStage(
     } catch {
       headOk = false;
     }
+    if (verified && headOk && kind !== 'verify') {
+      const gitOutput = deps.gitOutput ?? defaultGitOutput;
+      let uncommitted = '';
+      let ahead = -1;
+      try {
+        uncommitted = gitOutput(['git', '-C', worktreeAbs, 'status', '--porcelain']).trim();
+        ahead = Number(
+          gitOutput([
+            'git',
+            '-C',
+            worktreeAbs,
+            'rev-list',
+            '--count',
+            `origin/${repo.default_branch}..HEAD`,
+          ]).trim(),
+        );
+      } catch {
+        uncommitted = '';
+        ahead = -1;
+      }
+      if (uncommitted || ahead === 0) {
+        const reason = uncommitted
+          ? '구현 세션이 커밋하지 않은 변경을 남겼습니다. 개입함에서 다시 시작하면 같은 worktree에서 커밋부터 마무리합니다.'
+          : '구현 브랜치에 기본 브랜치보다 앞선 커밋이 없습니다. 개입함에서 다시 시작하면 구현부터 다시 확인합니다.';
+        insertEvent(db, {
+          actorType: 'daemon',
+          factoryId: goal.factory_id,
+          goalId: goal.id,
+          taskId: task.id,
+          kind: 'error',
+          message: uncommitted
+            ? `uncommitted changes left in worktree: ${uncommitted.split('\n').slice(0, 5).join('; ')}`
+            : `no commits ahead of origin/${repo.default_branch} on ${branch}`,
+        });
+        withTransaction(db, () => {
+          db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+          const current = getGoal(db, goal.id);
+          if (current) setGoalStatus(db, current, 'escalate', { reason });
+        });
+        return { ok: false };
+      }
+    }
     if (verified && headOk) {
       db.prepare(`UPDATE tasks SET status = 'done', finished_at = datetime('now') WHERE id = ?`).run(
         task.id,
@@ -591,9 +634,16 @@ export function buildPrPayload(
   const pushCommand = buildPushCommand(branch, 'daemon', repo.local_path ?? deps.repoRoot);
   const prCommand = buildPrCreateCommand(title, body, repo.default_branch, 'daemon', repo.name, branch);
   const executeGit = deps.executeGit ?? defaultExecuteGit;
+  let prRef = `pr:${branch}`;
   try {
     executeGit(pushCommand);
-    executeGit(prCommand);
+    if (deps.gitOutput || !deps.executeGit) {
+      const output = (deps.gitOutput ?? defaultGitOutput)(prCommand);
+      const url = output.trim().split('\n').find((line) => /^https?:\/\//.test(line.trim()));
+      if (url) prRef = url.trim();
+    } else {
+      executeGit(prCommand);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'push or pr create failed';
     insertEvent(db, {
@@ -612,7 +662,7 @@ export function buildPrPayload(
     ).run(goal.id, branch, title);
     db.prepare(`INSERT INTO artifacts (goal_id, kind, ref, note) VALUES (?, 'pr', ?, ?)`).run(
       goal.id,
-      `pr:${branch}`,
+      prRef,
       title,
     );
     insertEvent(db, {
@@ -628,7 +678,7 @@ export function buildPrPayload(
       goalId: goal.id,
       kind: 'pr',
       message: prCommand.join(' '),
-      data: { title, body, base: repo.default_branch },
+      data: { title, body, base: repo.default_branch, url: /^https?:\/\//.test(prRef) ? prRef : null },
     });
   });
   return { ok: true, branch, title, body, pushCommand, prCommand };

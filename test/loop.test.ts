@@ -175,6 +175,13 @@ function makeDeps(
     expectedAccount: { email: 'owner@example.com', orgName: 'Owner Org', claudeAccountId: 1 },
     approvePlan,
     executeGit: makeRecordingExecuteGit(ghCalls),
+    gitOutput: (argv: string[]) => {
+      if (argv[0] === 'gh') {
+        ghCalls.push(argv);
+        return 'https://github.com/practice/repo/pull/1\n';
+      }
+      return execFileSync(argv[0], argv.slice(1), { encoding: 'utf-8', env: GIT_ENV });
+    },
   };
 }
 
@@ -208,7 +215,7 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
     const pr = db
       .prepare(`SELECT ref, note FROM artifacts WHERE goal_id = 1 AND kind = 'pr'`)
       .get() as { ref: string; note: string };
-    assert.equal(pr.ref, 'pr:factory/f1/g1-readme-line');
+    assert.equal(pr.ref, 'https://github.com/practice/repo/pull/1');
     assert.equal(pr.note, 'README 한 줄 수정');
     const prEvent = db
       .prepare(`SELECT message, data FROM events WHERE goal_id = 1 AND kind = 'pr'`)
@@ -565,6 +572,41 @@ test('리뷰 changes면 수정 태스크가 같은 worktree에서 돌고 브랜�
     ]).toString();
     assert.equal((originLog.match(/README 한 줄 수정/g) ?? []).length, 2);
     assert.equal(ghCalls.length, 1);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('구현 세션이 커밋하지 않으면 PR을 만들지 않고 사람 대기가 된다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyPendingMigrations(db, 6);
+    seedDb(db);
+    const { repoRoot, workRoot } = makePracticeRepo(dir);
+    const base = makeFakeSdk();
+    const sdk: SdkQueryFactory = {
+      query(request) {
+        if (request.prompt.startsWith('implement task')) {
+          fs.appendFileSync(path.join(request.cwd ?? '', 'README.md'), '한 줄 추가: 커밋 안 함.\n');
+          return fakeHandle([
+            { type: 'system', subtype: 'init', session_id: 'fake-impl-nocommit' },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.02, session_id: 'fake-impl-nocommit' },
+          ]);
+        }
+        return base.query(request);
+      },
+    };
+    const ghCalls: string[][] = [];
+    const deps = makeDeps(repoRoot, workRoot, sdk, () => true, ghCalls);
+    await runLoop(db, deps);
+    assert.equal(goalStatus(db), 'waiting_human');
+    assert.equal(ghCalls.length, 0);
+    const request = db
+      .prepare(`SELECT prompt FROM human_requests WHERE goal_id = 1 AND status = 'open' ORDER BY id DESC LIMIT 1`)
+      .get() as { prompt: string } | undefined;
+    assert.match(request?.prompt ?? '', /커밋하지 않은 변경/);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

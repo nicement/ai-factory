@@ -27,8 +27,8 @@ export function parsePrView(text: string): PrView {
   return { state: 'unknown', mergedAt: null };
 }
 
-export function defaultViewPr(branch: string): string {
-  const argv = buildPrViewCommand(branch);
+export function defaultViewPr(target: string, repo?: string): string {
+  const argv = buildPrViewCommand(target, repo);
   return execFileSync(argv[0], argv.slice(1), { encoding: 'utf-8' });
 }
 
@@ -36,4 +36,9 @@ export function prBranchFromArtifactRef(ref: string): string | null {
   if (!ref.startsWith('pr:')) return null;
   const branch = ref.slice(3);
   return branch.length > 0 ? branch : null;
+}
+
+export function prTargetFromArtifactRef(ref: string): string | null {
+  if (/^https?:\/\//.test(ref)) return ref;
+  return prBranchFromArtifactRef(ref);
 }

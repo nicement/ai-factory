@@ -8,6 +8,7 @@ import {
   buildWorktreeAddCommand,
   buildPushCommand,
   buildPrCreateCommand,
+  buildPrViewCommand,
 } from '../app/daemon/git.ts';
 
 test('브랜치와 worktree 이름 규칙', () => {
@@ -51,4 +52,19 @@ test('push와 PR 생성은 데몬만 실행한다. 세션이 부르면 예외', 
     ['gh', 'pr', 'create', '-R', 'owner/repo', '--base', 'main', '--head', 'factory/f1/g1-x', '--title', 't', '--body', 'b'],
   );
   assert.throws(() => buildPrCreateCommand('t', 'b', 'main', 'session'), /daemon-only/);
+});
+
+test('PR 조회는 대상 레포를 지정한다', () => {
+  assert.deepEqual(buildPrViewCommand('factory/f1/g1-x', 'owner/repo'), [
+    'gh',
+    'pr',
+    'view',
+    '-R',
+    'owner/repo',
+    '--json',
+    'state,mergedAt,url',
+    '--',
+    'factory/f1/g1-x',
+  ]);
+  assert.throws(() => buildPrViewCommand('-x', 'owner/repo'), /must not start with -/);
 });

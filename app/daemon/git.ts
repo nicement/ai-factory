@@ -61,9 +61,10 @@ export function buildPrCreateCommand(
     : ['gh', 'pr', 'create', '--base', baseBranch, ...head, '--title', title, '--body', body];
 }
 
-export function buildPrViewCommand(prUrl: string): string[] {
-  if (prUrl.startsWith('-')) {
+export function buildPrViewCommand(target: string, repo?: string): string[] {
+  if (target.startsWith('-')) {
     throw new Error('pr view target must not start with -');
   }
-  return ['gh', 'pr', 'view', '--', prUrl, '--json', 'state,mergedAt'];
+  const repoArgs = repo ? ['-R', repo] : [];
+  return ['gh', 'pr', 'view', ...repoArgs, '--json', 'state,mergedAt,url', '--', target];
 }
