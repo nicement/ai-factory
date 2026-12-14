@@ -375,7 +375,8 @@ function planHtml(p) {
     '</section>';
 }
 function inboxHtml(data, kind) {
-  const tabs = [['', '전체'], ['plan_approval', '계획 승인'], ['question', '질문'], ['block', '막힘'], ['merge_ready', 'merge 준비'], ['account_mismatch', '계정'], ['knowledge', 'knowledge'], ['assumption', '가정 검토']];
+  const kindLabels = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: 'merge 준비', account_mismatch: '계정', knowledge: 'knowledge', assumption: '가정 검토' };
+  const tabs = [['', '전체'], ...Object.entries(kindLabels)];
   const tabHtml = tabs.map(([k, label]) =>
     '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '">' + label + '</button>').join(' ');
   const rows = data.items.map(item => {
@@ -401,7 +402,7 @@ function inboxHtml(data, kind) {
       action = ' <button data-knowledge="' + item.id + '" data-kact="approve">승인</button> <button data-knowledge="' + item.id + '" data-kact="retire">폐기</button>';
     }
     return '<div class="inbox-card ' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '">' +
-      '<div class="inbox-head">' + batchBox + '<span class="kind">' + esc(item.kind) + '</span> ' +
+      '<div class="inbox-head">' + batchBox + '<span class="kind">' + esc(kindLabels[item.kind] || item.kind) + '</span> ' +
       '<b>' + esc(item.title) + '</b> <span class="muted">' + shortTs(item.created_at) + ' (' + ageMinutes(item.created_at) + '분 전)</span></div>' +
       '<div class="inbox-prompt">' + esc(item.prompt) + '</div>' +
       '<div class="inbox-actions">' + link + goalLink + action + '</div></div>';
