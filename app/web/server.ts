@@ -587,9 +587,16 @@ export async function startWeb(options: WebOptions = {}): Promise<http.Server> {
   const server = createWebServer(db, transcriptsDir, { dbPath, attachmentsDir, backupsDir });
   const port = resolveWebPort(options);
   const host = options.host ?? DEFAULT_WEB_HOST;
+  const reusePort = process.platform === 'linux' && process.env['FACTORY_WEB_REUSE_PORT'] !== '0';
   await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen({ port, host, reusePort: true }, () => resolve());
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      if (reusePort && (err.code === 'ENOTSUP' || err.code === 'EINVAL')) {
+        server.listen({ port, host }, () => resolve());
+        return;
+      }
+      reject(err);
+    });
+    server.listen({ port, host, reusePort }, () => resolve());
   });
   console.log(`factory-web ready: db=${dbPath} schema=${version} http://${host}:${port}`);
   const shutdown = (): void => {

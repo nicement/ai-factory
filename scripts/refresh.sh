@@ -240,7 +240,7 @@ else
     ok_msg "Dashboard swapped with no downtime (PID $OLD_WEB_PIDS -> $NEW_WEB_PID)"
   else
     say 'New dashboard could not bind alongside the old one. Falling back to a fast swap.'
-    say 'This happens once, when the running dashboard predates reusePort support.'
+    say 'macOS does not support reusePort, so the dashboard swaps with a few seconds of downtime.'
     kill "$NEW_WEB_PID" 2>/dev/null || true
     stop_old_web
     NEW_WEB_PID="$(start_web)"
