@@ -218,6 +218,26 @@ function goalsHtml(goals, query) {
     '<button id="f-apply">필터</button>' +
     '<table><tr><th>제목</th><th>상태</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + emptyRow + '</table></section>';
 }
+function goalControlsHtml(status) {
+  const pause = '<button data-control="pause">일시정지</button> ';
+  const cancel = '<button data-control="cancel" class="danger">취소</button> ';
+  if (status === 'done' || status === 'cancelled') {
+    return '<span class="muted">종료된 목표입니다.</span> ';
+  }
+  if (status === 'paused') {
+    return '<button class="primary" data-control="resume" data-resume-to="queued">재개</button> ' + cancel;
+  }
+  if (status === 'failed' || status === 'waiting_human') {
+    return '<button class="primary" data-control="retry" data-resume-to="queued">재시도</button> ' + cancel;
+  }
+  if (status === 'limited') {
+    return '<span class="muted">사용량 한도 회복을 기다리는 중입니다.</span> ' + cancel;
+  }
+  if (status === 'ready_to_merge') {
+    return '<span class="muted">PR merge는 GitHub에서 하세요.</span> ' + cancel;
+  }
+  return pause + cancel;
+}
 function goalDetailHtml(d) {
   const g = d.goal;
   const planRows = d.plans.map(p =>
@@ -239,8 +259,7 @@ function goalDetailHtml(d) {
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' +
     '<p class="muted">상태 ' + esc(statusLabel(g.status)) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 비용 $' + esc(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
-    '<button data-control="pause">일시정지</button> <button data-control="cancel" class="danger">취소</button> ' +
-    '<button data-control="resume" data-resume-to="queued">재개(queued)</button> ' +
+    goalControlsHtml(g.status) +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     '<section><h2>계획</h2><table><tr><th>버전</th><th>요약</th><th>상태</th><th>승인자</th><th>승인 시각</th><th></th></tr>' + (planRows || '<tr><td colspan="6" class="muted">계획이 없습니다. 데몬이 계획을 만들면 여기에 나타납니다.</td></tr>') + '</table></section>' +
     '<section><h2>작업</h2><table><tr><th>key</th><th>종류</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="6" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
@@ -585,7 +604,7 @@ async function render() {
       app.querySelectorAll('[data-control]').forEach(btn => {
         btn.onclick = async () => {
           const action = btn.getAttribute('data-control');
-          const payload = action === 'resume' ? { resume_to: btn.getAttribute('data-resume-to') } : undefined;
+          const payload = (action === 'resume' || action === 'retry') ? { resume_to: btn.getAttribute('data-resume-to') } : undefined;
           try {
             await api('/api/goals/' + parts[1] + '/controls', { method: 'POST', body: JSON.stringify({ action, payload }) });
             document.getElementById('ctl-msg').textContent = '제어 요청을 기록했습니다. 데몬이 적용합니다.';
