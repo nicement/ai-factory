@@ -161,6 +161,16 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
       `SELECT id, author, body, run_id, answered_at, created_at FROM goal_comments WHERE goal_id = ? ORDER BY id`,
     )
     .all(goalId);
+  let messages: unknown[] = [];
+  try {
+    messages = db
+      .prepare(
+        `SELECT id, author, kind, body, task_id, run_id, created_at FROM goal_messages WHERE goal_id = ? ORDER BY id`,
+      )
+      .all(goalId);
+  } catch {
+    messages = [];
+  }
   const cost = db
     .prepare(
       `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*) AS runs FROM runs WHERE goal_id = ?`,
@@ -175,6 +185,7 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     artifacts,
     requests,
     comments,
+    messages,
     cost_usd: cost.cost_usd,
     run_count: cost.runs,
   });

@@ -30,6 +30,7 @@ import {
 } from './expansion.ts';
 import {
   insertEvent,
+  recordGoalMessage,
   getGoal,
   setGoalStatus,
   spentTodayUsd,
@@ -207,6 +208,13 @@ export async function runGoalStep(
         planId,
         outcome.runId,
       );
+      recordGoalMessage(db, {
+        goalId,
+        author: 'master',
+        kind: 'plan',
+        body: `계획을 제출했습니다. ${draft.summary ?? ''}\n` + (draft.tasks ?? []).map((task) => `- ${task.key} ${task.title}`).join('\n'),
+        runId: outcome.runId,
+      });
       const current = getGoal(db, goalId);
       if (current) setGoalStatus(db, current, 'submit_plan');
       continue;
@@ -239,6 +247,81 @@ export async function runGoalStep(
         const verifiedStage = await runTaskStage(db, deps, goal, 'verify');
         if (!verifiedStage.ok) {
           return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+        }
+        const checked = db
+          .prepare(`SELECT COUNT(*) AS c FROM events WHERE goal_id = ? AND kind = 'master_check'`)
+          .get(goalId) as { c: number };
+        if (checked.c === 0) {
+          const implTask = db
+            .prepare(
+              `SELECT worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+            )
+            .get(goalId) as { worktree_path: string } | undefined;
+          const taskRows = db
+            .prepare(`SELECT key, title, status FROM tasks WHERE goal_id = ? ORDER BY id`)
+            .all(goalId) as Array<{ key: string; title: string; status: string }>;
+          const outcome = await runSession(db, deps, {
+            goalId,
+            taskId: null,
+            role: 'planner',
+            factoryId: goal.factory_id ?? '',
+            trigger: 'resume_answer',
+            prompt: [
+              `You are the master session coordinating goal ${goalId}: ${goal.title}`,
+              goal.body,
+              '',
+              'All implementation tasks are done on the shared goal branch. Tasks:',
+              ...taskRows.map((task) => `- ${task.key} ${task.title}: ${task.status}`),
+              '',
+              'Check the actual branch state in this worktree (git log, git diff against the base branch, file list). Confirm every task result is integrated and the goal is actually met, not just each task in isolation.',
+              'If something is missing or inconsistent, call master_decision with action "retry" and a concrete instruction for a fix task. If the goal is met, call master_decision with action "ask_human" and question "통합 확인 완료" (this means proceed to PR; the owner is not actually asked).',
+              'Do not implement anything yourself.',
+            ].join('\n'),
+            cwd: implTask ? path.join(deps.workRoot, implTask.worktree_path) : repoCwd(db, goal.repo_id, deps),
+            sessionId: goal.master_session_id ?? undefined,
+          });
+          if (outcome.sessionId) {
+            db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(outcome.sessionId, goalId);
+          }
+          const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
+            | { action?: string; instruction?: string; question?: string }
+            | undefined;
+          insertEvent(db, {
+            actorType: 'daemon',
+            runId: outcome.runId,
+            factoryId: goal.factory_id,
+            goalId,
+            kind: 'master_check',
+            message: `integration check: ${decision?.action ?? 'no_decision'}`,
+          });
+          recordGoalMessage(db, {
+            goalId,
+            author: 'master',
+            kind: 'integration_check',
+            body: decision?.action === 'retry'
+              ? `통합 확인에서 부족한 점을 찾았습니다. 수정 작업을 지시합니다: ${decision.instruction ?? ''}`
+              : '통합 확인 완료. 모든 작업 결과가 목표 브랜치에 모였고 목표를 충족합니다. PR로 넘깁니다.',
+            runId: outcome.runId,
+          });
+          if (decision?.action === 'retry' && decision.instruction) {
+            const impl = db
+              .prepare(`SELECT plan_id, contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`)
+              .get(goalId) as { plan_id: number | null; contract: string } | undefined;
+            const baseContract = impl ? parseJson<Record<string, unknown>>(impl.contract) : { ok: false as const };
+            const fixContract = {
+              ...(baseContract.ok ? baseContract.value : {}),
+              spec: decision.instruction,
+              acceptance: 'The master integration instruction is addressed and the verify command passes.',
+            };
+            db.prepare(
+              `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
+               VALUES (?, ?, 'FIXM', 'fix', '마스터 통합 수정', ?, '[]', 'todo')`,
+            ).run(goalId, impl?.plan_id ?? null, JSON.stringify(fixContract));
+            const current = getGoal(db, goalId);
+            if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: goal.fix_rounds + 1 });
+            db.prepare(`UPDATE goals SET fix_rounds = ? WHERE id = ?`).run(goal.fix_rounds + 1, goalId);
+            return { goalId, status: 'fixing', prBranch };
+          }
         }
         const pr = buildPrPayload(db, deps, goal);
         if (!pr.ok) {
@@ -369,6 +452,15 @@ export async function runGoalStep(
       db.prepare(
         `INSERT INTO artifacts (goal_id, run_id, kind, ref, note) VALUES (?, ?, 'review', ?, ?)`,
       ).run(goalId, outcome.runId, `review:${outcome.runId}`, review.verdict ?? '');
+      recordGoalMessage(db, {
+        goalId,
+        author: 'agent',
+        kind: 'review',
+        body: review.verdict === 'pass'
+          ? '리뷰 통과. merge 준비 상태로 넘깁니다.'
+          : '리뷰 수정 요청:\n' + (review.findings ?? []).map((f) => `- ${f.summary ?? ''}`).join('\n'),
+        runId: outcome.runId,
+      });
       if (review.verdict === 'pass') {
         const current = getGoal(db, goalId);
         if (current) setGoalStatus(db, current, 'review_pass');
@@ -497,8 +589,8 @@ export async function runTaskStage(
       task.id,
     );
     const factoryId = goal.factory_id ?? '';
-    let branch = branchName(factoryId, goal.id, task.key);
-    let worktreeRel = worktreePath(factoryId, goal.id, task.id);
+    let branch = branchName(factoryId, goal.id, 'goal');
+    let worktreeRel = worktreePath(factoryId, goal.id, 0);
     if (kind === 'verify' || kind === 'fix') {
       const impl = db
         .prepare(
@@ -644,6 +736,14 @@ export async function runTaskStage(
         task.id,
       );
       task.status = 'done';
+      recordGoalMessage(db, {
+        goalId: goal.id,
+        author: 'agent',
+        kind: 'task_done',
+        body: `작업 ${task.key} ${task.title} 완료. 검증 통과.`,
+        taskId: task.id,
+        runId: outcome.runId,
+      });
       continue;
     }
     withTransaction(db, () => {

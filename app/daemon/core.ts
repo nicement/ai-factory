@@ -29,7 +29,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 7;
+export const LATEST_SCHEMA_VERSION = 8;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 export const MAX_GOAL_STEPS = 12;
@@ -190,6 +190,26 @@ export function buildSessionPrompt(
   }
   if (knowledge) lines.push('', knowledge);
   return lines.join('\n');
+}
+
+export function recordGoalMessage(
+  db: DatabaseSync,
+  input: {
+    goalId: number;
+    author: 'human' | 'master' | 'agent' | 'system';
+    kind?: string;
+    body: string;
+    taskId?: number | null;
+    runId?: number | null;
+  },
+): void {
+  try {
+    db.prepare(
+      `INSERT INTO goal_messages (goal_id, author, kind, body, task_id, run_id) VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(input.goalId, input.author, input.kind ?? 'message', input.body, input.taskId ?? null, input.runId ?? null);
+  } catch {
+    return;
+  }
 }
 
 export function insertEvent(

@@ -339,6 +339,16 @@ function goalDetailHtml(d) {
     '<section><h2>첨부</h2><div id="attachments"></div>' +
     '<input type="file" id="att-file" aria-label="첨부 파일"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted" aria-live="polite"></span></section>' +
     '<section><h2>요청</h2><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></section>' +
+    '<section><h2>마스터와 에이전트 대화</h2><div id="goal-messages">' +
+    ((d.messages || []).map(m => {
+      const labels = { master: '마스터', agent: '에이전트', human: '나', system: '시스템' };
+      const cls = m.author === 'human' ? ' right' : '';
+      const bubble = m.author === 'human' ? 'user' : (m.author === 'master' ? 'agent' : 'tool');
+      return '<div class="chat-row' + cls + '"><div class="bubble ' + bubble + '">' +
+        '<span class="kind">' + esc(labels[m.author] || m.author) + '</span>' + renderMarkdown(m.body) +
+        '<div class="muted">' + shortTs(m.created_at) + '</div></div></div>';
+    }).join('') || '<p class="muted">아직 대화가 없습니다. 계획 제출, 작업 완료, 리뷰, 마스터 판단이 여기에 기록됩니다.</p>') +
+    '</div></section>' +
     '<section><h2>마스터에게 댓글</h2><div id="comments">' +
     ((d.comments || []).map(c =>
       '<div class="chat-row' + (c.author === 'human' ? ' right' : '') + '"><div class="bubble ' + (c.author === 'human' ? 'user' : 'agent') + '">' +
