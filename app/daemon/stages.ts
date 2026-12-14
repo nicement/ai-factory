@@ -270,6 +270,11 @@ export async function runGoalStep(
             kind: 'error',
             message: `fix push failed for ${implTask.branch}: ${err instanceof Error ? err.message : 'push failed'}`,
           });
+          db.prepare(
+            `UPDATE tasks SET status = 'failed' WHERE id = (
+               SELECT id FROM tasks WHERE goal_id = ? AND kind = 'fix' AND status = 'done' ORDER BY id DESC LIMIT 1
+             )`,
+          ).run(goalId);
           const current = getGoal(db, goalId);
           if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 수정 내용을 PR 브랜치에 올리지 못했습니다. 개입함에서 다시 시작하면 수정 단계부터 재시도합니다.' });
           return { goalId, status: 'waiting_human', prBranch };
@@ -358,7 +363,7 @@ export async function runGoalStep(
       const errors = validateReviewSubmission(review);
       if (errors.length > 0) {
         const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 판정이 형식에 맞지 않습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
+        if (current) setGoalStatus(db, current, 'escalate', { reason: `리뷰 판정이 형식에 맞지 않습니다: ${errors.join('; ')}. 다시 시작하면 리뷰부터 재시도합니다.` });
         return { goalId, status: 'waiting_human', prBranch };
       }
       db.prepare(
@@ -367,9 +372,20 @@ export async function runGoalStep(
       if (review.verdict === 'pass') {
         const current = getGoal(db, goalId);
         if (current) setGoalStatus(db, current, 'review_pass');
+        const prArtifact = db
+          .prepare(`SELECT ref FROM artifacts WHERE goal_id = ? AND kind = 'pr' ORDER BY id DESC LIMIT 1`)
+          .get(goalId) as { ref: string } | undefined;
         db.prepare(
           `INSERT INTO human_requests (goal_id, kind, prompt, created_run_id) VALUES (?, 'merge_ready', ?, ?)`,
-        ).run(goalId, `PR ready for goal ${goalId}`, outcome.runId);
+        ).run(
+          goalId,
+          [
+            '리뷰를 통과했습니다. GitHub에서 PR을 merge하세요.',
+            prArtifact ? `PR: ${prArtifact.ref}` : `브랜치: ${implTask?.branch ?? '(알 수 없음)'}`,
+            'merge하면 데몬이 감지해 목표를 완료로 바꿉니다. 이미 merge했다면 merge 완료 표시를 누르세요.',
+          ].join('\n'),
+          outcome.runId,
+        );
         return { goalId, status: 'ready_to_merge', prBranch };
       }
       const rounds = goal.fix_rounds + 1;
@@ -398,9 +414,20 @@ export async function runGoalStep(
           ).run(goalId, implTask.plan_id, `FIX${rounds}`, JSON.stringify(fixContract));
         }
       }
-      judgeAssumptions(db, goalId, outcome.runId, review.assumptions ?? []);
+      if (rounds < MAX_FIX_ROUNDS) {
+        judgeAssumptions(db, goalId, outcome.runId, review.assumptions ?? []);
+      }
       const current = getGoal(db, goalId);
-      if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: rounds });
+      const reason =
+        rounds >= MAX_FIX_ROUNDS
+          ? [
+              `리뷰 수정 라운드 상한에 닿았습니다 (${rounds}/${MAX_FIX_ROUNDS}). 자동 수정은 더 만들지 않습니다.`,
+              '남은 리뷰 지적:',
+              ...(review.findings ?? []).map((finding) => `- ${finding.summary ?? ''}`),
+              '결정할 것: PR을 직접 고칠지, 취소할지, 추가 지시를 적고 다시 시작해 리뷰부터 재검토할지입니다.',
+            ].join('\n')
+          : undefined;
+      if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: rounds, reason });
       return { goalId, status: getGoal(db, goalId)?.status ?? 'fixing', prBranch };
     }
     return { goalId, status, prBranch };

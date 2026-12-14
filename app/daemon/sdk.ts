@@ -11,6 +11,7 @@ import type {
   ModelUsageLike,
 } from './sessions.ts';
 import { buildSdkToolGuard } from './sessions.ts';
+import { defaultViewPr } from './merge.ts';
 
 export function flattenSdkModelUsage(record: Record<string, ModelUsage>): ModelUsageLike {
   let costUSD = 0;
@@ -158,6 +159,7 @@ export function buildProductionLoopDeps(
     sdk: createSdkQueryFactory(),
     repoRoot,
     workRoot,
+    viewPr: defaultViewPr,
     transcriptsDir:
       env['FACTORY_TRANSCRIPTS_DIR'] ?? path.join(process.cwd(), 'data', 'transcripts'),
     expectedAccount: {

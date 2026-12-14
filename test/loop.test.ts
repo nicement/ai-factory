@@ -11,6 +11,8 @@ import {
   runSession,
   applyPendingControls,
   dispatchQueuedGoals,
+  deriveRetryTarget,
+  getGoal,
 } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import type { QueryHandle, QueryRequest, SdkQueryFactory } from '../app/daemon/sessions.ts';
@@ -607,6 +609,272 @@ test('구현 세션이 커밋하지 않으면 PR을 만들지 않고 사람 대�
       .prepare(`SELECT prompt FROM human_requests WHERE goal_id = 1 AND status = 'open' ORDER BY id DESC LIMIT 1`)
       .get() as { prompt: string } | undefined;
     assert.match(request?.prompt ?? '', /커밋하지 않은 변경/);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('마스터 사전판단: 예산으로 막힌 시도는 기록으로 남지 않아 다음 루프에서 재시도된다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyPendingMigrations(db, 7);
+    seedDb(db, 0);
+    db.prepare(`UPDATE goals SET status = 'waiting_human', factory_id = 'f1' WHERE id = 1`).run();
+    db.prepare(
+      `INSERT INTO runs (id, goal_id, role, factory_id, trigger, ended_at) VALUES (1, 1, 'planner', 'f1', 'start', datetime('now'))`,
+    ).run();
+    db.prepare(
+      `INSERT INTO plans (id, goal_id, version, summary, body, run_id, status) VALUES (1, 1, 1, 's', '{}', 1, 'approved')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status, branch, worktree_path)
+       VALUES (1, 1, 'core', 'implement', 'core', '{}', '[]', 'done', 'factory/f1/g1-core', 'worktrees/f1-g1-t1')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO artifacts (goal_id, kind, ref, note) VALUES (1, 'pr', 'https://github.com/practice/repo/pull/2', 't')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO human_requests (goal_id, kind, prompt) VALUES (1, 'question', '리뷰 세션이 실패했습니다.')`,
+    ).run();
+    let masterCalls = 0;
+    const sdk: SdkQueryFactory = {
+      query(request) {
+        if (request.prompt.includes('Work stalled')) {
+          masterCalls += 1;
+          return fakeHandle([
+            { type: 'system', subtype: 'init', session_id: 'fake-master-1' },
+            {
+              type: 'tool_use',
+              tool_name: 'master_decision',
+              input: { action: 'retry', instruction: 'submit_review 판정을 반드시 제출하세요' },
+            },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: 'fake-master-1' },
+          ]);
+        }
+        if (request.prompt.startsWith('Review goal')) {
+          assert.match(request.prompt, /submit_review 판정을 반드시 제출하세요/);
+          return fakeHandle([
+            { type: 'system', subtype: 'init', session_id: 'fake-review-1' },
+            { type: 'tool_use', tool_name: 'submit_review', input: REVIEW_DRAFT },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: 'fake-review-1' },
+          ]);
+        }
+        return fakeHandle([
+          { type: 'result', subtype: 'success', total_cost_usd: 0, session_id: 'fake-other' },
+        ]);
+      },
+    };
+    const deps = makeDeps(dir, dir, sdk);
+    await runLoop(db, deps);
+    assert.equal(masterCalls, 0);
+    assert.equal(goalStatus(db), 'waiting_human');
+    const triageEvents = db
+      .prepare(`SELECT COUNT(*) AS c FROM events WHERE goal_id = 1 AND kind = 'master_triage'`)
+      .get() as { c: number };
+    assert.equal(triageEvents.c, 0);
+    db.prepare(`UPDATE factories SET daily_budget_usd = 10 WHERE id = 'f1'`).run();
+    await runLoop(db, deps);
+    assert.equal(masterCalls, 1);
+    assert.equal(goalStatus(db), 'ready_to_merge');
+    const mergeRequest = db
+      .prepare(
+        `SELECT prompt FROM human_requests WHERE goal_id = 1 AND kind = 'merge_ready' AND status = 'open'`,
+      )
+      .get() as { prompt: string };
+    assert.match(mergeRequest.prompt, /https:\/\/github\.com\/practice\/repo\/pull\/2/);
+    assert.match(mergeRequest.prompt, /GitHub에서 PR을 merge/);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('마스터 사전판단: 최근 1시간 자동 재시도가 3번이면 사람 카드로 남긴다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyPendingMigrations(db, 7);
+    seedDb(db);
+    db.prepare(`UPDATE goals SET status = 'waiting_human', factory_id = 'f1' WHERE id = 1`).run();
+    db.prepare(
+      `INSERT INTO human_requests (goal_id, kind, prompt) VALUES (1, 'question', '리뷰 세션이 실패했습니다.')`,
+    ).run();
+    for (const requestId of [101, 102, 103]) {
+      db.prepare(
+        `INSERT INTO events (actor_type, factory_id, goal_id, kind, message) VALUES ('daemon', 'f1', 1, 'master_triage', ?)`,
+      ).run(`request ${requestId}: retry`);
+    }
+    let masterCalls = 0;
+    const sdk: SdkQueryFactory = {
+      query() {
+        masterCalls += 1;
+        return fakeHandle([
+          { type: 'result', subtype: 'success', total_cost_usd: 0, session_id: 'fake-other' },
+        ]);
+      },
+    };
+    await runLoop(db, makeDeps(dir, dir, sdk));
+    assert.equal(masterCalls, 0);
+    assert.equal(goalStatus(db), 'waiting_human');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('리뷰 수정 상한: 카드에 지적이 남고 마스터가 자동 재시도하지 않는다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyPendingMigrations(db, 7);
+    seedDb(db);
+    db.prepare(
+      `UPDATE goals SET status = 'reviewing', factory_id = 'f1', fix_rounds = 1 WHERE id = 1`,
+    ).run();
+    db.prepare(
+      `INSERT INTO runs (id, goal_id, role, factory_id, trigger, ended_at) VALUES (1, 1, 'planner', 'f1', 'start', datetime('now'))`,
+    ).run();
+    db.prepare(
+      `INSERT INTO plans (id, goal_id, version, summary, body, run_id, status) VALUES (1, 1, 1, 's', '{}', 1, 'approved')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status, branch, worktree_path)
+       VALUES (1, 1, 'core', 'implement', 'core', '{}', '[]', 'done', 'factory/f1/g1-core', 'worktrees/f1-g1-t1')`,
+    ).run();
+    let masterCalls = 0;
+    const sdk: SdkQueryFactory = {
+      query(request) {
+        if (request.prompt.includes('Work stalled')) masterCalls += 1;
+        if (request.prompt.startsWith('Review goal')) {
+          return fakeHandle([
+            { type: 'system', subtype: 'init', session_id: 'fake-review-1' },
+            {
+              type: 'tool_use',
+              tool_name: 'submit_review',
+              input: { verdict: 'changes', findings: [{ summary: '점수 표시가 틀렸다' }], assumptions: [] },
+            },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: 'fake-review-1' },
+          ]);
+        }
+        return fakeHandle([
+          { type: 'result', subtype: 'success', total_cost_usd: 0, session_id: 'fake-other' },
+        ]);
+      },
+    };
+    const deps = makeDeps(dir, dir, sdk);
+    await runLoop(db, deps);
+    assert.equal(goalStatus(db), 'waiting_human');
+    const request = db
+      .prepare(
+        `SELECT prompt FROM human_requests WHERE goal_id = 1 AND kind = 'question' AND status = 'open'`,
+      )
+      .get() as { prompt: string };
+    assert.match(request.prompt, /리뷰 수정 라운드 상한에 닿았습니다/);
+    assert.match(request.prompt, /점수 표시가 틀렸다/);
+    await runLoop(db, deps);
+    assert.equal(masterCalls, 0);
+    assert.equal(goalStatus(db), 'waiting_human');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('수정 push 실패: 수정 태스크가 failed로 남아 재시작이 수정 단계로 간다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyPendingMigrations(db, 7);
+    seedDb(db);
+    const { repoRoot, workRoot } = makePracticeRepo(dir);
+    const ghCalls: string[][] = [];
+    let reviewCount = 0;
+    const base = makeFakeSdk();
+    const sdk: SdkQueryFactory = {
+      query(request) {
+        if (request.prompt.startsWith('Review goal')) {
+          reviewCount += 1;
+          const draft =
+            reviewCount === 1
+              ? { verdict: 'changes', findings: [{ summary: '한 줄을 더 다듬어라' }], assumptions: [] }
+              : REVIEW_DRAFT;
+          return fakeHandle([
+            { type: 'system', subtype: 'init', session_id: `fake-review-${reviewCount}` },
+            { type: 'tool_use', tool_name: 'submit_review', input: draft },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: `fake-review-${reviewCount}` },
+          ]);
+        }
+        return base.query(request);
+      },
+    };
+    const deps = makeDeps(repoRoot, workRoot, sdk, () => true, ghCalls);
+    let pushCount = 0;
+    const recording = deps.executeGit;
+    deps.executeGit = (argv) => {
+      if (argv.includes('push')) {
+        pushCount += 1;
+        if (pushCount === 2) throw new Error('push rejected');
+      }
+      recording?.(argv);
+    };
+    await runLoop(db, deps);
+    await runLoop(db, deps);
+    assert.equal(goalStatus(db), 'waiting_human');
+    const fix = db
+      .prepare(`SELECT status FROM tasks WHERE goal_id = 1 AND kind = 'fix'`)
+      .get() as { status: string };
+    assert.equal(fix.status, 'failed');
+    const goal = getGoal(db, 1);
+    assert.ok(goal);
+    assert.equal(deriveRetryTarget(db, goal, {}), 'fixing');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('재시작: 세션 id 없이 중단된 run이 동시성 캡을 영원히 막지 않는다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyPendingMigrations(db, 7);
+    seedDb(db);
+    db.prepare(`UPDATE goals SET status = 'reviewing', factory_id = 'f1' WHERE id = 1`).run();
+    db.prepare(
+      `INSERT INTO runs (id, goal_id, role, factory_id, trigger, ended_at) VALUES (1, 1, 'planner', 'f1', 'start', datetime('now'))`,
+    ).run();
+    db.prepare(
+      `INSERT INTO plans (id, goal_id, version, summary, body, run_id, status) VALUES (1, 1, 1, 's', '{}', 1, 'approved')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status, branch, worktree_path)
+       VALUES (1, 1, 'core', 'implement', 'core', '{}', '[]', 'done', 'factory/f1/g1-core', 'worktrees/f1-g1-t1')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO runs (goal_id, role, factory_id, trigger) VALUES (1, 'review', 'f1', 'start')`,
+    ).run();
+    const sdk: SdkQueryFactory = {
+      query(request) {
+        if (request.prompt.startsWith('Review goal')) {
+          return fakeHandle([
+            { type: 'system', subtype: 'init', session_id: 'fake-review-1' },
+            { type: 'tool_use', tool_name: 'submit_review', input: REVIEW_DRAFT },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: 'fake-review-1' },
+          ]);
+        }
+        return fakeHandle([
+          { type: 'result', subtype: 'success', total_cost_usd: 0, session_id: 'fake-other' },
+        ]);
+      },
+    };
+    await runLoop(db, makeDeps(dir, dir, sdk));
+    assert.equal(goalStatus(db), 'ready_to_merge');
+    const openRuns = db
+      .prepare(`SELECT COUNT(*) AS c FROM runs WHERE ended_at IS NULL`)
+      .get() as { c: number };
+    assert.equal(openRuns.c, 0);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

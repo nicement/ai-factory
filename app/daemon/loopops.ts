@@ -54,6 +54,40 @@ export async function resumeInterrupted(
   db: DatabaseSync,
   deps: LoopDeps,
 ): Promise<{ resumed: number; goals: number[] }> {
+  const orphans = db
+    .prepare(
+      `SELECT r.id AS run_id, r.session_id, r.goal_id, r.task_id, r.factory_id
+         FROM runs r JOIN goals g ON g.id = r.goal_id
+        WHERE r.ended_at IS NULL
+          AND (r.session_id IS NULL OR g.status NOT IN ('planning', 'running', 'reviewing', 'fixing'))
+        ORDER BY r.id ASC`,
+    )
+    .all() as Array<{
+    run_id: number;
+    session_id: string | null;
+    goal_id: number;
+    task_id: number | null;
+    factory_id: string;
+  }>;
+  for (const orphan of orphans) {
+    finishRun(db, orphan.run_id, {
+      sessionId: orphan.session_id,
+      claudeAccountId: null,
+      accountVerified: false,
+      cost: computeRunCost(null, null),
+      result: null,
+    });
+    markRunHot(db, orphan.run_id);
+    insertEvent(db, {
+      actorType: 'daemon',
+      runId: orphan.run_id,
+      factoryId: orphan.factory_id,
+      goalId: orphan.goal_id,
+      taskId: orphan.task_id,
+      kind: 'restart',
+      message: 'interrupted run without a resumable session closed',
+    });
+  }
   const rows = db
     .prepare(
       `SELECT r.id AS run_id, r.session_id, r.goal_id, r.task_id, r.role, r.factory_id,
@@ -313,7 +347,11 @@ export async function checkMergeReadyGoals(
       });
     } else if (view.state === 'closed') {
       const result = setGoalStatus(db, full, 'closed_without_merge', {
-        reason: `PR ${branch}가 merge 없이 닫혔다. 다시 열지, 버릴지 정한다`,
+        reason: [
+          `PR ${branch}가 merge 없이 닫혔다.`,
+          '결정할 것: GitHub에서 PR을 다시 열지, 목표를 취소할지입니다.',
+          'PR을 다시 연 뒤에 다시 시작하면 리뷰부터 재검토합니다. 닫힌 채로 다시 시작하면 같은 카드가 돌아옵니다.',
+        ].join('\n'),
       });
       if (!result.ok) {
         summary.unknown += 1;

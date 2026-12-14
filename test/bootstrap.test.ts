@@ -72,6 +72,7 @@ test('production loop deps carry the account id from the DB', async () => {
     assert.ok(deps);
     assert.equal(deps.expectedAccount.claudeAccountId, setup.accountId);
     assert.equal(deps.expectedAccount.email, 'owner@example.com');
+    assert.equal(typeof deps.viewPr, 'function');
     db.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

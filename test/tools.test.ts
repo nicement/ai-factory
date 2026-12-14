@@ -99,8 +99,11 @@ test('submit_review: verdict와 가정 판정을 검증한다', () => {
   assert.deepEqual(
     validateReviewSubmission({
       verdict: 'changes',
+      findings: [{ summary: '가정을 되돌려라' }],
       assumptions: [{ decision_id: 1, verdict: 'rejected', reason: '가정이 틀렸다' }],
     }),
     [],
   );
+  assert.ok(validateReviewSubmission({ verdict: 'changes', findings: [] }).length > 0);
+  assert.ok(validateReviewSubmission({ verdict: 'changes' }).length > 0);
 });

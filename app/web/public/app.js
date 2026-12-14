@@ -716,13 +716,18 @@ function settingsHtml(settings, rules, repos, operators) {
     '<span id="repo-msg" class="muted" aria-live="polite"></span></p>' +
     '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th><th>토큰 만료</th></tr>' + opRows + '</table></section>';
 }
+let lastHash = null;
 async function render() {
   const hash = location.hash.slice(2) || '';
+  const samePage = hash === lastHash;
+  lastHash = hash;
+  const scrollY = samePage ? window.scrollY : 0;
   const parts = hash.split('?')[0].split('/');
   try {
     if (parts[0] === 'goals' && parts[1]) {
       const d = await api('/api/goals/' + parts[1]);
       app.innerHTML = goalDetailHtml(d);
+      if (scrollY) window.scrollTo(0, scrollY);
       const loadRuns = async () => {
         const el = document.getElementById('runs');
         if (!el) return;
@@ -751,8 +756,10 @@ async function render() {
       };
       loadRuns();
       loadEvents();
+      const prPromise = api('/api/goals/' + parts[1] + '/pr');
+      const diffPromise = api('/api/goals/' + parts[1] + '/diff');
       try {
-        const pr = await api('/api/goals/' + parts[1] + '/pr');
+        const pr = await prPromise;
         const prEl = document.getElementById('pr-card');
         if (prEl) {
           prEl.innerHTML = (pr.merge_ready ? '<span class="merge-badge">merge 준비</span> ' : '') +
@@ -766,7 +773,7 @@ async function render() {
         if (prEl) prEl.textContent = 'PR 정보를 불러오지 못했습니다.';
       }
       try {
-        const diff = await api('/api/goals/' + parts[1] + '/diff');
+        const diff = await diffPromise;
         const diffEl = document.getElementById('diff-view');
         if (diffEl) {
           diffEl.innerHTML = diff.available
@@ -1272,7 +1279,15 @@ function startStream() {
       document.title = attention.total > 0 ? '(' + attention.total + ') AI factory' : 'AI factory';
       drawFaviconDot();
     });
-    source.addEventListener('event', () => { if (!inputHasFocus()) render(); });
+    let renderTimer = null;
+    source.addEventListener('event', () => {
+      if (document.hidden || inputHasFocus()) return;
+      if (renderTimer) return;
+      renderTimer = setTimeout(() => {
+        renderTimer = null;
+        if (!document.hidden && !inputHasFocus()) render();
+      }, 1500);
+    });
   } catch (e) {
     return;
   }

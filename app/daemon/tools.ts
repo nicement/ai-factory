@@ -319,6 +319,12 @@ export function validateReviewSubmission(review: ReviewSubmission): string[] {
   if (review.verdict !== 'pass' && review.verdict !== 'changes' && review.verdict !== 'fail') {
     errors.push('verdict must be pass or changes');
   }
+  if (
+    (review.verdict === 'changes' || review.verdict === 'fail') &&
+    !(review.findings ?? []).some((finding) => finding.summary?.trim())
+  ) {
+    errors.push('findings: at least one finding with a summary is required when changes are requested');
+  }
   for (const finding of review.findings ?? []) {
     if (!finding.summary?.trim()) errors.push('finding.summary: missing');
   }

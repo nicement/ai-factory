@@ -150,6 +150,10 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
          FROM human_requests hr JOIN goals g ON g.id = hr.goal_id JOIN repos r ON r.id = g.repo_id
         WHERE hr.status = 'open' AND hr.kind = 'question' AND g.status = 'waiting_human'
           AND g.factory_id IS NOT NULL
+          AND hr.prompt NOT LIKE '%리뷰 수정 라운드 상한에 닿았습니다%'
+          AND hr.prompt NOT LIKE '%merge 없이 닫혔다%'
+          AND (SELECT COUNT(*) FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage'
+                AND e.message LIKE 'request %: retry' AND e.ts > datetime('now', '-1 hour')) < 3
           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage' AND e.message LIKE 'request ' || hr.id || ':%')
         ORDER BY hr.id ASC LIMIT 3`,
     )
@@ -194,6 +198,9 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
     const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
       | { action?: string; instruction?: string; question?: string }
       | undefined;
+    if (outcome.concurrencyBlocked || outcome.limited || outcome.quotaBlocked) {
+      continue;
+    }
     insertEvent(db, {
       actorType: 'daemon',
       runId: outcome.runId,
