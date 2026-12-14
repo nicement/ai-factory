@@ -11,7 +11,6 @@ import {
   normalizePlanSubmission,
   normalizePlanTasks,
   validateBranchForPush,
-  checkOnePrPerGoal,
   validateReviewSubmission,
 } from './tools.ts';
 import type { PlanSubmissionDraft } from './tools.ts';
@@ -243,7 +242,7 @@ export async function runGoalStep(
         const pr = buildPrPayload(db, deps, goal);
         if (!pr.ok) {
           const current = getGoal(db, goalId);
-          if (current) setGoalStatus(db, current, 'escalate', { reason: 'PR을 만들지 못했습니다. 목표 상세의 이벤트에서 실패 이유를 확인하고, 다시 시작하면 PR 단계부터 재시도합니다.' });
+          if (current) setGoalStatus(db, current, 'escalate', { reason: `PR을 만들지 못했습니다: ${pr.error ?? '알 수 없는 오류'}. 다시 시작하면 PR 단계부터 재시도합니다.` });
           return { goalId, status: 'waiting_human', prBranch };
         }
         prBranch = pr.branch;
@@ -635,19 +634,19 @@ export function buildPrPayload(
   db: DatabaseSync,
   deps: LoopDeps,
   goal: GoalRow,
-): { ok: boolean; branch: string; title: string; body: string; pushCommand: string[]; prCommand: string[] } {
+): { ok: boolean; branch: string; title: string; body: string; pushCommand: string[]; prCommand: string[]; error?: string } {
   const task = db
     .prepare(`SELECT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`)
     .get(goal.id) as { branch: string | null } | undefined;
   const branch = task?.branch ?? '';
   const factoryId = goal.factory_id ?? '';
   const branchCheck = validateBranchForPush(branch, factoryId, goal.id);
-  if (!branchCheck.ok) return { ok: false, branch, title: '', body: '', pushCommand: [], prCommand: [] };
+  if (!branchCheck.ok) return { ok: false, branch, title: '', body: '', pushCommand: [], prCommand: [], error: `브랜치 이름이 규칙에 맞지 않습니다: ${branch}` };
   const existing = db
-    .prepare(`SELECT COUNT(*) AS c FROM artifacts WHERE goal_id = ? AND kind = 'pr'`)
-    .get(goal.id) as { c: number };
-  if (!checkOnePrPerGoal(existing.c).ok) {
-    return { ok: false, branch, title: '', body: '', pushCommand: [], prCommand: [] };
+    .prepare(`SELECT ref FROM artifacts WHERE goal_id = ? AND kind = 'pr' ORDER BY id LIMIT 1`)
+    .get(goal.id) as { ref: string } | undefined;
+  if (existing) {
+    return { ok: true, branch, title: goal.title, body: '', pushCommand: [], prCommand: [] };
   }
   const repo = db
     .prepare(`SELECT name, default_branch, local_path FROM repos WHERE id = ?`)
@@ -669,6 +668,24 @@ export function buildPrPayload(
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'push or pr create failed';
+    if (/already exists/i.test(message)) {
+      let prUrl = `pr:${branch}`;
+      try {
+        const view = (deps.gitOutput ?? defaultGitOutput)([
+          'gh', 'pr', 'view', branch, '-R', repo.name, '--json', 'url', '--jq', '.url',
+        ]);
+        const url = view.trim().split('\n').find((line) => /^https?:\/\//.test(line.trim()));
+        if (url) prUrl = url.trim();
+      } catch {
+        prUrl = `pr:${branch}`;
+      }
+      db.prepare(`INSERT INTO artifacts (goal_id, kind, ref, note) VALUES (?, 'pr', ?, ?)`).run(
+        goal.id,
+        prUrl,
+        title,
+      );
+      return { ok: true, branch, title, body, pushCommand, prCommand };
+    }
     insertEvent(db, {
       actorType: 'daemon',
       factoryId,
@@ -677,7 +694,7 @@ export function buildPrPayload(
       message: `push/pr failed for ${branch}: ${message}`,
       data: { pushCommand: pushCommand.join(' '), prCommand: prCommand.join(' ') },
     });
-    return { ok: false, branch, title, body, pushCommand, prCommand };
+    return { ok: false, branch, title, body, pushCommand, prCommand, error: message };
   }
   withTransaction(db, () => {
     db.prepare(
