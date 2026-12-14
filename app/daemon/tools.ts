@@ -314,6 +314,43 @@ export interface ReviewSubmission {
   assumptions?: Array<{ decision_id?: number; verdict?: string; reason?: string }>;
 }
 
+export function normalizeReviewSubmission(input: unknown): ReviewSubmission {
+  const raw = (input ?? {}) as Record<string, unknown>;
+  let verdict = typeof raw['verdict'] === 'string' ? raw['verdict'].trim().toLowerCase() : undefined;
+  if (verdict === 'approved' || verdict === 'approve' || verdict === 'ok' || verdict === 'passed') verdict = 'pass';
+  if (verdict === 'changes_requested' || verdict === 'request_changes' || verdict === 'reject' || verdict === 'rejected' || verdict === 'failed') verdict = 'changes';
+  const rawFindings = Array.isArray(raw['findings']) ? raw['findings'] : [];
+  const findings: ReviewFinding[] = rawFindings.map((finding) => {
+    if (typeof finding === 'string') return { summary: finding };
+    const f = (finding ?? {}) as Record<string, unknown>;
+    const summary =
+      (typeof f['summary'] === 'string' && f['summary']) ||
+      (typeof f['message'] === 'string' && f['message']) ||
+      (typeof f['description'] === 'string' && f['description']) ||
+      (typeof f['title'] === 'string' && f['title']) ||
+      '';
+    return {
+      file: typeof f['file'] === 'string' ? f['file'] : undefined,
+      line: typeof f['line'] === 'number' ? f['line'] : undefined,
+      severity: typeof f['severity'] === 'string' ? f['severity'] : undefined,
+      summary,
+    };
+  }).filter((finding) => finding.summary?.trim());
+  const rawAssumptions = Array.isArray(raw['assumptions']) ? raw['assumptions'] : [];
+  const assumptions = rawAssumptions.map((assumption) => {
+    const a = (assumption ?? {}) as Record<string, unknown>;
+    let v = typeof a['verdict'] === 'string' ? a['verdict'].trim().toLowerCase() : undefined;
+    if (v === 'accept' || v === 'ok' || v === 'pass') v = 'accepted';
+    if (v === 'reject' || v === 'fail') v = 'rejected';
+    return {
+      decision_id: typeof a['decision_id'] === 'number' ? a['decision_id'] : undefined,
+      verdict: v,
+      reason: typeof a['reason'] === 'string' ? a['reason'] : undefined,
+    };
+  }).filter((a) => a.decision_id !== undefined && (a.verdict === 'accepted' || a.verdict === 'rejected'));
+  return { verdict, findings, assumptions };
+}
+
 export function validateReviewSubmission(review: ReviewSubmission): string[] {
   const errors: string[] = [];
   if (review.verdict !== 'pass' && review.verdict !== 'changes' && review.verdict !== 'fail') {

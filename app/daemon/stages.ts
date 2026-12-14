@@ -12,6 +12,7 @@ import {
   normalizePlanTasks,
   validateBranchForPush,
   validateReviewSubmission,
+  normalizeReviewSubmission,
 } from './tools.ts';
 import type { PlanSubmissionDraft } from './tools.ts';
 import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand } from './git.ts';
@@ -384,6 +385,46 @@ export async function runGoalStep(
       const reviewCwd = implTask
         ? path.join(deps.workRoot, implTask.worktree_path)
         : repoCwd(db, goal.repo_id, deps);
+      if (implTask?.branch) {
+        const siblings = db
+          .prepare(
+            `SELECT DISTINCT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL AND branch != ?`,
+          )
+          .all(goalId, implTask.branch) as Array<{ branch: string }>;
+        const executeGit = deps.executeGit ?? defaultExecuteGit;
+        for (const sibling of siblings) {
+          try {
+            executeGit(['git', '-C', reviewCwd, 'merge', '--no-ff', '--no-edit', sibling.branch]);
+            recordGoalMessage(db, {
+              goalId,
+              author: 'system',
+              kind: 'branch_merge',
+              body: `작업 브랜치 ${sibling.branch}를 PR 브랜치 ${implTask.branch}에 합쳤습니다.`,
+            });
+          } catch (err) {
+            insertEvent(db, {
+              actorType: 'daemon',
+              factoryId: goal.factory_id,
+              goalId,
+              kind: 'error',
+              message: `sibling branch merge failed for ${sibling.branch}: ${err instanceof Error ? err.message : 'merge failed'}`,
+            });
+          }
+        }
+        if (siblings.length > 0) {
+          try {
+            executeGit(buildPushCommand(implTask.branch, 'daemon', reviewCwd));
+          } catch (err) {
+            insertEvent(db, {
+              actorType: 'daemon',
+              factoryId: goal.factory_id,
+              goalId,
+              kind: 'error',
+              message: `merged branch push failed: ${err instanceof Error ? err.message : 'push failed'}`,
+            });
+          }
+        }
+      }
       const reviewPrompt = [
         buildSessionPrompt('Review', goal, knowledge, restartInstructionPrompt(db, goalId)),
         '',
@@ -397,56 +438,73 @@ export async function runGoalStep(
         'Approved plan:',
         planRow?.body ?? planRow?.summary ?? '(no plan recorded)',
       ].join('\n');
-      const outcome = await runSession(db, deps, {
-        goalId,
-        taskId: null,
-        role: 'review',
-        factoryId: goal.factory_id ?? '',
-        trigger: 'start',
-        prompt: reviewPrompt,
-        cwd: reviewCwd,
-      });
-      if (outcome.concurrencyBlocked) {
-        return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
-      }
-      if (!outcome.accountOk) {
-        const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'account_mismatch');
-        return { goalId, status: getGoal(db, goalId)?.status ?? 'failed', prBranch };
-      }
-      if (outcome.limited) {
-        const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'limit');
-        return { goalId, status: 'limited', prBranch };
-      }
-      if (outcome.error) {
+      let prompt = reviewPrompt;
+      let outcome: Awaited<ReturnType<typeof runSession>> | null = null;
+      let review: ReturnType<typeof normalizeReviewSubmission> | null = null;
+      let reviewSessionId: string | undefined;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        outcome = await runSession(db, deps, {
+          goalId,
+          taskId: null,
+          role: 'review',
+          factoryId: goal.factory_id ?? '',
+          trigger: attempt === 0 ? 'start' : 'resume_answer',
+          prompt,
+          cwd: reviewCwd,
+          sessionId: reviewSessionId,
+        });
+        if (outcome.sessionId) reviewSessionId = outcome.sessionId;
+        if (outcome.concurrencyBlocked) {
+          return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+        }
+        if (!outcome.accountOk) {
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'account_mismatch');
+          return { goalId, status: getGoal(db, goalId)?.status ?? 'failed', prBranch };
+        }
+        if (outcome.limited) {
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'limit');
+          return { goalId, status: 'limited', prBranch };
+        }
+        if (outcome.error) {
+          insertEvent(db, {
+            actorType: 'daemon',
+            runId: outcome.runId,
+            factoryId: goal.factory_id,
+            goalId,
+            kind: 'error',
+            message: `review session failed: ${outcome.error}`,
+          });
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 세션이 실패했습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
+          return { goalId, status: 'waiting_human', prBranch };
+        }
+        const call = outcome.toolCalls.find((c) => c.name === 'submit_review');
+        if (!call) {
+          prompt = 'You finished without calling submit_review. Call submit_review now: verdict "pass" or "changes", findings as objects with a summary each (required when changes), assumptions with verdict accepted or rejected.';
+          continue;
+        }
+        review = normalizeReviewSubmission(call.input);
+        const errors = validateReviewSubmission(review);
+        if (errors.length === 0) break;
         insertEvent(db, {
           actorType: 'daemon',
           runId: outcome.runId,
           factoryId: goal.factory_id,
           goalId,
           kind: 'error',
-          message: `review session failed: ${outcome.error}`,
+          message: `review validation failed: ${errors.join('; ')}`,
         });
-        const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 세션이 실패했습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
-        return { goalId, status: 'waiting_human', prBranch };
+        review = null;
+        prompt =
+          'Your submitted review failed validation:\n' +
+          errors.map((e) => '- ' + e).join('\n') +
+          '\nFix every item and call submit_review again. verdict is "pass" or "changes"; each finding needs a summary; each assumption verdict is "accepted" or "rejected".';
       }
-      const call = outcome.toolCalls.find((c) => c.name === 'submit_review');
-      if (!call) {
+      if (!review || !outcome) {
         const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 세션이 판정(submit_review) 없이 끝났습니다. PR은 이미 만들어져 있습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
-        return { goalId, status: 'waiting_human', prBranch };
-      }
-      const review = call.input as {
-        verdict?: string;
-        findings?: Array<{ summary?: string }>;
-        assumptions?: Array<{ decision_id?: number; verdict?: string; reason?: string }>;
-      };
-      const errors = validateReviewSubmission(review);
-      if (errors.length > 0) {
-        const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate', { reason: `리뷰 판정이 형식에 맞지 않습니다: ${errors.join('; ')}. 다시 시작하면 리뷰부터 재시도합니다.` });
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 세션이 3번 시도해도 유효한 판정을 제출하지 못했습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
         return { goalId, status: 'waiting_human', prBranch };
       }
       db.prepare(
