@@ -113,6 +113,8 @@ test('업데이트 스크립트가 풀·백업·검증·재시작을 포함한�
   assert.ok(refreshSh.includes('backups/factory-'));
   assert.ok(refreshSh.includes('git reset --hard'));
   assert.ok(refreshSh.includes('blue-green'));
+  assert.ok(refreshSh.includes('-sTCP:LISTEN'));
+  assert.ok(refreshSh.includes('OLD_WEB_PIDS'));
   assert.ok(README.includes('scripts/update.sh'));
   assert.ok(README.includes('scripts/refresh.sh'));
   const stopSh = fs.readFileSync(new URL('../scripts/stop.sh', import.meta.url), 'utf-8');
@@ -272,8 +274,12 @@ test('C8: 메인 페이지에 로딩 플레이스홀더가 있다', async () => 
   try {
     const res = await fetch(`${t.base}/`);
     assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-cache');
     const text = await res.text();
     assert.ok(text.includes('<main id="app"><p>불러오는 중…</p></main>'));
+    const jsRes = await fetch(`${t.base}/app.js`);
+    assert.equal(jsRes.headers.get('cache-control'), 'no-cache');
+    await jsRes.text();
     assert.ok(text.includes('aria-live="polite"'));
   } finally {
     await t.close();

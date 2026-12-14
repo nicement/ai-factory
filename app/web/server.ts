@@ -191,6 +191,7 @@ async function handleRequest(
     const cookies = parseCookies(req.headers['cookie']);
     const headers: Record<string, string> = {
       'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-cache',
       'Content-Length': String(Buffer.byteLength(indexHtml, 'utf-8')),
       ...SECURITY_HEADERS,
     };
@@ -204,6 +205,7 @@ async function handleRequest(
   if (method === 'GET' && pathname === '/app.js') {
     res.writeHead(200, {
       'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'no-cache',
       'Content-Length': String(Buffer.byteLength(appJs, 'utf-8')),
       ...SECURITY_HEADERS,
     });

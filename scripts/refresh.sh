@@ -197,14 +197,36 @@ start_web() {
 }
 
 step 'Dashboard blue-green swap'
-OLD_WEB_PID=""
+listener_pids() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null || true
+  fi
+}
+OLD_WEB_PIDS=""
 if [ -f data/web.pid ] && kill -0 "$(cat data/web.pid)" 2>/dev/null; then
-  OLD_WEB_PID="$(cat data/web.pid)"
+  OLD_WEB_PIDS="$(cat data/web.pid)"
 fi
-if [ -z "$OLD_WEB_PID" ]; then
+for pid in $(listener_pids); do
+  case " $OLD_WEB_PIDS " in
+    *" $pid "*) ;;
+    *) OLD_WEB_PIDS="${OLD_WEB_PIDS:+$OLD_WEB_PIDS }$pid" ;;
+  esac
+done
+stop_old_web() {
+  for pid in $OLD_WEB_PIDS; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in $OLD_WEB_PIDS; do
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+  done
+}
+if [ -z "$OLD_WEB_PIDS" ]; then
   NEW_WEB_PID="$(start_web)"
   echo "$NEW_WEB_PID" > data/web.pid
-  if wait_dashboard; then
+  if wait_dashboard && kill -0 "$NEW_WEB_PID" 2>/dev/null; then
     ok_msg "Dashboard started at http://127.0.0.1:$WEB_PORT (PID $NEW_WEB_PID)"
   else
     warn_msg "Dashboard did not answer on port $WEB_PORT yet. Check the log: logs/web.log"
@@ -213,25 +235,17 @@ else
   NEW_WEB_PID="$(start_web)"
   sleep 2
   if kill -0 "$NEW_WEB_PID" 2>/dev/null && dashboard_up; then
-    kill "$OLD_WEB_PID"
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      kill -0 "$OLD_WEB_PID" 2>/dev/null || break
-      sleep 0.5
-    done
+    stop_old_web
     echo "$NEW_WEB_PID" > data/web.pid
-    ok_msg "Dashboard swapped with no downtime (PID $OLD_WEB_PID -> $NEW_WEB_PID)"
+    ok_msg "Dashboard swapped with no downtime (PID $OLD_WEB_PIDS -> $NEW_WEB_PID)"
   else
     say 'New dashboard could not bind alongside the old one. Falling back to a fast swap.'
     say 'This happens once, when the running dashboard predates reusePort support.'
     kill "$NEW_WEB_PID" 2>/dev/null || true
-    kill "$OLD_WEB_PID"
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      kill -0 "$OLD_WEB_PID" 2>/dev/null || break
-      sleep 0.5
-    done
+    stop_old_web
     NEW_WEB_PID="$(start_web)"
     echo "$NEW_WEB_PID" > data/web.pid
-    if wait_dashboard; then
+    if wait_dashboard && kill -0 "$NEW_WEB_PID" 2>/dev/null; then
       ok_msg "Dashboard restarted at http://127.0.0.1:$WEB_PORT (PID $NEW_WEB_PID)"
     else
       warn_msg "Dashboard did not answer on port $WEB_PORT yet. Check the log: logs/web.log"
