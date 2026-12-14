@@ -80,7 +80,7 @@ export function buildProductionLoopDeps(
 ): LoopDeps | null {
   const account = db
     .prepare(
-      `SELECT a.id AS claude_account_id, a.email, a.org_name AS orgName
+      `SELECT a.id AS claudeAccountId, a.email, a.org_name AS orgName
          FROM claude_accounts a JOIN factories f ON f.expected_account_id = a.id
         ORDER BY f.id ASC LIMIT 1`,
     )

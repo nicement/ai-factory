@@ -56,3 +56,24 @@ test('claude auth status JSON and git remote URL are parsed', () => {
   assert.equal(repoNameFromRemoteUrl('git@github.com:nicement/ai-factory.git'), 'nicement/ai-factory');
   assert.equal(repoNameFromRemoteUrl(''), null);
 });
+
+test('production loop deps carry the account id from the DB', async () => {
+  const { buildProductionLoopDeps } = await import('../app/daemon/sdk.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-bootstrap-test-'));
+  try {
+    const db = openDatabase(path.join(dir, 'test.db'));
+    applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
+    const setup = ensureOwnerSetup(
+      db,
+      { email: 'owner@example.com', orgName: 'Owner Org', orgId: 'org-1', subscriptionType: 'max' },
+      'nicement/ai-factory',
+    );
+    const deps = buildProductionLoopDeps(db, {});
+    assert.ok(deps);
+    assert.equal(deps.expectedAccount.claudeAccountId, setup.accountId);
+    assert.equal(deps.expectedAccount.email, 'owner@example.com');
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
