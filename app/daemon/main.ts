@@ -110,7 +110,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
   summary.skipped = dispatchResult.skipped;
   const active = db
     .prepare(
-      `SELECT id FROM goals WHERE status IN (${ACTIVE_GOAL_STATUS_SQL}) ORDER BY priority DESC, id ASC`,
+      `SELECT id FROM goals WHERE status IN (${ACTIVE_GOAL_STATUS_SQL}) OR (status = 'queued' AND factory_id IS NOT NULL) ORDER BY priority DESC, id ASC`,
     )
     .all() as Array<{ id: number }>;
   for (const row of active) {
