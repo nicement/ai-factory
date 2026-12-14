@@ -87,6 +87,8 @@ test('PR은 목표당 하나만 만든다', () => {
 
 test('submit_review: verdict와 가정 판정을 검증한다', () => {
   assert.deepEqual(validateReviewSubmission({ verdict: 'pass' }), []);
+  assert.deepEqual(validateReviewSubmission({ verdict: 'changes', findings: [{ summary: '고쳐라' }] }), []);
+  assert.deepEqual(validateReviewSubmission({ verdict: 'fail', findings: [{ summary: '고쳐라' }] }), []);
   assert.ok(validateReviewSubmission({ verdict: 'maybe' }).length > 0);
   assert.ok(
     validateReviewSubmission({

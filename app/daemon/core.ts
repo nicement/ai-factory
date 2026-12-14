@@ -156,7 +156,7 @@ export function buildSessionPrompt(role: string, goal: GoalRow, knowledge: strin
   if (role === 'Review') {
     lines.push(
       '',
-      'You are the reviewer. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "fail", findings: [{summary}], assumptions: [] }.',
+      'You are the reviewer. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "changes", findings: [{summary}], assumptions: [] }.',
     );
   }
   if (knowledge) lines.push('', knowledge);
@@ -259,6 +259,11 @@ export function setGoalStatus(
   const result = transition(goal.status, event, opts);
   if (!result.ok) return result;
   db.prepare(`UPDATE goals SET status = ? WHERE id = ?`).run(result.to, goal.id);
+  if ((event === 'answer' || event === 'retry') && (result.to === 'running' || result.to === 'fixing')) {
+    db.prepare(
+      `UPDATE tasks SET status = 'todo', attempts = 0 WHERE goal_id = ? AND status = 'failed'`,
+    ).run(goal.id);
+  }
   insertEvent(db, {
     actorType: 'daemon',
     factoryId: goal.factory_id,

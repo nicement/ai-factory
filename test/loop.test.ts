@@ -213,7 +213,7 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
     const prEvent = db
       .prepare(`SELECT message, data FROM events WHERE goal_id = 1 AND kind = 'pr'`)
       .get() as { message: string; data: string };
-    assert.match(prEvent.message, /^gh pr create -R practice\/repo --base main --title README 한 줄 수정 --body /);
+    assert.match(prEvent.message, /^gh pr create -R practice\/repo --base main --head factory\/f1\/g1-readme-line --title README 한 줄 수정 --body /);
     const prData = JSON.parse(prEvent.data) as { base: string };
     assert.equal(prData.base, 'main');
     assert.deepEqual(ghCalls, [
@@ -225,6 +225,8 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
         'practice/repo',
         '--base',
         'main',
+        '--head',
+        'factory/f1/g1-readme-line',
         '--title',
         'README 한 줄 수정',
         '--body',
@@ -504,6 +506,65 @@ test('reassign control은 queued일 때만 factory를 바꾼다', () => {
       .prepare(`SELECT result FROM controls WHERE goal_id = 1`)
       .get() as { result: string };
     assert.equal(control.result, 'reassigned');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('리뷰 changes면 수정 태스크가 같은 worktree에서 돌고 브랜치가 다시 push된다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyPendingMigrations(db, 6);
+    seedDb(db);
+    const { repoRoot, origin, workRoot } = makePracticeRepo(dir);
+    const ghCalls: string[][] = [];
+    let reviewCount = 0;
+    const reviewCwds: string[] = [];
+    const base = makeFakeSdk();
+    const sdk: SdkQueryFactory = {
+      query(request) {
+        if (request.prompt.startsWith('Review goal')) {
+          reviewCount += 1;
+          reviewCwds.push(request.cwd ?? '');
+          assert.match(request.prompt, /Branch under review: factory\/f1\/g1-readme-line/);
+          const draft =
+            reviewCount === 1
+              ? { verdict: 'changes', findings: [{ summary: '한 줄을 더 다듬어라' }], assumptions: [] }
+              : REVIEW_DRAFT;
+          return fakeHandle([
+            { type: 'system', subtype: 'init', session_id: `fake-review-${reviewCount}` },
+            { type: 'tool_use', tool_name: 'submit_review', input: draft },
+            { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: `fake-review-${reviewCount}` },
+          ]);
+        }
+        return base.query(request);
+      },
+    };
+    const deps = makeDeps(repoRoot, workRoot, sdk, () => true, ghCalls);
+    await runLoop(db, deps);
+    await runLoop(db, deps);
+    await runLoop(db, deps);
+    assert.equal(goalStatus(db), 'ready_to_merge');
+    assert.equal(reviewCount, 2);
+    const fix = db
+      .prepare(`SELECT status, branch, worktree_path, contract FROM tasks WHERE goal_id = 1 AND kind = 'fix'`)
+      .get() as { status: string; branch: string; worktree_path: string; contract: string };
+    assert.equal(fix.status, 'done');
+    assert.equal(fix.branch, 'factory/f1/g1-readme-line');
+    assert.match(fix.contract, /한 줄을 더 다듬어라/);
+    assert.ok(reviewCwds.every((cwd) => cwd === path.join(workRoot, fix.worktree_path)));
+    const originLog = execFileSync('git', [
+      '-C',
+      origin,
+      'log',
+      '--oneline',
+      'factory/f1/g1-readme-line',
+    ]).toString();
+    assert.equal((originLog.match(/README 한 줄 수정/g) ?? []).length, 2);
+    assert.equal(ghCalls.length, 1);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

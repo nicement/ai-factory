@@ -65,7 +65,7 @@ export function buildFactoryMcpServer(): ReturnType<typeof createSdkMcpServer> {
         tasks: z.array(record),
       }, ack),
       tool('submit_review', 'Submit the review verdict', {
-        verdict: z.enum(['pass', 'fail']),
+        verdict: z.enum(['pass', 'changes']),
         findings: z.array(record).default([]),
         assumptions: z.array(record).default([]),
       }, ack),

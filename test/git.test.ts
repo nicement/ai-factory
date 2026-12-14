@@ -47,8 +47,8 @@ test('push와 PR 생성은 데몬만 실행한다. 세션이 부르면 예외', 
   ]);
   assert.throws(() => buildPushCommand('factory/f1/g12-x', 'session'), /daemon-only/);
   assert.deepEqual(
-    buildPrCreateCommand('t', 'b', 'main', 'daemon'),
-    ['gh', 'pr', 'create', '--base', 'main', '--title', 't', '--body', 'b'],
+    buildPrCreateCommand('t', 'b', 'main', 'daemon', 'owner/repo', 'factory/f1/g1-x'),
+    ['gh', 'pr', 'create', '-R', 'owner/repo', '--base', 'main', '--head', 'factory/f1/g1-x', '--title', 't', '--body', 'b'],
   );
   assert.throws(() => buildPrCreateCommand('t', 'b', 'main', 'session'), /daemon-only/);
 });
