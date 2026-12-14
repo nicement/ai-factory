@@ -253,29 +253,10 @@ export async function runSession(
       error: message,
     };
   }
-  const outcome = await drainQuery(handle);
-  const sessionError = outcome.error
-    ? outcome.error instanceof Error
-      ? outcome.error.message
-      : String(outcome.error)
-    : outcome.result?.is_error
-      ? `result reported is_error (${outcome.result.subtype ?? 'unknown'})`
-      : null;
-  if (sessionError) {
-    insertEvent(db, {
-      actorType: 'daemon',
-      runId,
-      factoryId: input.factoryId,
-      goalId: input.goalId,
-      taskId: input.taskId,
-      kind: 'error',
-      message: `session failed: ${sessionError}`,
-    });
-  }
   let limited = false;
   const toolCalls: ToolCall[] = [];
   let seq = 0;
-  for (const message of outcome.messages) {
+  const outcome = await drainQuery(handle, (message) => {
     const signal = detectLimitSignal(message);
     if (signal.limited) {
       limited = true;
@@ -296,6 +277,24 @@ export async function runSession(
       body: message,
     }, knownSecrets);
     seq += 1;
+  });
+  const sessionError = outcome.error
+    ? outcome.error instanceof Error
+      ? outcome.error.message
+      : String(outcome.error)
+    : outcome.result?.is_error
+      ? `result reported is_error (${outcome.result.subtype ?? 'unknown'})`
+      : null;
+  if (sessionError) {
+    insertEvent(db, {
+      actorType: 'daemon',
+      runId,
+      factoryId: input.factoryId,
+      goalId: input.goalId,
+      taskId: input.taskId,
+      kind: 'error',
+      message: `session failed: ${sessionError}`,
+    });
   }
   for (const call of toolCalls) {
     const callInput = (typeof call.input === 'object' && call.input !== null

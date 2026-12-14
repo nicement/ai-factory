@@ -258,13 +258,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-export async function drainQuery(handle: QueryHandle): Promise<RunOutcome> {
+export async function drainQuery(
+  handle: QueryHandle,
+  onMessage?: (message: unknown) => void,
+): Promise<RunOutcome> {
   const messages: unknown[] = [];
   let sessionId: string | null = null;
   let result: ResultLike | null = null;
   try {
     for await (const message of handle) {
       messages.push(message);
+      if (onMessage) onMessage(message);
       if (!isRecord(message)) continue;
       if (message['type'] === 'system' && message['subtype'] === 'init') {
         if (typeof message['session_id'] === 'string') sessionId = message['session_id'];

@@ -340,7 +340,9 @@ function runHtml(run, messages) {
     '<p class="muted">목표 ' + esc(r.goal_title) + ' · 계정 ' + esc(r.account_name) + ' · 공장 ' + esc(r.factory_id) +
     ' · 모델 ' + esc(r.model ?? '기본값') +
     ' · 비용 $' + esc(r.cost_usd) + ' (' + esc(r.cost_source) + ') · 원문 ' + esc(r.transcript_state) +
-    ' · 메시지 ' + esc(r.stored_messages) + '개</p>' + rows + '</section>';
+    ' · 메시지 ' + esc(r.stored_messages) + '개</p>' +
+    (rows || '<p class="muted">' + (r.ended_at ? '저장된 메시지가 없습니다.' : '실행 중입니다. 메시지가 도착하는 대로 여기에 쌓입니다. 새로고침해서 확인하세요.') + '</p>') +
+    rows + '</section>';
 }
 function accountsHtml(accounts) {
   const rows = accounts.map(a =>
