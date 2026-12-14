@@ -36,6 +36,7 @@ import {
   ensureUserEnv,
   checkSchemaVersion,
   collectDaemonKnownSecrets,
+  waitingHumanPrompt,
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
 import { runGoalStep, runTaskStage, buildPrPayload } from './stages.ts';
@@ -74,7 +75,20 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
   for (const goal of waiting) {
     db.prepare(`INSERT INTO human_requests (goal_id, kind, prompt) VALUES (?, 'question', ?)`).run(
       goal.id,
-      '사람 확인이 필요합니다. 목표 상세의 이벤트와 run 내용을 확인하고, 재시도하거나 취소하세요.',
+      waitingHumanPrompt(db, goal.id),
+    );
+  }
+  const generic = db
+    .prepare(
+      `SELECT hr.id, hr.goal_id FROM human_requests hr JOIN goals g ON g.id = hr.goal_id
+        WHERE hr.status = 'open' AND hr.kind = 'question' AND g.status = 'waiting_human'
+          AND hr.prompt LIKE '사람 확인이 필요합니다. 목표 상세%'`,
+    )
+    .all() as Array<{ id: number; goal_id: number }>;
+  for (const request of generic) {
+    db.prepare(`UPDATE human_requests SET prompt = ? WHERE id = ?`).run(
+      waitingHumanPrompt(db, request.goal_id),
+      request.id,
     );
   }
   applyPendingFactoryControls(db);

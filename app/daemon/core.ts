@@ -216,6 +216,29 @@ export function getGoal(db: DatabaseSync, goalId: number): GoalRow | null {
   return row ?? null;
 }
 
+
+export function waitingHumanPrompt(db: DatabaseSync, goalId: number): string {
+  const goal = db
+    .prepare(`SELECT title, body FROM goals WHERE id = ?`)
+    .get(goalId) as { title: string; body: string } | undefined;
+  const error = db
+    .prepare(
+      `SELECT message, ts FROM events WHERE goal_id = ? AND kind = 'error' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(goalId) as { message: string; ts: string } | undefined;
+  const run = db
+    .prepare(
+      `SELECT id, role, result_subtype FROM runs WHERE goal_id = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(goalId) as { id: number; role: string; result_subtype: string | null } | undefined;
+  const lines = ['사람 확인이 필요합니다.'];
+  if (goal) lines.push('', `목표: ${goal.title}`, goal.body);
+  if (error) lines.push('', `마지막 오류: ${error.message}`);
+  if (run) lines.push(`마지막 run: ${run.id} (${run.role}${run.result_subtype ? ', ' + run.result_subtype : ''})`);
+  lines.push('', '답변하면 해당 단계부터 다시 시작합니다. 취소하려면 목표 상세에서 취소하세요.');
+  return lines.join('\n');
+}
+
 export function setGoalStatus(
   db: DatabaseSync,
   goal: GoalRow,
@@ -248,8 +271,7 @@ export function setGoalStatus(
         `INSERT INTO human_requests (goal_id, kind, prompt) VALUES (?, 'question', ?)`,
       ).run(
         goal.id,
-        opts.reason ??
-          '사람 확인이 필요합니다. 목표 상세의 이벤트와 run 내용을 확인하고, 재시도하거나 취소하세요.',
+        opts.reason ?? waitingHumanPrompt(db, goal.id),
       );
     }
   }
