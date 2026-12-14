@@ -116,17 +116,32 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
       `SELECT COALESCE(SUM(cost_usd), 0) AS c, COUNT(*) AS runs FROM runs WHERE date(started_at) = date('now')`,
     )
     .get() as { c: number; runs: number };
-  const pendingAssumptions = db
-    .prepare(
-      `SELECT COUNT(*) AS c FROM decisions WHERE source = 'assumption' AND status = 'pending_review'`,
-    )
-    .get() as { c: number };
+  const pendingAssumptions = { c: 0 };
   const pendingComments = db
     .prepare(
       `SELECT COUNT(*) AS c FROM goal_comments WHERE author = 'human' AND answered_at IS NULL`,
     )
     .get() as { c: number };
+  let fleet: unknown[] = [];
+  try {
+    fleet = db
+      .prepare(
+        `SELECT g.id, g.title, g.status, g.factory_id, g.updated_at,
+                (SELECT COALESCE(SUM(cost_usd), 0) FROM runs r WHERE r.goal_id = g.id) AS cost_usd,
+                (SELECT body FROM goal_messages m WHERE m.goal_id = g.id ORDER BY m.id DESC LIMIT 1) AS last_message,
+                (SELECT author FROM goal_messages m WHERE m.goal_id = g.id ORDER BY m.id DESC LIMIT 1) AS last_author,
+                (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id AND t.status = 'done') AS tasks_done,
+                (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id) AS tasks_total
+           FROM goals g
+          WHERE g.status NOT IN ('done', 'cancelled')
+          ORDER BY g.updated_at DESC LIMIT 20`,
+      )
+      .all();
+  } catch {
+    fleet = [];
+  }
   return ok({
+    fleet,
     active_runs: activeRuns,
     today_cost_usd: todayCost.c,
     today_runs: todayCost.runs,
@@ -252,37 +267,6 @@ export function listInbox(
         plan_id: null,
         block_id: null,
         status: 'proposed',
-      });
-    }
-  }
-  if (!kind || kind === 'assumption') {
-    const rows = db
-      .prepare(
-        `SELECT d.id, d.goal_id, d.topic, d.choice, d.rationale, d.created_at, g.title AS goal_title
-           FROM decisions d LEFT JOIN goals g ON g.id = d.goal_id
-          WHERE d.source = 'assumption' AND d.status = 'pending_review' ORDER BY d.created_at ASC`,
-      )
-      .all() as Array<{
-      id: number;
-      goal_id: number;
-      topic: string;
-      choice: string;
-      rationale: string | null;
-      created_at: string;
-      goal_title: string | null;
-    }>;
-    for (const row of rows) {
-      items.push({
-        source: 'assumption',
-        id: row.id,
-        kind: 'assumption',
-        goal_id: row.goal_id,
-        title: row.goal_title ?? `goal ${row.goal_id}`,
-        prompt: `${row.topic}: ${row.choice}${row.rationale ? '\n' + row.rationale : ''}`,
-        created_at: row.created_at,
-        plan_id: null,
-        block_id: null,
-        status: 'pending_review',
       });
     }
   }

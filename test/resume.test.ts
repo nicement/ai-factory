@@ -216,7 +216,7 @@ test('막힘 묶음 처리: 규칙으로 안 풀리는 오래된 막힘은 플�
       .prepare(`SELECT source, status FROM decisions WHERE topic = 'public_api'`)
       .get() as { source: string; status: string };
     assert.equal(assumption.source, 'assumption');
-    assert.equal(assumption.status, 'pending_review');
+    assert.equal(assumption.status, 'active');
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

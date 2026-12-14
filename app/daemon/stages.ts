@@ -63,6 +63,16 @@ import { runSession } from './runsession.ts';
 import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
 
 
+function nextFixKey(db: DatabaseSync, goalId: number, prefix: string): string {
+  const rows = db
+    .prepare(`SELECT key FROM tasks WHERE goal_id = ? AND kind = 'fix'`)
+    .all(goalId) as Array<{ key: string }>;
+  const taken = new Set(rows.map((row) => row.key));
+  let n = rows.length + 1;
+  while (taken.has(`${prefix}${n}`)) n += 1;
+  return `${prefix}${n}`;
+}
+
 function repoCwd(db: DatabaseSync, repoId: number, deps: LoopDeps): string {
   const repo = db
     .prepare(`SELECT local_path FROM repos WHERE id = ?`)
@@ -316,8 +326,8 @@ export async function runGoalStep(
             };
             db.prepare(
               `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
-               VALUES (?, ?, 'FIXM', 'fix', '마스터 통합 수정', ?, '[]', 'todo')`,
-            ).run(goalId, impl?.plan_id ?? null, JSON.stringify(fixContract));
+               VALUES (?, ?, ?, 'fix', '마스터 통합 수정', ?, '[]', 'todo')`,
+            ).run(goalId, impl?.plan_id ?? null, nextFixKey(db, goalId, 'FIXM'), JSON.stringify(fixContract));
             const current = getGoal(db, goalId);
             if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: goal.fix_rounds + 1 });
             db.prepare(`UPDATE goals SET fix_rounds = ? WHERE id = ?`).run(goal.fix_rounds + 1, goalId);
@@ -402,6 +412,10 @@ export async function runGoalStep(
               body: `작업 브랜치 ${sibling.branch}를 PR 브랜치 ${implTask.branch}에 합쳤습니다.`,
             });
           } catch (err) {
+            try {
+              executeGit(['git', '-C', reviewCwd, 'merge', '--abort']);
+            } catch {
+            }
             insertEvent(db, {
               actorType: 'daemon',
               factoryId: goal.factory_id,
@@ -409,6 +423,17 @@ export async function runGoalStep(
               kind: 'error',
               message: `sibling branch merge failed for ${sibling.branch}: ${err instanceof Error ? err.message : 'merge failed'}`,
             });
+            const current = getGoal(db, goalId);
+            if (current) {
+              setGoalStatus(db, current, 'escalate', {
+                reason: [
+                  `작업 브랜치 ${sibling.branch}를 PR 브랜치 ${implTask.branch}에 합치지 못했습니다.`,
+                  '충돌이나 커밋되지 않은 변경 때문일 수 있어, 리뷰를 돌리지 않고 멈췄습니다.',
+                  '결정할 것: 충돌을 직접 해결한 뒤 다시 시작할지, 추가 지시를 적어 마스터가 조율하게 할지, 취소할지입니다.',
+                ].join('\n'),
+              });
+            }
+            return { goalId, status: 'waiting_human', prBranch };
           }
         }
         if (siblings.length > 0) {
@@ -422,6 +447,17 @@ export async function runGoalStep(
               kind: 'error',
               message: `merged branch push failed: ${err instanceof Error ? err.message : 'push failed'}`,
             });
+            const current = getGoal(db, goalId);
+            if (current) {
+              setGoalStatus(db, current, 'escalate', {
+                reason: [
+                  `합친 PR 브랜치 ${implTask.branch}를 원격에 올리지 못했습니다.`,
+                  'PR이 최신 상태가 아니라 리뷰를 돌리지 않고 멈췄습니다.',
+                  '결정할 것: 원격 상태를 확인한 뒤 다시 시작할지, 취소할지입니다.',
+                ].join('\n'),
+              });
+            }
+            return { goalId, status: 'waiting_human', prBranch };
           }
         }
       }
@@ -561,11 +597,10 @@ export async function runGoalStep(
           db.prepare(
             `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
              VALUES (?, ?, ?, 'fix', '리뷰 수정', ?, '[]', 'todo')`,
-          ).run(goalId, implTask.plan_id, `FIX${rounds}`, JSON.stringify(fixContract));
+          ).run(goalId, implTask.plan_id, nextFixKey(db, goalId, 'FIX'), JSON.stringify(fixContract));
         }
       }
       if (rounds < MAX_FIX_ROUNDS) {
-        judgeAssumptions(db, goalId, outcome.runId, review.assumptions ?? []);
       }
       const current = getGoal(db, goalId);
       const reason =

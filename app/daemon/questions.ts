@@ -72,10 +72,16 @@ export function recordAssumption(
     rationale?: string | null;
   },
 ): number {
+  const duplicate = db
+    .prepare(
+      `SELECT id FROM decisions WHERE goal_id = ? AND topic = ? AND status IN ('active', 'pending_review') LIMIT 1`,
+    )
+    .get(input.goalId, input.topic) as { id: number } | undefined;
+  if (duplicate) return duplicate.id;
   const row = db
     .prepare(
       `INSERT INTO decisions (goal_id, task_id, topic, choice, rationale, source, status, reversible, run_id)
-       VALUES (?, ?, ?, ?, ?, 'assumption', 'pending_review', 1, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'assumption', 'active', 1, ?)`,
     )
     .run(
       input.goalId,

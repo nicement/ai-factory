@@ -208,10 +208,23 @@ function overviewHtml(o) {
     '<div class="card"><div class="num">' + esc(activeRuns.length) + '</div><div><a href="#/kanban">수행 중 에이전트</a></div>' +
     '<div class="muted">동시 실행 상한 ' + esc(o.account.max_concurrency) + ' · 공장 2 ' + (o.account.factory2_enabled ? '켜짐' : '꺼짐') + '</div></div>' +
     '<div class="card"><div class="num">' + esc(a.total) + '</div><div><a href="#/inbox">처리할 일</a></div>' +
-    '<div class="muted"><a href="#/inbox?kind=plan_approval">계획 승인 ' + esc(a.plan_approval) + '</a> · <a href="#/inbox?kind=question">질문 ' + esc(a.question) + '</a> · <a href="#/inbox?kind=block">막힘 ' + esc(a.block) + '</a> · <a href="#/inbox?kind=merge_ready">merge 준비 ' + esc(a.merge_ready) + '</a> · <a href="#/inbox?kind=assumption">가정 검토 ' + esc(o.pending_assumptions || 0) + '</a> · 댓글 대기 ' + esc(o.pending_comments || 0) + '</div></div>' +
+    '<div class="muted"><a href="#/inbox?kind=plan_approval">계획 승인 ' + esc(a.plan_approval) + '</a> · <a href="#/inbox?kind=question">질문 ' + esc(a.question) + '</a> · <a href="#/inbox?kind=block">막힘 ' + esc(a.block) + '</a> · <a href="#/inbox?kind=merge_ready">merge 준비 ' + esc(a.merge_ready) + '</a> · 댓글 대기 ' + esc(o.pending_comments || 0) + '</div></div>' +
     '<div class="card"><div class="num">' + fmtMoney(o.today_cost_usd || 0) + '</div><div><a href="#/usage">오늘 비용</a></div>' +
     '<div class="muted">오늘 run ' + esc(o.today_runs || 0) + '개</div></div>' +
     '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div><a href="#/inbox">가장 오래 기다린 요청</a></div></div></div>' +
+    '<section><h2>함대</h2><div class="fleet">' +
+    ((o.fleet || []).map(g => {
+      const run = activeRuns.find(r => r.goal_id === g.id);
+      const pct = g.tasks_total ? Math.round((g.tasks_done / g.tasks_total) * 100) : 0;
+      return '<a class="fleet-card" href="#/goals/' + g.id + '">' +
+        '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
+        (run ? '<div class="agent-row"><span class="pulse"></span>' + esc(roleLabel[run.role] || run.role) + ' 수행 중 · ' + esc(run.model || '-') + '</div>' : '') +
+        '<span class="bar-track"><span class="bar-fill" style="width:' + pct + '%"></span></span>' +
+        '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
+        (g.last_message ? '<div class="fleet-msg">' + esc(shortText(g.last_message, 120)) + '</div>' : '') +
+        '</a>';
+    }).join('') || '<p class="muted">진행 중인 목표가 없습니다.</p>') +
+    '</div></section>' +
     '<section><h2>수행 중 에이전트</h2>' + activeHtml + '</section>' +
     '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section>' +
     '<section><h2><a href="#/settings">공장</a></h2><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + factoryRows + '</table></section>' +
@@ -385,7 +398,7 @@ function planHtml(p) {
     '</section>';
 }
 function inboxHtml(data, kind) {
-  const kindLabels = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: 'merge 준비', account_mismatch: '계정', knowledge: 'knowledge', assumption: '가정 검토' };
+  const kindLabels = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: 'merge 준비', account_mismatch: '계정', knowledge: 'knowledge' };
   const tabs = [['', '전체'], ...Object.entries(kindLabels)];
   const tabHtml = tabs.map(([k, label]) =>
     '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '">' + label + '</button>').join(' ');
@@ -786,9 +799,18 @@ async function render() {
         const diff = await diffPromise;
         const diffEl = document.getElementById('diff-view');
         if (diffEl) {
-          diffEl.innerHTML = diff.available
-            ? diff.entries.map(en => '<div><b>' + esc(en.file) + '</b> <span class="muted">' + esc(en.tool) + '</span><pre>- ' + esc(en.oldText) + '\n+ ' + esc(en.newText) + '</pre></div>').join('')
-            : '<p class="muted">diff가 없습니다. Edit/Write 도구 기록이 있으면 여기에 보입니다.</p>';
+          if (diff.source === 'git' && diff.files && diff.files.length) {
+            diffEl.innerHTML = '<pre class="muted">' + esc(diff.stat || '') + '</pre>' + diff.files.map(f =>
+              '<details class="diff-file"><summary><b>' + esc(f.file) + '</b></summary><pre class="diff-patch">' +
+              f.patch.split('\n').map(line => {
+                const cls = line.startsWith('+') && !line.startsWith('+++') ? 'diff-add' : (line.startsWith('-') && !line.startsWith('---') ? 'diff-del' : '');
+                return '<span class="' + cls + '">' + esc(line) + '</span>';
+              }).join('\n') + '</pre></details>').join('');
+          } else {
+            diffEl.innerHTML = diff.available
+              ? diff.entries.map(en => '<div><b>' + esc(en.file) + '</b> <span class="muted">' + esc(en.tool) + '</span><pre>- ' + esc(en.oldText) + '\n+ ' + esc(en.newText) + '</pre></div>').join('')
+              : '<p class="muted">diff가 없습니다.</p>';
+          }
         }
       } catch (e) {
         const diffEl = document.getElementById('diff-view');

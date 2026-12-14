@@ -89,6 +89,7 @@ export function answerRequest(
   if (row.kind === 'question') {
     const goal = getGoal(db, row.goal_id);
     if (goal && goal.status === 'waiting_human') {
+      db.prepare(`UPDATE goals SET fix_rounds = 0 WHERE id = ?`).run(row.goal_id);
       setGoalStatus(db, goal, 'answer', { resumeTo: deriveRetryTarget(db, goal, {}) });
     }
   }

@@ -557,6 +557,7 @@ export function applyPendingControls(
           db.prepare(
             `UPDATE tasks SET status = 'todo', attempts = 0 WHERE goal_id = ? AND status = 'failed'`,
           ).run(goalId);
+          db.prepare(`UPDATE goals SET fix_rounds = 0 WHERE id = ?`).run(goalId);
           setGoalStatus(db, current, 'retry', { resumeTo });
         });
         result = 'retried';

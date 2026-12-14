@@ -122,6 +122,15 @@ details.raw summary { cursor: pointer; font-size: 11px; color: var(--muted); }
 .code-block code { font-family: var(--mono); font-size: 12px; background: none; padding: 0; white-space: pre; }
 .md-table { border-collapse: collapse; margin: 8px 0; }
 .md-table td { border: 1px solid var(--border); padding: 4px 10px; }
+.diff-file { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; }
+.diff-patch { overflow-x: auto; font-size: 0.85em; }
+.diff-add { color: var(--success); }
+.diff-del { color: var(--danger); }
+.fleet { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.fleet-card { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; color: var(--text); text-decoration: none; }
+.fleet-card:hover { border-color: var(--accent); }
+.fleet-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.fleet-msg { color: var(--muted); font-size: 0.9em; margin-top: 6px; overflow: hidden; }
 .agent-row { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s infinite; flex: none; }
 @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.25; } 100% { opacity: 1; } }

@@ -1,4 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 import {
   getGoal,
   setGoalStatus,
@@ -88,6 +90,40 @@ export function getGoalPr(db: DatabaseSync, goalId: number): ApiResult {
 export function getGoalDiff(db: DatabaseSync, goalId: number): ApiResult {
   const goal = getGoal(db, goalId);
   if (!goal) return fail(404, 'goal not found');
+  const task = db
+    .prepare(
+      `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL ORDER BY id LIMIT 1`,
+    )
+    .get(goalId) as { branch: string; worktree_path: string | null } | undefined;
+  const repo = db
+    .prepare(`SELECT default_branch, local_path FROM repos WHERE id = ?`)
+    .get(goal.repo_id) as { default_branch: string; local_path: string | null } | undefined;
+  if (task && repo?.local_path) {
+    try {
+      const stat = execFileSync(
+        'git',
+        ['-C', repo.local_path, 'diff', '--stat', `origin/${repo.default_branch}...${task.branch}`],
+        { encoding: 'utf-8', timeout: 10000 },
+      );
+      const patch = execFileSync(
+        'git',
+        ['-C', repo.local_path, 'diff', `origin/${repo.default_branch}...${task.branch}`],
+        { encoding: 'utf-8', timeout: 10000, maxBuffer: 2 * 1024 * 1024 },
+      );
+      const files = patch
+        .split(/^diff --git /m)
+        .filter(Boolean)
+        .map((chunk) => {
+          const firstLine = chunk.split('\n')[0] ?? '';
+          const match = firstLine.match(/b\/(.+)$/);
+          return { file: match ? match[1] : firstLine, patch: 'diff --git ' + chunk.slice(0, 20000) };
+        });
+      return ok({ goal_id: goalId, available: files.length > 0, source: 'git', branch: task.branch, stat, files, entries: [] });
+    } catch {
+      const entries = extractDiffEntries(db, goalId);
+      return ok({ goal_id: goalId, available: entries.length > 0, source: 'tools', entries, files: [] });
+    }
+  }
   const entries = extractDiffEntries(db, goalId);
-  return ok({ goal_id: goalId, available: entries.length > 0, entries });
+  return ok({ goal_id: goalId, available: entries.length > 0, source: 'tools', entries, files: [] });
 }

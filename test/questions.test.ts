@@ -146,7 +146,7 @@ test('막힘 해결: 규칙이 먼저, 없으면 캐시, 둘 다 없으면 묶�
   }
 });
 
-test('가정: 기록하면 pending_review가 되고 리뷰 판정이 fix 작업을 만든다', () => {
+test('가정: 기록하면 바로 적용되고 리뷰 판정이 fix 작업을 만든다', () => {
   const { db, dir, runId, taskId } = setup();
   try {
     const decisionId = recordAssumption(db, {
@@ -162,7 +162,7 @@ test('가정: 기록하면 pending_review가 되고 리뷰 판정이 fix 작업�
       status: string;
     };
     assert.equal(row.source, 'assumption');
-    assert.equal(row.status, 'pending_review');
+    assert.equal(row.status, 'active');
     const judged = judgeAssumptions(db, 1, runId, [
       { decision_id: decisionId, verdict: 'rejected', reason: '줄 위치가 틀렸다' },
     ]);

@@ -66,6 +66,9 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
     limited: 0,
     failed: 0,
   };
+  db.prepare(
+    `UPDATE decisions SET status = 'active' WHERE source = 'assumption' AND status = 'pending_review'`,
+  ).run();
   await resumeInterrupted(db, deps);
   await probeLimitedGoals(db, deps);
   ensureFactories(db, deps.expectedAccount.claudeAccountId);
