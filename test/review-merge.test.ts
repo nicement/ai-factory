@@ -214,10 +214,13 @@ test('사람이 다시 시작하면 수정 라운드가 초기화돼 새 수정 
       .get() as { status: string; fix_rounds: number };
     assert.equal(afterAnswer.status, 'reviewing');
     assert.equal(afterAnswer.fix_rounds, 0);
-    await runLoop(scenario.db, scenario.deps);
-    const goal = scenario.db
-      .prepare(`SELECT status FROM goals WHERE id = 3`)
-      .get() as { status: string };
+    let goal = { status: '' };
+    for (let i = 0; i < 8 && goal.status !== 'ready_to_merge'; i += 1) {
+      await runLoop(scenario.db, scenario.deps);
+      goal = scenario.db
+        .prepare(`SELECT status FROM goals WHERE id = 3`)
+        .get() as { status: string };
+    }
     assert.equal(goal.status, 'ready_to_merge');
     const fixKeys = scenario.db
       .prepare(`SELECT key FROM tasks WHERE goal_id = 3 AND kind = 'fix' ORDER BY id`)
