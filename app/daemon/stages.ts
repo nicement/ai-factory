@@ -36,6 +36,7 @@ import {
   approvePlan,
   rejectPlan,
   buildSessionPrompt,
+  restartInstructionPrompt,
   defaultExecuteGit,
   defaultGitOutput,
   defaultVerify,
@@ -105,7 +106,7 @@ export async function runGoalStep(
     }
     if (status === 'planning') {
       const knowledge = knowledgePrompt(db, goal.repo_id);
-      let prompt = buildSessionPrompt('Plan', goal, knowledge);
+      let prompt = buildSessionPrompt('Plan', goal, knowledge, restartInstructionPrompt(db, goalId));
       let outcome: Awaited<ReturnType<typeof runSession>> | null = null;
       let draft: ReturnType<typeof normalizePlanSubmission> | null = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -296,7 +297,7 @@ export async function runGoalStep(
         ? path.join(deps.workRoot, implTask.worktree_path)
         : repoCwd(db, goal.repo_id, deps);
       const reviewPrompt = [
-        buildSessionPrompt('Review', goal, knowledge),
+        buildSessionPrompt('Review', goal, knowledge, restartInstructionPrompt(db, goalId)),
         '',
         `Branch under review: ${implTask?.branch ?? '(unknown)'}`,
         `Base branch: ${repoRow?.default_branch ?? 'main'}`,
@@ -535,6 +536,7 @@ export async function runTaskStage(
         '',
         'Work only inside the current worktree. Commit your changes when done. Do not push or open a PR; the daemon does that.',
         knowledge,
+        restartInstructionPrompt(db, goal.id),
       ].filter(Boolean).join('\n'),
       cwd: worktreeAbs,
     });

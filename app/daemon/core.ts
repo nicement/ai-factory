@@ -142,13 +142,36 @@ export function defaultVerify(cmd: string, cwd: string): boolean {
   return runVerifyCommand(cmd, cwd).ok;
 }
 
-export function buildSessionPrompt(role: string, goal: GoalRow, knowledge: string): string {
+export function restartInstructionPrompt(db: DatabaseSync, goalId: number): string {
+  const row = db
+    .prepare(
+      `SELECT answer FROM human_requests
+        WHERE goal_id = ? AND kind = 'question' AND status = 'answered'
+          AND answer IS NOT NULL AND TRIM(answer) != ''
+        ORDER BY id DESC LIMIT 1`,
+    )
+    .get(goalId) as { answer: string } | undefined;
+  const answer = row?.answer.trim() ?? '';
+  if (!answer || answer === '다시 시작' || answer === 'merged') return '';
+  return [
+    'Latest restart instruction from the owner or master session. Follow it in this session:',
+    answer,
+  ].join('\n');
+}
+
+export function buildSessionPrompt(
+  role: string,
+  goal: GoalRow,
+  knowledge: string,
+  restartInstruction = '',
+): string {
   const lines = [
     `${role} goal ${goal.id}: ${goal.title}`,
     '',
     'Goal body:',
     goal.body,
   ];
+  if (restartInstruction) lines.push('', restartInstruction);
   if (role === 'Plan') {
     lines.push(
       '',
@@ -438,6 +461,26 @@ export function deriveRetryTarget(
     'ready_to_merge',
   ];
   if (requested && (resumable as string[]).includes(requested)) return requested as GoalStatus;
+  const pendingFix = db
+    .prepare(
+      `SELECT COUNT(*) AS c FROM tasks
+        WHERE goal_id = ? AND kind = 'fix' AND status IN ('todo', 'running', 'failed')`,
+    )
+    .get(goal.id) as { c: number };
+  if (pendingFix.c > 0) return 'fixing';
+  const implement = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done
+         FROM tasks WHERE goal_id = ? AND kind = 'implement'`,
+    )
+    .get(goal.id) as { total: number; done: number | null };
+  if (implement.total > 0 && implement.done === implement.total) {
+    const pr = db
+      .prepare(`SELECT id FROM artifacts WHERE goal_id = ? AND kind = 'pr' ORDER BY id LIMIT 1`)
+      .get(goal.id);
+    return pr ? 'reviewing' : 'running';
+  }
   const hasTasks = db
     .prepare(`SELECT COUNT(*) AS c FROM tasks WHERE goal_id = ?`)
     .get(goal.id) as { c: number };
