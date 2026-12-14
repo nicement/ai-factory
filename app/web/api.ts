@@ -104,7 +104,34 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
             (Date.now() - Date.parse(`${attention.oldest_open_at}Z`.replace(' ', 'T'))) / 60000,
           ),
         );
+  const activeRuns = db
+    .prepare(
+      `SELECT r.id, r.role, r.model, r.factory_id, r.started_at, r.goal_id, g.title AS goal_title
+         FROM runs r LEFT JOIN goals g ON g.id = r.goal_id
+        WHERE r.ended_at IS NULL ORDER BY r.started_at ASC`,
+    )
+    .all();
+  const todayCost = db
+    .prepare(
+      `SELECT COALESCE(SUM(cost_usd), 0) AS c, COUNT(*) AS runs FROM runs WHERE date(started_at) = date('now')`,
+    )
+    .get() as { c: number; runs: number };
+  const pendingAssumptions = db
+    .prepare(
+      `SELECT COUNT(*) AS c FROM decisions WHERE source = 'assumption' AND status = 'pending_review'`,
+    )
+    .get() as { c: number };
+  const pendingComments = db
+    .prepare(
+      `SELECT COUNT(*) AS c FROM goal_comments WHERE author = 'human' AND answered_at IS NULL`,
+    )
+    .get() as { c: number };
   return ok({
+    active_runs: activeRuns,
+    today_cost_usd: todayCost.c,
+    today_runs: todayCost.runs,
+    pending_assumptions: pendingAssumptions.c,
+    pending_comments: pendingComments.c,
     attention,
     oldest_open_minutes: oldestMinutes,
     transcript_quota: quota,
@@ -225,6 +252,37 @@ export function listInbox(
         plan_id: null,
         block_id: null,
         status: 'proposed',
+      });
+    }
+  }
+  if (!kind || kind === 'assumption') {
+    const rows = db
+      .prepare(
+        `SELECT d.id, d.goal_id, d.topic, d.choice, d.rationale, d.created_at, g.title AS goal_title
+           FROM decisions d LEFT JOIN goals g ON g.id = d.goal_id
+          WHERE d.source = 'assumption' AND d.status = 'pending_review' ORDER BY d.created_at ASC`,
+      )
+      .all() as Array<{
+      id: number;
+      goal_id: number;
+      topic: string;
+      choice: string;
+      rationale: string | null;
+      created_at: string;
+      goal_title: string | null;
+    }>;
+    for (const row of rows) {
+      items.push({
+        source: 'assumption',
+        id: row.id,
+        kind: 'assumption',
+        goal_id: row.goal_id,
+        title: row.goal_title ?? `goal ${row.goal_id}`,
+        prompt: `${row.topic}: ${row.choice}${row.rationale ? '\n' + row.rationale : ''}`,
+        created_at: row.created_at,
+        plan_id: null,
+        block_id: null,
+        status: 'pending_review',
       });
     }
   }

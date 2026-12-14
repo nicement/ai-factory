@@ -122,6 +122,15 @@ details.raw summary { cursor: pointer; font-size: 11px; color: var(--muted); }
 .code-block code { font-family: var(--mono); font-size: 12px; background: none; padding: 0; white-space: pre; }
 .md-table { border-collapse: collapse; margin: 8px 0; }
 .md-table td { border: 1px solid var(--border); padding: 4px 10px; }
+.agent-row { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s infinite; flex: none; }
+@keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.25; } 100% { opacity: 1; } }
+.bar-row { display: flex; gap: 10px; align-items: center; padding: 4px 0; }
+.bar-label { width: 90px; flex: none; }
+.bar-track { flex: 1; height: 10px; background: var(--surface-muted); border-radius: 5px; overflow: hidden; display: inline-block; vertical-align: middle; }
+.bar-track.small { width: 80px; height: 7px; margin-left: 8px; flex: none; }
+.bar-fill { display: block; height: 100%; background: var(--accent); }
+.bar-num { width: 32px; text-align: right; font-family: var(--mono); }
 .plan-task { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin: 8px 0; background: var(--surface); line-height: 1.55; }
 .pre-wrap { white-space: pre-wrap; word-break: break-word; }
 .inbox-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin: 10px 0; background: var(--surface); }

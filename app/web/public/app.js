@@ -176,24 +176,46 @@ function wireLogin() {
 }
 function overviewHtml(o) {
   const a = o.attention;
-  const factoryRows = o.factories.map(f =>
-    '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.label) + '</td><td>' + esc(f.status) + '</td><td>' +
-    esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>' + fmtMoney(f.today_cost_usd) + '</td><td>' +
-    esc(f.heartbeat_at) + '</td></tr>').join('');
+  const roleLabel = { planner: '마스터(계획)', implement: '구현', fix: '수정', review: '리뷰', verify: '검증' };
+  const activeRuns = o.active_runs || [];
+  const activeHtml = activeRuns.length
+    ? activeRuns.map(r =>
+        '<div class="agent-row"><span class="pulse"></span><b>' + esc(roleLabel[r.role] || r.role) + '</b> ' +
+        '<a href="#/goals/' + r.goal_id + '">' + esc(r.goal_title || ('목표 ' + r.goal_id)) + '</a> ' +
+        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc(r.model || '-') + ' · ' + shortTs(r.started_at) + ' 시작</span></div>').join('')
+    : '<p class="muted">지금 수행 중인 에이전트가 없습니다.</p>';
+  const statusOrder = ['draft', 'queued', 'planning', 'plan_review', 'running', 'reviewing', 'fixing', 'waiting_human', 'limited', 'paused', 'ready_to_merge', 'done', 'failed', 'cancelled'];
+  const totalGoals = Object.values(o.goals_by_status).reduce((s, c) => s + c, 0) || 1;
+  const statusBars = statusOrder.filter(s => o.goals_by_status[s]).map(s => {
+    const c = o.goals_by_status[s];
+    const pct = Math.round((c / totalGoals) * 100);
+    return '<div class="bar-row"><span class="bar-label"><a href="#/kanban">' + esc(statusLabel(s)) + '</a></span>' +
+      '<span class="bar-track"><span class="bar-fill" style="width:' + pct + '%"></span></span>' +
+      '<span class="bar-num">' + esc(c) + '</span></div>';
+  }).join('') || '<p class="muted">목표가 없습니다.</p>';
+  const factoryRows = o.factories.map(f => {
+    const budget = f.daily_budget_usd ? ' / ' + fmtMoney(f.daily_budget_usd) : '';
+    const pct = f.daily_budget_usd ? Math.min(100, Math.round((f.today_cost_usd / f.daily_budget_usd) * 100)) : 0;
+    return '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.label) + '</td><td>' + esc(f.status) + '</td><td>' +
+      esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>' + fmtMoney(f.today_cost_usd) + budget +
+      (f.daily_budget_usd ? '<span class="bar-track small"><span class="bar-fill" style="width:' + pct + '%"></span></span>' : '') +
+      '</td><td>' + esc(f.heartbeat_at) + '</td></tr>';
+  }).join('');
   const accountRows = o.accounts.map(c =>
     '<tr><td>' + esc(c.display_name) + '</td><td>' + esc(c.limit_status) + '</td><td>' +
     expiryCell(c.login_expires_at, c.login_expires_in_days) + '</td><td>' + esc(c.runs_today) + '</td></tr>').join('');
-  const statusRows = Object.entries(o.goals_by_status).map(([s, c]) =>
-    '<tr><td>' + esc(statusLabel(s)) + '</td><td>' + esc(c) + '</td></tr>').join('');
   return '<div class="cards">' +
-    '<div class="card"><div class="num">' + esc(a.total) + '</div><div>처리할 일</div>' +
-    '<div class="muted">계획 승인 ' + esc(a.plan_approval) + ' · 질문 ' + esc(a.question) + ' · 막힘 ' + esc(a.block) + ' · merge 준비 ' + esc(a.merge_ready) + ' · 경고 ' + esc(a.warning) + ' · knowledge ' + esc(a.knowledge) + '</div></div>' +
-    '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div>가장 오래 기다린 요청</div></div>' +
-    '<div class="card"><div class="num">' + esc(o.factories.length) + '</div><div>공장</div></div>' +
-    '<div class="card"><div class="num">' + esc(o.account.active_runs) + ' / ' + esc(o.account.max_concurrency) + '</div><div>계정 동시 실행</div><div class="muted">공장 2 ' + (o.account.factory2_enabled ? '켜짐' : '꺼짐') + '</div></div></div>' +
-    '<section><h2>공장</h2><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + factoryRows + '</table></section>' +
-    '<section><h2>계정</h2><table><tr><th>이름</th><th>한도</th><th>로그인 만료</th><th>오늘 run</th></tr>' + accountRows + '</table></section>' +
-    '<section><h2>목표 상태</h2><table><tr><th>상태</th><th>개수</th></tr>' + statusRows + '</table></section>';
+    '<div class="card"><div class="num">' + esc(activeRuns.length) + '</div><div><a href="#/kanban">수행 중 에이전트</a></div>' +
+    '<div class="muted">동시 실행 상한 ' + esc(o.account.max_concurrency) + ' · 공장 2 ' + (o.account.factory2_enabled ? '켜짐' : '꺼짐') + '</div></div>' +
+    '<div class="card"><div class="num">' + esc(a.total) + '</div><div><a href="#/inbox">처리할 일</a></div>' +
+    '<div class="muted"><a href="#/inbox?kind=plan_approval">계획 승인 ' + esc(a.plan_approval) + '</a> · <a href="#/inbox?kind=question">질문 ' + esc(a.question) + '</a> · <a href="#/inbox?kind=block">막힘 ' + esc(a.block) + '</a> · <a href="#/inbox?kind=merge_ready">merge 준비 ' + esc(a.merge_ready) + '</a> · <a href="#/inbox?kind=assumption">가정 검토 ' + esc(o.pending_assumptions || 0) + '</a> · 댓글 대기 ' + esc(o.pending_comments || 0) + '</div></div>' +
+    '<div class="card"><div class="num">' + fmtMoney(o.today_cost_usd || 0) + '</div><div><a href="#/usage">오늘 비용</a></div>' +
+    '<div class="muted">오늘 run ' + esc(o.today_runs || 0) + '개</div></div>' +
+    '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div><a href="#/inbox">가장 오래 기다린 요청</a></div></div></div>' +
+    '<section><h2>수행 중 에이전트</h2>' + activeHtml + '</section>' +
+    '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section>' +
+    '<section><h2><a href="#/settings">공장</a></h2><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + factoryRows + '</table></section>' +
+    '<section><h2><a href="#/accounts">계정</a></h2><table><tr><th>이름</th><th>한도</th><th>로그인 만료</th><th>오늘 run</th></tr>' + accountRows + '</table></section>';
 }
 function goalsHtml(goals, query) {
   const rows = goals.map(g =>
@@ -353,7 +375,7 @@ function planHtml(p) {
     '</section>';
 }
 function inboxHtml(data, kind) {
-  const tabs = [['', '전체'], ['plan_approval', '계획 승인'], ['question', '질문'], ['block', '막힘'], ['merge_ready', 'merge 준비'], ['account_mismatch', '계정'], ['knowledge', 'knowledge']];
+  const tabs = [['', '전체'], ['plan_approval', '계획 승인'], ['question', '질문'], ['block', '막힘'], ['merge_ready', 'merge 준비'], ['account_mismatch', '계정'], ['knowledge', 'knowledge'], ['assumption', '가정 검토']];
   const tabHtml = tabs.map(([k, label]) =>
     '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '">' + label + '</button>').join(' ');
   const rows = data.items.map(item => {
@@ -373,6 +395,8 @@ function inboxHtml(data, kind) {
       action = ' <button data-answer="' + item.id + '" data-answer-text="acknowledged">확인</button>';
     } else if (item.source === 'block') {
       action = ' <input data-answer-for="' + item.id + '" aria-label="막힘 해결 방법" placeholder="해결 방법"> <button data-block="' + item.id + '">해결</button>';
+    } else if (item.source === 'assumption') {
+      action = ' <button class="primary" data-override="' + item.id + '" data-verdict="accepted">받아들이기</button> <button data-override="' + item.id + '" data-verdict="rejected" class="danger">거부</button>';
     } else if (item.source === 'knowledge') {
       action = ' <button data-knowledge="' + item.id + '" data-kact="approve">승인</button> <button data-knowledge="' + item.id + '" data-kact="retire">폐기</button>';
     }
@@ -691,7 +715,7 @@ function settingsHtml(settings, rules, repos, operators) {
 }
 async function render() {
   const hash = location.hash.slice(2) || '';
-  const parts = hash.split('/');
+  const parts = hash.split('?')[0].split('/');
   try {
     if (parts[0] === 'goals' && parts[1]) {
       const d = await api('/api/goals/' + parts[1]);
@@ -925,10 +949,16 @@ async function render() {
         };
       }
     } else if (parts[0] === 'inbox') {
-      const params = new URLSearchParams(location.search);
+      const params = new URLSearchParams(hash.split('?')[1] || '');
       const kind = params.get('kind') || '';
       const data = await api('/api/inbox' + (kind ? ('?kind=' + encodeURIComponent(kind)) : ''));
       app.innerHTML = inboxHtml(data, kind);
+      app.querySelectorAll('[data-override]').forEach(btn => {
+        btn.onclick = async () => {
+          await api('/api/decisions/' + btn.getAttribute('data-override') + '/override', { method: 'POST', body: JSON.stringify({ verdict: btn.getAttribute('data-verdict') }) });
+          render();
+        };
+      });
       app.querySelectorAll('[data-kind]').forEach(btn => {
         btn.onclick = () => {
           location.search = btn.getAttribute('data-kind') ? ('?kind=' + encodeURIComponent(btn.getAttribute('data-kind'))) : '';
