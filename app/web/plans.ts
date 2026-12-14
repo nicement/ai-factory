@@ -3,6 +3,7 @@ import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db
 import {
   getGoal,
   setGoalStatus,
+  deriveRetryTarget,
   insertEvent,
   approvePlan,
   rejectPlan,
@@ -83,6 +84,12 @@ export function answerRequest(
     const goal = getGoal(db, row.goal_id);
     if (goal && goal.status === 'ready_to_merge') {
       setGoalStatus(db, goal, 'merged');
+    }
+  }
+  if (row.kind === 'question') {
+    const goal = getGoal(db, row.goal_id);
+    if (goal && goal.status === 'waiting_human') {
+      setGoalStatus(db, goal, 'answer', { resumeTo: deriveRetryTarget(db, goal, {}) });
     }
   }
   humanEvent(db, operatorId, {

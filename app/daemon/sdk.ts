@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
+import { query as sdkQuery, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
 import type { SDKMessage, ModelUsage } from '@anthropic-ai/claude-agent-sdk';
 import type {
   SdkQueryFactory,
@@ -45,6 +46,63 @@ export function normalizeSdkMessage(message: SDKMessage): unknown {
   };
 }
 
+
+const ack = async (): Promise<{ content: Array<{ type: 'text'; text: string }> }> => ({
+  content: [{ type: 'text', text: 'recorded by factory daemon' }],
+});
+
+export function buildFactoryMcpServer(): ReturnType<typeof createSdkMcpServer> {
+  const record = z.record(z.string(), z.unknown());
+  return createSdkMcpServer({
+    name: 'factory',
+    version: '1.0.0',
+    instructions:
+      'Factory tools. The planner must call submit_plan, the reviewer must call submit_review. Record assumptions instead of asking questions.',
+    tools: [
+      tool('submit_plan', 'Submit the plan for owner approval', {
+        summary: z.string(),
+        decisions: z.array(record).default([]),
+        tasks: z.array(record),
+      }, ack),
+      tool('submit_review', 'Submit the review verdict', {
+        verdict: z.enum(['pass', 'fail']),
+        findings: z.array(record).default([]),
+        assumptions: z.array(record).default([]),
+      }, ack),
+      tool('record_assumption', 'Record a reversible assumption', {
+        topic: z.string(),
+        choice: z.string(),
+        rationale: z.string().optional(),
+      }, ack),
+      tool('block', 'Report a blocking question for the owner', {
+        topic: z.string(),
+        detail: z.string(),
+        options: z.string().optional(),
+      }, ack),
+      tool('propose_knowledge', 'Propose reusable knowledge', {
+        scope: z.enum(['global', 'repo']).optional(),
+        title: z.string(),
+        body: z.string(),
+      }, ack),
+      tool('lookup_decisions', 'Look up past decisions', {
+        topic: z.string().optional(),
+      }, ack),
+      tool('resolve_blocks', 'Resolve open blocks', {}, ack),
+      tool('escalate_to_human', 'Escalate to the owner', {
+        reason: z.string().optional(),
+      }, ack),
+      tool('report_progress', 'Report progress', {
+        message: z.string().optional(),
+      }, ack),
+      tool('attach_artifact', 'Attach an artifact', {
+        kind: z.string().optional(),
+        ref: z.string().optional(),
+        note: z.string().optional(),
+      }, ack),
+    ],
+  });
+}
+
 export function createSdkQueryFactory(): SdkQueryFactory {
   return {
     query(request: QueryRequest): QueryHandle {
@@ -56,6 +114,9 @@ export function createSdkQueryFactory(): SdkQueryFactory {
           resume: request.sessionId,
           ...(request.model ? { model: request.model } : {}),
           allowedTools: [...(request.allowedTools ?? guard.allowedTools)],
+          mcpServers: { factory: buildFactoryMcpServer() },
+          settingSources: ['project'],
+          strictMcpConfig: true,
           canUseTool: async (toolName, input) => {
             const handler = request.canUseTool ?? guard.canUseTool;
             return handler(toolName, input as unknown);

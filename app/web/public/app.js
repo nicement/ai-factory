@@ -312,7 +312,7 @@ function inboxHtml(data, kind) {
     const batchBox = batchable ? '<input type="checkbox" aria-label="묶음 처리 선택" data-batch-source="' + item.source + '" data-batch-id="' + item.id + '" data-batch-kind="' + item.kind + '"> ' : '';
     let action = '';
     if (item.source === 'request' && item.kind === 'question') {
-      action = ' <input data-answer-for="' + item.id + '" aria-label="질문 답변" placeholder="답변"> <button data-answer="' + item.id + '">답변</button>';
+      action = ' <input data-answer-for="' + item.id + '" aria-label="질문 답변" placeholder="답변 또는 지시" size="40"> <button class="primary" data-answer="' + item.id + '">답변하고 재개</button>';
     } else if (item.source === 'request' && item.kind === 'merge_ready') {
       action = ' <button data-answer="' + item.id + '" data-answer-text="merged">merge 완료 표시</button>';
     } else if (item.source === 'request' && item.kind === 'account_mismatch') {
@@ -322,16 +322,20 @@ function inboxHtml(data, kind) {
     } else if (item.source === 'knowledge') {
       action = ' <button data-knowledge="' + item.id + '" data-kact="approve">승인</button> <button data-knowledge="' + item.id + '" data-kact="retire">폐기</button>';
     }
-    return '<tr class="' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '"><td>' + batchBox + esc(item.kind) + '</td><td>' + esc(item.title) + '</td><td>' + esc(item.prompt) + '</td><td>' + shortTs(item.created_at) + ' (' + ageMinutes(item.created_at) + '분)</td><td>' + link + goalLink + action + '</td></tr>';
+    return '<div class="inbox-card ' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '">' +
+      '<div class="inbox-head">' + batchBox + '<span class="kind">' + esc(item.kind) + '</span> ' +
+      '<b>' + esc(item.title) + '</b> <span class="muted">' + shortTs(item.created_at) + ' (' + ageMinutes(item.created_at) + '분 전)</span></div>' +
+      '<div class="inbox-prompt">' + esc(item.prompt) + '</div>' +
+      '<div class="inbox-actions">' + link + goalLink + action + '</div></div>';
   }).join('');
   for (const item of data.items) seenInboxIds.add(item.source + ':' + item.id);
-  const emptyRow = data.items.length ? '' : '<tr><td colspan="5" class="muted">처리할 요청이 없습니다.</td></tr>';
+  const emptyRow = data.items.length ? '' : '<p class="muted">처리할 요청이 없습니다.</p>';
   return '<section><h1>개입함 (' + esc(data.total) + ')</h1>' +
     '<p class="muted">질문에 답하면 데몬이 다시 시작합니다 · 막힘은 10분마다 묶어서 처리합니다 · 승인된 knowledge는 이후 프롬프트에 들어갑니다 · 계획 승인은 묶음 처리가 아니라 여기서 직접 검토합니다</p>' +
     '<p class="muted">30분 지나면 주황, 2시간 지나면 빨강으로 표시합니다</p>' +
     '<div class="tabs">' + tabHtml + '</div>' +
     '<div><input id="batch-answer" aria-label="묶음 처리 답변" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted" aria-live="polite"></span></div>' +
-    '<table><tr><th>종류</th><th>목표</th><th>내용</th><th>생성</th><th>처리</th></tr>' + rows + emptyRow + '</table></section>';
+    rows + emptyRow + '</section>';
 }
 function shortText(s, n) {
   const text = String(s ?? '');
@@ -357,13 +361,80 @@ function blockText(block) {
   }
   return '';
 }
+function renderInline(s) {
+  return s
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+}
+function renderMarkdown(text) {
+  const lines = esc(String(text ?? '')).split('\n');
+  let html = '';
+  let list = null;
+  let table = false;
+  let code = null;
+  const closeList = () => { if (list) { html += '</' + list + '>'; list = null; } };
+  const closeTable = () => { if (table) { html += '</tbody></table>'; table = false; } };
+  for (const line of lines) {
+    if (code !== null) {
+      if (/^```/.test(line)) {
+        html += '<pre class="code-block"><code>' + code.join('\n') + '</code></pre>';
+        code = null;
+      } else {
+        code.push(line);
+      }
+      continue;
+    }
+    if (/^```/.test(line)) { closeList(); closeTable(); code = []; continue; }
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    const ul = line.match(/^\s*[-*]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const quote = line.match(/^&gt;\s?(.*)$/);
+    const isTableRow = /^\|.*\|$/.test(line.trim());
+    const isTableSep = /^\|[\s:|-]+\|$/.test(line.trim());
+    if (isTableSep) continue;
+    if (isTableRow) {
+      closeList();
+      const cells = line.trim().slice(1, -1).split('|').map(c => renderInline(c.trim()));
+      if (!table) { html += '<table class="md-table"><tbody>'; table = true; }
+      html += '<tr>' + cells.map(c => '<td>' + c + '</td>').join('') + '</tr>';
+      continue;
+    }
+    closeTable();
+    if (heading) {
+      closeList();
+      const level = Math.min(heading[1].length + 2, 6);
+      html += '<h' + level + ' class="md-h">' + renderInline(heading[2]) + '</h' + level + '>';
+    } else if (ul || ol) {
+      const kind = ul ? 'ul' : 'ol';
+      if (list !== kind) { closeList(); html += '<' + kind + ' class="md-list">'; list = kind; }
+      html += '<li>' + renderInline((ul || ol)[1]) + '</li>';
+    } else if (quote) {
+      closeList();
+      html += '<blockquote class="md-quote">' + renderInline(quote[1]) + '</blockquote>';
+    } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+      closeList();
+      html += '<hr class="md-hr">';
+    } else if (!line.trim()) {
+      closeList();
+    } else {
+      closeList();
+      html += '<p class="md-p">' + renderInline(line) + '</p>';
+    }
+  }
+  if (code !== null) html += '<pre class="code-block"><code>' + code.join('\n') + '</code></pre>';
+  closeList();
+  closeTable();
+  return '<div class="md">' + html + '</div>';
+}
 function renderMessage(m) {
   const raw = m.body || m.preview || '';
   let parsed = null;
   try { parsed = JSON.parse(raw); } catch (e) { parsed = null; }
   const rawDetails = '<details class="raw"><summary>원문</summary><pre>' + esc(raw) + '</pre></details>';
   if (!parsed || typeof parsed !== 'object') {
-    return '<div class="chat-row"><div class="bubble agent">' + esc(raw) + rawDetails + '</div></div>';
+    return '<div class="chat-row"><div class="bubble agent">' + renderMarkdown(raw) + rawDetails + '</div></div>';
   }
   if (parsed.type === 'system' && parsed.subtype === 'init') {
     return '<div class="chat-divider">세션 시작 · ' + esc(parsed.model || '-') + '</div>';
@@ -860,6 +931,7 @@ async function render() {
       const run = await api('/api/runs/' + parts[1]);
       const messages = await api('/api/runs/' + parts[1] + '/messages');
       app.innerHTML = runHtml(run, messages);
+      requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
     } else if (parts[0] === 'accounts') {
       const data = await api('/api/accounts');
       app.innerHTML = accountsHtml(data.accounts);

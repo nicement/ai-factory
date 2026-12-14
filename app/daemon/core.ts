@@ -138,8 +138,29 @@ export function defaultVerify(cmd: string, cwd: string): boolean {
 }
 
 export function buildSessionPrompt(role: string, goal: GoalRow, knowledge: string): string {
-  const base = `${role} goal ${goal.id}: ${goal.title}`;
-  return knowledge ? `${base}\n${knowledge}` : base;
+  const lines = [
+    `${role} goal ${goal.id}: ${goal.title}`,
+    '',
+    'Goal body:',
+    goal.body,
+  ];
+  if (role === 'Plan') {
+    lines.push(
+      '',
+      'You are the planner. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything.',
+      'submit_plan input: { summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
+      'verify_cmd must be a single allowed command (npm test, npm run typecheck, node --test, grep ..., git status, ls, cat) with no shell metacharacters.',
+      'Record reversible assumptions with record_assumption instead of asking questions.',
+    );
+  }
+  if (role === 'Review') {
+    lines.push(
+      '',
+      'You are the reviewer. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "fail", findings: [{summary}], assumptions: [] }.',
+    );
+  }
+  if (knowledge) lines.push('', knowledge);
+  return lines.join('\n');
 }
 
 export function insertEvent(
@@ -211,9 +232,16 @@ export function setGoalStatus(
     kind: 'state',
     message: `${goal.status} -> ${result.to} (${event})`,
   });
-  if (event === 'escalate' && result.to === 'waiting_human') {
+  if (result.to === 'waiting_human' && goal.status !== 'waiting_human') {
+    db.prepare(
+      `UPDATE human_requests SET status = 'cancelled', answered_at = datetime('now')
+        WHERE goal_id = ? AND kind = 'merge_ready' AND status = 'open'`,
+    ).run(goal.id);
     const open = db
-      .prepare(`SELECT id FROM human_requests WHERE goal_id = ? AND status = 'open' LIMIT 1`)
+      .prepare(
+        `SELECT id FROM human_requests
+          WHERE goal_id = ? AND status = 'open' AND kind IN ('question', 'plan_approval') LIMIT 1`,
+      )
       .get(goal.id);
     if (!open) {
       db.prepare(
@@ -224,6 +252,18 @@ export function setGoalStatus(
           '사람 확인이 필요합니다. 목표 상세의 이벤트와 run 내용을 확인하고, 재시도하거나 취소하세요.',
       );
     }
+  }
+  if (goal.status === 'waiting_human' && result.to !== 'waiting_human') {
+    db.prepare(
+      `UPDATE human_requests SET status = 'cancelled', answered_at = datetime('now')
+        WHERE goal_id = ? AND kind = 'question' AND status = 'open'`,
+    ).run(goal.id);
+  }
+  if (result.to === 'done' || result.to === 'cancelled') {
+    db.prepare(
+      `UPDATE human_requests SET status = 'cancelled', answered_at = datetime('now')
+        WHERE goal_id = ? AND status = 'open'`,
+    ).run(goal.id);
   }
   return result;
 }
@@ -337,7 +377,7 @@ export function deriveRetryTarget(
     .get(goal.id) as { status: string } | undefined;
   if (plan?.status === 'approved') return 'running';
   if (plan) return 'planning';
-  return 'queued';
+  return goal.factory_id ? 'planning' : 'queued';
 }
 
 export function applyPendingControls(
@@ -488,18 +528,35 @@ export interface ToolCall {
 export function extractToolCalls(message: unknown): ToolCall[] {
   if (typeof message !== 'object' || message === null) return [];
   const record = message as Record<string, unknown>;
+  const normalize = (name: string): string =>
+    name.startsWith('mcp__factory__') ? name.slice('mcp__factory__'.length) : name;
+  const inner = record['message'];
+  if (inner && typeof inner === 'object') {
+    const content = (inner as Record<string, unknown>)['content'];
+    if (Array.isArray(content)) {
+      const out: ToolCall[] = [];
+      for (const block of content) {
+        if (typeof block !== 'object' || block === null) continue;
+        const b = block as Record<string, unknown>;
+        if (b['type'] === 'tool_use' && typeof b['name'] === 'string') {
+          out.push({ name: normalize(b['name']), input: b['input'] });
+        }
+      }
+      if (out.length > 0) return out;
+    }
+  }
   if (record['type'] === 'tool_use' && typeof record['tool_name'] === 'string') {
-    return [{ name: record['tool_name'], input: record['input'] }];
+    return [{ name: normalize(record['tool_name']), input: record['input'] }];
   }
   if (record['type'] === 'assistant' && typeof record['tool_name'] === 'string') {
-    return [{ name: record['tool_name'], input: record['input'] }];
+    return [{ name: normalize(record['tool_name']), input: record['input'] }];
   }
   if (Array.isArray(record['tool_calls'])) {
     const out: ToolCall[] = [];
     for (const call of record['tool_calls']) {
       if (typeof call === 'object' && call !== null) {
         const c = call as Record<string, unknown>;
-        if (typeof c['name'] === 'string') out.push({ name: c['name'], input: c['input'] });
+        if (typeof c['name'] === 'string') out.push({ name: normalize(c['name']), input: c['input'] });
       }
     }
     return out;

@@ -309,7 +309,9 @@ export async function checkMergeReadyGoals(
         prompt: `회고: 목표 ${goal.id}가 merge됐다. 교훈 0~3건을 propose_knowledge로 남긴다`,
       });
     } else if (view.state === 'closed') {
-      const result = setGoalStatus(db, full, 'closed_without_merge');
+      const result = setGoalStatus(db, full, 'closed_without_merge', {
+        reason: `PR ${branch}가 merge 없이 닫혔다. 다시 열지, 버릴지 정한다`,
+      });
       if (!result.ok) {
         summary.unknown += 1;
         continue;
@@ -321,9 +323,6 @@ export async function checkMergeReadyGoals(
         kind: 'merge',
         message: `PR closed without merge: ${branch}`,
       });
-      db.prepare(
-        `INSERT INTO human_requests (goal_id, kind, prompt) VALUES (?, 'question', ?)`,
-      ).run(goal.id, `PR ${branch}가 merge 없이 닫혔다. 다시 열지, 버릴지 정한다`);
       summary.closed += 1;
     } else if (view.state === 'open') {
       summary.open += 1;

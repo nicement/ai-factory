@@ -57,6 +57,14 @@ import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
 import { runSession } from './runsession.ts';
 import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
 
+
+function repoCwd(db: DatabaseSync, repoId: number, deps: LoopDeps): string {
+  const repo = db
+    .prepare(`SELECT local_path FROM repos WHERE id = ?`)
+    .get(repoId) as { local_path: string | null } | undefined;
+  return repo?.local_path ?? deps.repoRoot;
+}
+
 export async function runGoalStep(
   db: DatabaseSync,
   deps: LoopDeps,
@@ -102,6 +110,7 @@ export async function runGoalStep(
         factoryId: goal.factory_id ?? '',
         trigger: 'start',
         prompt: buildSessionPrompt('Plan', goal, knowledge),
+        cwd: repoCwd(db, goal.repo_id, deps),
       });
       if (outcome.concurrencyBlocked) {
         return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
@@ -140,7 +149,7 @@ export async function runGoalStep(
           message: 'planner finished without submit_plan',
         });
         const current = getGoal(db, goalId);
-        if (current) setGoalStatus(db, current, 'escalate');
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '플래너가 submit_plan 없이 끝났습니다. run 내용을 확인하고, 답변하면 계획부터 다시 시작합니다.' });
         return { goalId, status: 'waiting_human', prBranch };
       }
       const draft = call.input as PlanSubmissionDraft;
@@ -170,7 +179,16 @@ export async function runGoalStep(
       const planId = Number(planRow.lastInsertRowid);
       db.prepare(
         `INSERT INTO human_requests (goal_id, kind, prompt, plan_id, created_run_id) VALUES (?, 'plan_approval', ?, ?, ?)`,
-      ).run(goalId, draft.summary ?? '', planId, outcome.runId);
+      ).run(
+        goalId,
+        [
+          draft.summary ?? '',
+          '',
+          ...(draft.tasks ?? []).map((task) => `- ${task.key} ${task.title}`),
+        ].join('\n'),
+        planId,
+        outcome.runId,
+      );
       const current = getGoal(db, goalId);
       if (current) setGoalStatus(db, current, 'submit_plan');
       continue;
@@ -228,6 +246,7 @@ export async function runGoalStep(
         factoryId: goal.factory_id ?? '',
         trigger: 'start',
         prompt: buildSessionPrompt('Review', goal, knowledge),
+        cwd: repoCwd(db, goal.repo_id, deps),
       });
       if (outcome.concurrencyBlocked) {
         return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
@@ -402,7 +421,18 @@ export async function runTaskStage(
       role: kind === 'fix' ? 'fix' : kind === 'verify' ? 'verify' : 'implement',
       factoryId,
       trigger: kind === 'fix' ? 'resume_fix' : 'start',
-      prompt: `${kind} task ${task.key}: ${task.title}${knowledge ? `\n${knowledge}` : ''}`,
+      prompt: [
+        `${kind} task ${task.key}: ${task.title}`,
+        '',
+        `Goal: ${goal.title}`,
+        goal.body,
+        '',
+        'Task contract:',
+        task.contract,
+        '',
+        'Work only inside the current worktree. Commit your changes when done. Do not push or open a PR; the daemon does that.',
+        knowledge,
+      ].filter(Boolean).join('\n'),
       cwd: worktreeAbs,
     });
     if (outcome.concurrencyBlocked) {

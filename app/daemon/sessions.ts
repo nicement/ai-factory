@@ -24,6 +24,16 @@ export const SDK_ALLOWED_TOOLS: readonly string[] = [
   'escalate_to_human',
   'report_progress',
   'attach_artifact',
+  'mcp__factory__submit_plan',
+  'mcp__factory__submit_review',
+  'mcp__factory__record_assumption',
+  'mcp__factory__block',
+  'mcp__factory__propose_knowledge',
+  'mcp__factory__lookup_decisions',
+  'mcp__factory__resolve_blocks',
+  'mcp__factory__escalate_to_human',
+  'mcp__factory__report_progress',
+  'mcp__factory__attach_artifact',
 ];
 
 export type CanUseToolResult =

@@ -8,6 +8,7 @@ import { openDatabase, applyMigration, applyPendingMigrations, getSchemaVersion 
 import { createWebServer } from '../app/web/server.ts';
 import { setOperatorToken } from '../app/web/auth.ts';
 import { storeRunMessage } from '../app/daemon/run_messages.ts';
+import { getGoal, setGoalStatus } from '../app/daemon/main.ts';
 import { archiveRun } from '../app/daemon/archive.ts';
 import type { Server } from 'node:http';
 
@@ -310,6 +311,34 @@ test('묶음 처리: 질문 두 개를 한 번에 답한다', async (t) => {
   assert.equal(results[1]?.ok, false);
   const row = s.db.prepare(`SELECT status FROM human_requests WHERE id = 2`).get() as { status: string };
   assert.equal(row.status, 'answered');
+});
+
+test('사람 대기 질문에 답하면 목표가 재개되고, 취소하면 개입함 항목이 정리된다', async (t) => {
+  const s = await makeServer();
+  t.after(() => s.close());
+  s.db.prepare(`UPDATE goals SET status = 'waiting_human', factory_id = 'f1' WHERE id = 1`).run();
+  s.db.prepare(`DELETE FROM human_requests WHERE id = 1`).run();
+  const res = await authed(s, '/api/requests/2/answer', 'POST', { answer: '네, 넣으세요' });
+  assert.equal(res.status, 200);
+  assert.equal(getGoal(s.db, 1)?.status, 'planning');
+  const openAfterAnswer = s.db
+    .prepare(`SELECT COUNT(*) AS c FROM human_requests WHERE goal_id = 1 AND status = 'open'`)
+    .get() as { c: number };
+  assert.equal(openAfterAnswer.c, 0);
+  s.db.prepare(`UPDATE goals SET status = 'waiting_human', factory_id = 'f1' WHERE id = 2`).run();
+  s.db
+    .prepare(
+      `INSERT INTO human_requests (id, goal_id, kind, prompt, status) VALUES (10, 2, 'question', '확인 필요', 'open')`,
+    )
+    .run();
+  const goal2 = getGoal(s.db, 2);
+  assert.ok(goal2);
+  setGoalStatus(s.db, goal2, 'cancel');
+  assert.equal(getGoal(s.db, 2)?.status, 'cancelled');
+  const openAfterCancel = s.db
+    .prepare(`SELECT COUNT(*) AS c FROM human_requests WHERE goal_id = 2 AND status = 'open'`)
+    .get() as { c: number };
+  assert.equal(openAfterCancel.c, 0);
 });
 
 test('사용량·한도 화면: 일별 사용량과 한도 상태가 나온다', async (t) => {
