@@ -157,10 +157,15 @@ export interface RepoDeps {
 const REPO_NAME_PATTERN = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)?$/;
 
 function defaultExecute(command: string[]): string {
-  return execFileSync(command[0] as string, command.slice(1), {
-    encoding: 'utf-8',
-    timeout: 120000,
-  });
+  try {
+    return execFileSync(command[0] as string, command.slice(1), {
+      encoding: 'utf-8',
+      timeout: 120000,
+    });
+  } catch (err) {
+    const stderr = (err as { stderr?: string }).stderr?.trim();
+    throw new Error(stderr || (err instanceof Error ? err.message : 'command failed'));
+  }
 }
 
 export function createRepo(
@@ -197,18 +202,23 @@ export function createRepo(
         if (!login) return fail(502, 'could not resolve GitHub account');
         name = `${login}/${name}`;
       }
-      const reposRoot = deps.reposRoot ?? path.join(process.cwd(), 'data', 'repos');
+      const reposRoot = path.resolve(deps.reposRoot ?? path.join(process.cwd(), 'data', 'repos'));
       localPath = path.join(reposRoot, name.replace('/', '-'));
       if (!fs.existsSync(path.join(localPath, '.git'))) {
         fs.mkdirSync(reposRoot, { recursive: true });
         if (mode === 'create') {
-          execute(['gh', 'repo', 'create', name, `--${visibility}`, '--add-readme']);
+          try {
+            execute(['gh', 'repo', 'create', name, `--${visibility}`, '--add-readme']);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : '';
+            if (!/already exists/i.test(message)) throw err;
+          }
         }
         execute(['gh', 'repo', 'clone', name, localPath]);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'gh command failed';
-      return fail(502, `repo ${mode} failed: ${message.split('\n')[0]}`);
+      return fail(502, `repo ${mode} failed: ${message.split('\n').slice(0, 3).join(' ')}`);
     }
   }
   const existing = db.prepare(`SELECT id, local_path FROM repos WHERE name = ?`).get(name) as
