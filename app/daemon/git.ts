@@ -50,13 +50,15 @@ export function buildPrCreateCommand(
   baseBranch: string,
   caller: 'daemon' | 'session',
   repo?: string,
+  headBranch?: string,
 ): string[] {
   if (caller !== 'daemon') {
     throw new Error('open_pr is daemon-only: sessions must not call gh');
   }
+  const head = headBranch ? ['--head', headBranch] : [];
   return repo
-    ? ['gh', 'pr', 'create', '-R', repo, '--base', baseBranch, '--title', title, '--body', body]
-    : ['gh', 'pr', 'create', '--base', baseBranch, '--title', title, '--body', body];
+    ? ['gh', 'pr', 'create', '-R', repo, '--base', baseBranch, ...head, '--title', title, '--body', body]
+    : ['gh', 'pr', 'create', '--base', baseBranch, ...head, '--title', title, '--body', body];
 }
 
 export function buildPrViewCommand(prUrl: string): string[] {
