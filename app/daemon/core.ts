@@ -29,7 +29,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 6;
+export const LATEST_SCHEMA_VERSION = 7;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 export const MAX_GOAL_STEPS = 12;
@@ -86,6 +86,7 @@ export interface GoalRow {
   budget_usd: number | null;
   fix_rounds: number;
   created_by: number;
+  master_session_id: string | null;
 }
 
 export function defaultExecuteGit(argv: string[]): void {
@@ -151,7 +152,7 @@ export function buildSessionPrompt(role: string, goal: GoalRow, knowledge: strin
   if (role === 'Plan') {
     lines.push(
       '',
-      'You are the planner. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything.',
+      'You are the master session for this goal. You coordinate the work: submit a plan that splits it into tasks that subagent sessions can complete independently, with clear contracts and no hidden dependencies. The daemon runs each task as its own subagent session after the owner approves the plan. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything yourself.',
       'submit_plan input: { summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
       'Every contract field is required: spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics. Do not leave any empty.',
       'verify_cmd must be a single allowed command (npm test, npm run typecheck, node --test, grep ..., git status, ls, cat) with no shell metacharacters.',
@@ -214,7 +215,7 @@ export function insertEvent(
 export function getGoal(db: DatabaseSync, goalId: number): GoalRow | null {
   const row = db
     .prepare(
-      `SELECT id, factory_id, repo_id, title, body, priority, status, budget_usd, fix_rounds, created_by
+      `SELECT id, factory_id, repo_id, title, body, priority, status, budget_usd, fix_rounds, created_by, master_session_id
        FROM goals WHERE id = ?`,
     )
     .get(goalId) as GoalRow | undefined;

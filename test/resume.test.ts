@@ -67,7 +67,7 @@ function seedBase(db: DatabaseSync): void {
 function setup(): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-resume-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 6);
+  applyPendingMigrations(db, 7);
   seedBase(db);
   return { db, dir };
 }

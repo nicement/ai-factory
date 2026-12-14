@@ -114,7 +114,11 @@ export async function runGoalStep(
         trigger: 'start',
         prompt: buildSessionPrompt('Plan', goal, knowledge),
         cwd: repoCwd(db, goal.repo_id, deps),
+        sessionId: goal.master_session_id ?? undefined,
       });
+      if (outcome.sessionId) {
+        db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(outcome.sessionId, goalId);
+      }
       if (outcome.concurrencyBlocked) {
         return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
       }

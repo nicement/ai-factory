@@ -80,7 +80,7 @@ function seedBase(db: DatabaseSync): void {
 async function makeServer(): Promise<TestServer> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 6);
+  applyPendingMigrations(db, 7);
   seedBase(db);
   const attachmentsDir = path.join(dir, 'attachments');
   const server = createWebServer(db, path.join(dir, 'transcripts'), {
@@ -718,7 +718,7 @@ test('짧은 FACTORY_OPERATOR_TOKEN은 시작 시 거부된다', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-token-test-'));
   try {
     const db = openDatabase(path.join(dir, 'test.db'));
-    applyPendingMigrations(db, 6);
+    applyPendingMigrations(db, 7);
     db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
     assert.throws(
       () => bootstrapOperatorToken(db, { FACTORY_OPERATOR_TOKEN: 'too-short' }),
@@ -745,7 +745,7 @@ test('운영자 행이 없는 새 DB에서도 토큰 부트스트랩이 owner를
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-token-fresh-'));
   try {
     const db = openDatabase(path.join(dir, 'test.db'));
-    applyPendingMigrations(db, 6);
+    applyPendingMigrations(db, 7);
     assert.equal(bootstrapOperatorToken(db, { FACTORY_OPERATOR_TOKEN: 'c'.repeat(32) }), true);
     const row = db.prepare(`SELECT login, role, token_hash FROM operators`).get() as {
       login: string;
@@ -896,7 +896,7 @@ test('500 응답은 내부 경로를 노출하지 않고 generic 오류만 준�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-500-test-'));
   const dbPath = path.join(dir, 'test.db');
   const db = openDatabase(dbPath);
-  applyPendingMigrations(db, 6);
+  applyPendingMigrations(db, 7);
   seedBase(db);
   db.close();
   const server = createWebServer(db);

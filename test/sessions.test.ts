@@ -116,7 +116,7 @@ test('runs 기록: insert → finish로 비용 몫이 저장되고, 직전 누�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-run-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 6);
+    applyPendingMigrations(db, 7);
     db.prepare(
       `INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`,
     ).run();

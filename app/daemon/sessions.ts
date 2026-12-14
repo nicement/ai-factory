@@ -151,6 +151,7 @@ export interface ResultLike {
 
   model_usage_since_last_result?: ModelUsageLike;
   terminal_reason?: string;
+  result?: string;
   session_id?: string;
   num_turns?: number;
   permission_denials?: unknown;

@@ -505,6 +505,11 @@ async function routeWrite(
     if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
     return api.goalControl(db, id, body, operatorId);
   }
+  if (segments[1] === 'goals' && method === 'POST' && segments.length === 4 && segments[3] === 'comments') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
+    return api.createGoalComment(db, id, body, operatorId);
+  }
   if (segments[1] === 'plans' && method === 'POST' && segments.length === 4 && segments[3] === 'approve') {
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid plan id' } };

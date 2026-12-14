@@ -41,6 +41,7 @@ import {
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
 import { runGoalStep, runTaskStage, buildPrPayload } from './stages.ts';
+import { runSession } from './runsession.ts';
 import type { TaskStageResult } from './stages.ts';
 import { resumeInterrupted, probeLimitedGoals, drainBlocks, checkMergeReadyGoals } from './loopops.ts';
 
@@ -91,6 +92,56 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       waitingHumanPrompt(db, request.goal_id),
       request.id,
     );
+  }
+  const pendingComments = db
+    .prepare(
+      `SELECT c.id, c.goal_id, c.body, g.factory_id, g.master_session_id, g.title, g.body AS goal_body, g.status, r.local_path
+         FROM goal_comments c JOIN goals g ON g.id = c.goal_id JOIN repos r ON r.id = g.repo_id
+        WHERE c.author = 'human' AND c.answered_at IS NULL AND g.factory_id IS NOT NULL
+        ORDER BY c.id ASC LIMIT 5`,
+    )
+    .all() as Array<{
+    id: number;
+    goal_id: number;
+    body: string;
+    factory_id: string;
+    master_session_id: string | null;
+    title: string;
+    goal_body: string;
+    status: string;
+    local_path: string | null;
+  }>;
+  for (const comment of pendingComments) {
+    const outcome = await runSession(db, deps, {
+      goalId: comment.goal_id,
+      taskId: null,
+      role: 'planner',
+      factoryId: comment.factory_id,
+      trigger: 'resume_answer',
+      prompt: [
+        `You are the master session coordinating goal ${comment.goal_id}: ${comment.title}`,
+        comment.goal_body,
+        `Current goal status: ${comment.status}`,
+        '',
+        'The owner left a comment on the execution record:',
+        comment.body,
+        '',
+        'Reply to the owner in Korean, briefly. If the comment asks for a change, say how you will reflect it in coordination. Do not implement anything yourself.',
+      ].join('\n'),
+      cwd: comment.local_path ?? deps.repoRoot,
+      sessionId: comment.master_session_id ?? undefined,
+    });
+    if (outcome.sessionId) {
+      db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(
+        outcome.sessionId,
+        comment.goal_id,
+      );
+    }
+    const reply = outcome.result?.result?.trim() || outcome.error || '답변을 만들지 못했습니다.';
+    db.prepare(
+      `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, ?, datetime('now'))`,
+    ).run(comment.goal_id, reply, outcome.runId);
+    db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
   }
   applyPendingFactoryControls(db);
   const controlled = db

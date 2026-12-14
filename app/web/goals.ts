@@ -156,6 +156,11 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
       `SELECT id, kind, prompt, status, answer, plan_id, created_at, answered_at FROM human_requests WHERE goal_id = ? ORDER BY created_at`,
     )
     .all(goalId);
+  const comments = db
+    .prepare(
+      `SELECT id, author, body, run_id, answered_at, created_at FROM goal_comments WHERE goal_id = ? ORDER BY id`,
+    )
+    .all(goalId);
   const cost = db
     .prepare(
       `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*) AS runs FROM runs WHERE goal_id = ?`,
@@ -169,6 +174,7 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     blocks,
     artifacts,
     requests,
+    comments,
     cost_usd: cost.cost_usd,
     run_count: cost.runs,
   });
@@ -317,4 +323,28 @@ export function goalStatusForFilter(status: string): GoalStatus | null {
     'cancelled',
   ];
   return valid.includes(status as GoalStatus) ? (status as GoalStatus) : null;
+}
+
+
+export function createGoalComment(
+  db: DatabaseSync,
+  goalId: number,
+  body: unknown,
+  operatorId: number,
+): ApiResult {
+  const record = asRecord(body);
+  if (!record) return fail(400, 'body must be an object');
+  const text = reqString(record, 'body');
+  if (!text) return fail(400, 'body is required');
+  const goal = getGoal(db, goalId);
+  if (!goal) return fail(404, 'goal not found');
+  const row = db
+    .prepare(`INSERT INTO goal_comments (goal_id, author, body) VALUES (?, 'human', ?)`)
+    .run(goalId, text);
+  humanEvent(db, operatorId, {
+    goalId,
+    kind: 'goal_comment',
+    message: `comment: ${text.slice(0, 200)}`,
+  });
+  return ok({ comment_id: Number(row.lastInsertRowid) });
 }

@@ -317,6 +317,14 @@ function goalDetailHtml(d) {
     '<section><h2>첨부</h2><div id="attachments"></div>' +
     '<input type="file" id="att-file" aria-label="첨부 파일"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted" aria-live="polite"></span></section>' +
     '<section><h2>요청</h2><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></section>' +
+    '<section><h2>마스터에게 댓글</h2><div id="comments">' +
+    ((d.comments || []).map(c =>
+      '<div class="chat-row' + (c.author === 'human' ? ' right' : '') + '"><div class="bubble ' + (c.author === 'human' ? 'user' : 'agent') + '">' +
+      '<span class="kind">' + (c.author === 'human' ? '나' : '마스터') + '</span>' + renderMarkdown(c.body) +
+      (c.author === 'human' && !c.answered_at ? '<div class="muted">마스터 답변 대기 중</div>' : '') +
+      '</div></div>').join('') || '<p class="muted">댓글이 없습니다. 마스터 세션에게 묻거나 지시할 내용을 적어주세요.</p>') +
+    '</div><div class="inbox-actions"><input id="comment-input" aria-label="마스터에게 댓글" placeholder="마스터에게 댓글" size="48">' +
+    '<button id="comment-send" class="primary">댓글 달기</button><span id="comment-msg" class="muted" aria-live="polite"></span></div></section>' +
     '<section><h2>run</h2><div id="runs"></div><h2>이벤트</h2><div id="events"></div></section>';
 }
 function planHtml(p) {
@@ -794,6 +802,16 @@ async function render() {
           render();
         };
       });
+      const commentSend = document.getElementById('comment-send');
+      if (commentSend) {
+        commentSend.onclick = async () => {
+          const input = document.getElementById('comment-input');
+          const text = input ? input.value.trim() : '';
+          if (!text) return;
+          await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
+          render();
+        };
+      }
       app.querySelectorAll('[data-control]').forEach(btn => {
         btn.onclick = async () => {
           const action = btn.getAttribute('data-control');
