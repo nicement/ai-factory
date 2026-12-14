@@ -665,12 +665,12 @@ export async function runTaskStage(
   }>;
   const executeGit = deps.executeGit ?? defaultExecuteGit;
   const verify = deps.verify ?? defaultVerify;
-  for (const task of tasks) {
-    if (task.status === 'done') continue;
+  const runOne = async (task: (typeof tasks)[number]): Promise<TaskStageResult | null> => {
+    if (task.status === 'done') return null;
     if (task.status === 'failed' || task.status === 'cancelled') {
       return { ok: false };
     }
-    if (!dependenciesDone(tasks, task)) continue;
+    if (!dependenciesDone(tasks, task)) return null;
     if (task.attempts >= MAX_TASK_ATTEMPTS) {
       withTransaction(db, () => {
         db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
@@ -701,8 +701,8 @@ export async function runTaskStage(
       task.id,
     );
     const factoryId = goal.factory_id ?? '';
-    let branch = branchName(factoryId, goal.id, 'goal');
-    let worktreeRel = worktreePath(factoryId, goal.id, 0);
+    let branch = branchName(factoryId, goal.id, task.key.toLowerCase());
+    let worktreeRel = worktreePath(factoryId, goal.id, task.id);
     if (kind === 'verify' || kind === 'fix') {
       const impl = db
         .prepare(
@@ -857,7 +857,7 @@ export async function runTaskStage(
         taskId: task.id,
         runId: outcome.runId,
       });
-      continue;
+      return null;
     }
     withTransaction(db, () => {
       db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
@@ -865,6 +865,15 @@ export async function runTaskStage(
       if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 검증 명령이 실패했습니다. 다시 시작하면 이 작업부터 재시도합니다.' });
     });
     return { ok: false };
+  };
+  for (;;) {
+    const ready = tasks.filter(
+      (task) => task.status !== 'done' && task.status !== 'failed' && task.status !== 'cancelled' && dependenciesDone(tasks, task),
+    );
+    if (ready.length === 0) break;
+    const results = await Promise.all(ready.map((task) => runOne(task)));
+    const failed = results.find((result) => result !== null && !result.ok);
+    if (failed) return failed;
   }
   const remaining = db
     .prepare(`SELECT COUNT(*) AS c FROM tasks WHERE goal_id = ? AND kind = ? AND status != 'done'`)

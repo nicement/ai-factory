@@ -64,7 +64,7 @@ test('기본값은 공장 1개, 계정 동시 실행 1개이다', () => {
   }
 });
 
-test('공장 2를 켜면 f2가 생기고 계정 동시 실행이 2가 된다', () => {
+test('공장 2를 켜면 f2가 생기고 병렬 동시 실행이 된다', () => {
   const { db, dir } = openTestDb();
   try {
     db.prepare(`INSERT INTO settings (key, value) VALUES ('factory2_enabled', '1')`).run();
@@ -79,8 +79,8 @@ test('공장 2를 켜면 f2가 생기고 계정 동시 실행이 2가 된다', (
     assert.deepEqual(
       rows.map((r) => ({ id: r.id, max_concurrency: r.max_concurrency })),
       [
-        { id: 'f1', max_concurrency: 1 },
-        { id: 'f2', max_concurrency: 1 },
+        { id: 'f1', max_concurrency: 4 },
+        { id: 'f2', max_concurrency: 4 },
       ],
     );
     assert.deepEqual(ensureFactories(db, 1), ['f1', 'f2']);
@@ -102,17 +102,17 @@ test('계정 동시 실행 상한은 진행 중인 run 수로 잰다', () => {
     assert.equal(canStartRunAccountWide(db), true);
     insertRun(db, 'f1', 1);
     assert.equal(countActiveRuns(db), 1);
-    assert.equal(canStartRunAccountWide(db), false);
-    assert.equal(canStartRunInFactory(db, 'f1'), false);
+    assert.equal(canStartRunAccountWide(db), true);
+    assert.equal(canStartRunInFactory(db, 'f1'), true);
     db.prepare(`INSERT INTO settings (key, value) VALUES ('factory2_enabled', '1')`).run();
     ensureFactories(db, 1);
     assert.equal(canStartRunAccountWide(db), true);
     assert.equal(canStartRunInFactory(db, 'f2'), true);
-    assert.equal(canStartRunInFactory(db, 'f1'), false);
+    assert.equal(canStartRunInFactory(db, 'f1'), true);
     insertRun(db, 'f2', 1);
     assert.equal(countActiveRuns(db), 2);
-    assert.equal(canStartRunAccountWide(db), false);
-    assert.equal(canStartRunInFactory(db, 'f2'), false);
+    assert.equal(canStartRunAccountWide(db), true);
+    assert.equal(canStartRunInFactory(db, 'f2'), true);
     db.prepare(`UPDATE runs SET ended_at = datetime('now') WHERE factory_id = 'f1'`).run();
     assert.equal(countActiveRuns(db), 1);
     assert.equal(canStartRunAccountWide(db), true);
@@ -340,7 +340,7 @@ test('공장 2가 켜지면 두 목표가 각자 공장에서 PR까지 간다', 
   }
 });
 
-test('공장 2가 꺼져 있으면 두 번째 목표는 공장 1이 빌 때까지 기다린다', async () => {
+test('공장 1에서도 목표가 병렬로 배정된다', async () => {
   const { db, dir } = openTestDb();
   try {
     seedTwoGoals(db, false);
@@ -348,7 +348,7 @@ test('공장 2가 꺼져 있으면 두 번째 목표는 공장 1이 빌 때까�
     fs.mkdirSync(workRoot, { recursive: true });
     const deps = makeDeps(workRoot, makeFakeSdk([]));
     const first = await runLoop(db, deps);
-    assert.equal(first.readyToMerge, 1);
+    assert.equal(first.readyToMerge, 2);
     const afterFirst = db.prepare(`SELECT id, factory_id, status FROM goals ORDER BY id`).all() as Array<{
       id: number;
       factory_id: string | null;
@@ -358,11 +358,11 @@ test('공장 2가 꺼져 있으면 두 번째 목표는 공장 1이 빌 때까�
       afterFirst.map((g) => ({ id: g.id, factory_id: g.factory_id, status: g.status })),
       [
         { id: 1, factory_id: 'f1', status: 'ready_to_merge' },
-        { id: 2, factory_id: null, status: 'queued' },
+        { id: 2, factory_id: 'f1', status: 'ready_to_merge' },
       ],
     );
     const second = await runLoop(db, deps);
-    assert.equal(second.readyToMerge, 1);
+    assert.equal(second.readyToMerge, 0);
     const afterSecond = db.prepare(`SELECT id, factory_id, status FROM goals ORDER BY id`).all() as Array<{
       id: number;
       factory_id: string;

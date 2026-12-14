@@ -3,8 +3,8 @@ import { getSettingBoolean, FACTORY2_ENABLED_KEY } from '../shared/settings.ts';
 
 export const FACTORY_1_ID = 'f1';
 export const FACTORY_2_ID = 'f2';
-export const PILOT_MAX_CONCURRENCY = 1;
-export const ACCOUNT_MAX_CONCURRENCY = 2;
+export const PILOT_MAX_CONCURRENCY = 4;
+export const ACCOUNT_MAX_CONCURRENCY = 4;
 
 export function isFactory2Enabled(db: DatabaseSync): boolean {
   return getSettingBoolean(db, FACTORY2_ENABLED_KEY, false);
@@ -21,14 +21,15 @@ export function enabledFactoryIds(db: DatabaseSync): string[] {
 export function ensureFactories(db: DatabaseSync, accountId: number): string[] {
   db.prepare(
     `INSERT OR IGNORE INTO factories (id, label, expected_account_id, max_concurrency)
-     VALUES (?, 'factory 1', ?, 1)`,
+     VALUES (?, 'factory 1', ?, 4)`,
   ).run(FACTORY_1_ID, accountId);
   if (isFactory2Enabled(db)) {
     db.prepare(
       `INSERT OR IGNORE INTO factories (id, label, expected_account_id, max_concurrency)
-       VALUES (?, 'factory 2', ?, 1)`,
+       VALUES (?, 'factory 2', ?, 4)`,
     ).run(FACTORY_2_ID, accountId);
   }
+  db.prepare(`UPDATE factories SET max_concurrency = 4 WHERE max_concurrency < 4`).run();
   return enabledFactoryIds(db);
 }
 
