@@ -101,7 +101,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
               (SELECT COUNT(*) FROM goals g WHERE g.factory_id = f.id
                 AND g.status IN (${ACTIVE_GOAL_STATUS_SQL})) AS active_goals,
               (SELECT COALESCE(SUM(cost_usd), 0) FROM runs r WHERE r.factory_id = f.id
-                AND date(r.started_at) = date('now')) AS today_cost_usd
+                AND date(r.started_at, 'localtime') = date('now', 'localtime')) AS today_cost_usd
          FROM factories f ORDER BY f.id`,
     )
     .all() as Array<Record<string, unknown>>;
@@ -109,7 +109,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
     .prepare(
       `SELECT id, display_name, email, limit_status, limited_until, login_expires_at,
               (SELECT COUNT(*) FROM runs r WHERE r.claude_account_id = claude_accounts.id
-                AND date(r.started_at) = date('now')) AS runs_today
+                AND date(r.started_at, 'localtime') = date('now', 'localtime')) AS runs_today
          FROM claude_accounts ORDER BY id`,
     )
     .all() as Array<Record<string, unknown>>;
@@ -142,7 +142,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
     .all();
   const todayCost = db
     .prepare(
-      `SELECT COALESCE(SUM(cost_usd), 0) AS c, COUNT(*) AS runs FROM runs WHERE date(started_at) = date('now')`,
+      `SELECT COALESCE(SUM(cost_usd), 0) AS c, COUNT(*) AS runs FROM runs WHERE date(started_at, 'localtime') = date('now', 'localtime')`,
     )
     .get() as { c: number; runs: number };
   const pendingAssumptions = { c: 0 };
@@ -313,7 +313,7 @@ export function listFactories(db: DatabaseSync): ApiResult {
                 AND g.status IN (${ACTIVE_GOAL_STATUS_SQL})) AS active_goals,
               (SELECT COUNT(*) FROM runs r WHERE r.factory_id = f.id AND r.ended_at IS NULL) AS active_runs,
               (SELECT COALESCE(SUM(cost_usd), 0) FROM runs r WHERE r.factory_id = f.id
-                AND date(r.started_at) = date('now')) AS today_cost_usd
+                AND date(r.started_at, 'localtime') = date('now', 'localtime')) AS today_cost_usd
          FROM factories f ORDER BY f.id`,
     )
     .all() as Array<Record<string, unknown>>;

@@ -169,7 +169,7 @@ export async function probeLimitedGoals(
     const probes = db
       .prepare(
         `SELECT COUNT(*) AS c FROM events
-          WHERE kind = 'limit_probe' AND claude_account_id = ? AND date(ts) = date('now')`,
+          WHERE kind = 'limit_probe' AND claude_account_id = ? AND date(ts, 'localtime') = date('now', 'localtime')`,
       )
       .get(account.id) as { c: number };
     if (!canAutoResume(probes.c)) continue;
