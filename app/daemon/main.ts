@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
-import { getSetting, DAEMON_POLL_MS_KEY } from '../shared/settings.ts';
+import { getSetting, getSettingBoolean, DAEMON_POLL_MS_KEY } from '../shared/settings.ts';
 import { ACTIVE_GOAL_STATUSES } from '../shared/types.ts';
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
 import { buildProductionLoopDeps } from './sdk.ts';
@@ -263,7 +263,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       }
     });
   }
-  const triageRequests = db
+  const triageRequests = !getSettingBoolean(db, 'rule_master_auto_resolve', true) ? [] : db
     .prepare(
       `SELECT hr.id, hr.goal_id, hr.prompt, g.factory_id, g.master_session_id, g.title, g.body AS goal_body, r.local_path
          FROM human_requests hr JOIN goals g ON g.id = hr.goal_id JOIN repos r ON r.id = g.repo_id
