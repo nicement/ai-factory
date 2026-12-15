@@ -536,3 +536,67 @@ test('B11: migrationPath pads versions and applyPendingMigrations reaches the la
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('approvePlan cancels unfinished tasks from older plans', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-replan-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyAll(db);
+    seedBase(db);
+    db.prepare(
+      `INSERT INTO goals (id, repo_id, title, body, created_by, status)
+       VALUES (1, 1, '기능 추가', '기능을 추가한다', 1, 'plan_review')`,
+    ).run();
+    const runRow = db
+      .prepare(`INSERT INTO runs (goal_id, role, factory_id, trigger) VALUES (1, 'planner', 'f1', 'start')`)
+      .run();
+    const runId = Number(runRow.lastInsertRowid);
+    db.prepare(
+      `INSERT INTO plans (id, goal_id, version, summary, body, run_id, status) VALUES (1, 1, 1, 'old', '{}', ?, 'approved')`,
+    ).run(runId);
+    const draft = {
+      deliverable: 'code',
+      summary: '기능을 추가한다',
+      decisions: [],
+      tasks: [
+        {
+          key: 'impl',
+          kind: 'implement',
+          title: '기능 구현',
+          depends_on: [],
+          contract: {
+            spec: '기능을 구현한다',
+            acceptance: '기능이 동작한다',
+            scope_in: ['src'],
+            scope_out: ['다른 기능'],
+            owned_paths: ['src/feature.ts'],
+            defaults: ['기존 동작 유지'],
+            verify_cmd: 'npm test',
+            topics: ['feature'],
+          },
+        },
+      ],
+    };
+    db.prepare(
+      `INSERT INTO plans (id, goal_id, version, summary, body, run_id, status) VALUES (2, 1, 2, 'new', ?, ?, 'proposed')`,
+    ).run(JSON.stringify(draft), runId);
+    db.prepare(
+      `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
+       VALUES (1, 1, 'impl', 'implement', 'old todo', '{}', '[]', 'todo'),
+              (1, 1, 'done-task', 'implement', 'old done', '{}', '[]', 'done')`,
+    ).run();
+    const result = approvePlan(db, 2, 1);
+    assert.equal(result.ok, true, result.reason);
+    const rows = db
+      .prepare(`SELECT plan_id, key, status FROM tasks WHERE goal_id = 1 ORDER BY id`)
+      .all() as Array<{ plan_id: number; key: string; status: string }>;
+    assert.deepEqual(rows.map((row) => ({ ...row })), [
+      { plan_id: 1, key: 'impl', status: 'cancelled' },
+      { plan_id: 1, key: 'done-task', status: 'done' },
+      { plan_id: 2, key: 'impl', status: 'todo' },
+    ]);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

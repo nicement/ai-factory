@@ -65,9 +65,11 @@ import { runSession, isDeferredOutcome } from './runsession.ts';
 import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
 
 
+const LATEST_PLAN_TASKS_SQL = `AND (plan_id = (SELECT MAX(id) FROM plans WHERE plans.goal_id = tasks.goal_id) OR NOT EXISTS (SELECT 1 FROM plans WHERE plans.goal_id = tasks.goal_id))`;
+
 function nextFixKey(db: DatabaseSync, goalId: number, prefix: string): string {
   const rows = db
-    .prepare(`SELECT key FROM tasks WHERE goal_id = ? AND kind = 'fix'`)
+    .prepare(`SELECT key FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'fix'`)
     .all(goalId) as Array<{ key: string }>;
   const taken = new Set(rows.map((row) => row.key));
   let n = rows.length + 1;
@@ -102,7 +104,7 @@ function collectReport(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, runId: n
   if (existing) return;
   const tasks = db
     .prepare(
-      `SELECT contract, worktree_path FROM tasks WHERE goal_id = ? AND worktree_path IS NOT NULL ORDER BY id`,
+      `SELECT contract, worktree_path FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND worktree_path IS NOT NULL ORDER BY id`,
     )
     .all(goal.id) as Array<{ contract: string; worktree_path: string }>;
   const seen = new Set<string>();
@@ -363,13 +365,13 @@ export async function runGoalStep(
         }
         const integrationTask = db
           .prepare(
-            `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+            `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
           )
           .get(goalId) as { branch: string | null; worktree_path: string } | undefined;
         if (integrationTask) {
           const siblings = db
             .prepare(
-              `SELECT DISTINCT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL AND branch != ?`,
+              `SELECT DISTINCT branch FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND branch IS NOT NULL AND branch != ?`,
             )
             .all(goalId, integrationTask.branch ?? '') as Array<{ branch: string }>;
           const merged = mergeBranchesIntoWorktree(
@@ -406,11 +408,11 @@ export async function runGoalStep(
         if (checked.c === 0) {
           const implTask = db
             .prepare(
-              `SELECT worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+              `SELECT worktree_path FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
             )
             .get(goalId) as { worktree_path: string } | undefined;
           const taskRows = db
-            .prepare(`SELECT key, title, status FROM tasks WHERE goal_id = ? ORDER BY id`)
+            .prepare(`SELECT key, title, status FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} ORDER BY id`)
             .all(goalId) as Array<{ key: string; title: string; status: string }>;
           const outcome = await runSession(db, deps, {
             goalId,
@@ -457,7 +459,7 @@ export async function runGoalStep(
           });
           if (decision?.action === 'retry' && decision.instruction) {
             const impl = db
-              .prepare(`SELECT plan_id, contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`)
+              .prepare(`SELECT plan_id, contract FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' ORDER BY id LIMIT 1`)
               .get(goalId) as { plan_id: number | null; contract: string } | undefined;
             const baseContract = impl ? parseJson<Record<string, unknown>>(impl.contract) : { ok: false as const };
             const fixContract = {
@@ -492,7 +494,7 @@ export async function runGoalStep(
         continue;
       }
       const implTask = db
-        .prepare(`SELECT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL ORDER BY id LIMIT 1`)
+        .prepare(`SELECT branch FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND branch IS NOT NULL ORDER BY id LIMIT 1`)
         .get(goalId) as { branch: string } | undefined;
       if (implTask?.branch && planDeliverable(db, goalId) !== 'report') {
         const repoRow = db
@@ -512,7 +514,7 @@ export async function runGoalStep(
           });
           db.prepare(
             `UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = (
-               SELECT id FROM tasks WHERE goal_id = ? AND kind = 'fix' AND status = 'done' ORDER BY id DESC LIMIT 1
+               SELECT id FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'fix' AND status = 'done' ORDER BY id DESC LIMIT 1
              )`,
           ).run(goalId);
           const current = getGoal(db, goalId);
@@ -529,7 +531,7 @@ export async function runGoalStep(
       const knowledge = knowledgePrompt(db, goal.repo_id);
       const implTask = db
         .prepare(
-          `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+          `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
         )
         .get(goalId) as { branch: string | null; worktree_path: string } | undefined;
       const planRow = db
@@ -545,7 +547,7 @@ export async function runGoalStep(
       if (implTask?.branch) {
         const siblings = db
           .prepare(
-            `SELECT DISTINCT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL AND branch != ?`,
+            `SELECT DISTINCT branch FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND branch IS NOT NULL AND branch != ?`,
           )
           .all(goalId, implTask.branch) as Array<{ branch: string }>;
         const executeGit = deps.executeGit ?? defaultExecuteGit;
@@ -753,7 +755,7 @@ export async function runGoalStep(
       if (rounds < MAX_FIX_ROUNDS) {
         const implTask = db
           .prepare(
-            `SELECT plan_id, contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`,
+            `SELECT plan_id, contract FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' ORDER BY id LIMIT 1`,
           )
           .get(goalId) as { plan_id: number | null; contract: string } | undefined;
         if (implTask) {
@@ -807,7 +809,7 @@ export async function runTaskStage(
 ): Promise<TaskStageResult> {
   const allTasks = db
     .prepare(
-      `SELECT id, key, kind, title, contract, depends_on, status, attempts, version FROM tasks WHERE goal_id = ? ORDER BY id ASC`,
+      `SELECT id, key, kind, title, contract, depends_on, status, attempts, version FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} ORDER BY id ASC`,
     )
     .all(goal.id) as Array<{
     id: number;
@@ -878,7 +880,7 @@ export async function runTaskStage(
     if (kind === 'verify' || kind === 'fix') {
       const impl = db
         .prepare(
-          `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+          `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
         )
         .get(goal.id) as { branch: string; worktree_path: string } | undefined;
       if (!impl) {
@@ -935,7 +937,7 @@ export async function runTaskStage(
       if (keys.length > 0) {
         const dependencyRows = db
           .prepare(
-            `SELECT key, branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND status = 'done'`,
+            `SELECT key, branch FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND status = 'done'`,
           )
           .all(goal.id) as Array<{ key: string; branch: string | null }>;
         const byKey = new Map(dependencyRows.map((row) => [row.key, row.branch]));
@@ -1126,7 +1128,7 @@ export async function runTaskStage(
   }
   const remainingRows = db
     .prepare(
-      `SELECT key, status, depends_on FROM tasks WHERE goal_id = ? AND kind = ? AND status != 'done' ORDER BY id`,
+      `SELECT key, status, depends_on FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = ? AND status != 'done' ORDER BY id`,
     )
     .all(goal.id, kind) as Array<{ key: string; status: string; depends_on: string }>;
   if (remainingRows.length > 0) {
@@ -1158,7 +1160,7 @@ export function buildPrPayload(
   goal: GoalRow,
 ): { ok: boolean; branch: string; title: string; body: string; pushCommand: string[]; prCommand: string[]; error?: string } {
   const task = db
-    .prepare(`SELECT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`)
+    .prepare(`SELECT branch FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' ORDER BY id LIMIT 1`)
     .get(goal.id) as { branch: string | null } | undefined;
   const branch = task?.branch ?? '';
   const factoryId = goal.factory_id ?? '';

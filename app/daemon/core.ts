@@ -776,6 +776,11 @@ export function approvePlan(
     db.prepare(
       `UPDATE human_requests SET status = 'answered', answer = 'approved', answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
     ).run(operatorId, planId);
+    db.prepare(
+      `UPDATE tasks SET status = 'cancelled', version = version + 1
+        WHERE goal_id = ? AND (plan_id IS NULL OR plan_id != ?)
+          AND status IN ('todo', 'blocked', 'failed')`,
+    ).run(plan.goal_id, plan.id);
     const tasks = normalizePlanTasks(draft.tasks ?? []);
     for (const task of tasks) {
       db.prepare(
