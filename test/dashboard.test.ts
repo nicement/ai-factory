@@ -352,14 +352,30 @@ test('개입함은 계획 승인·질문·막힘만 합치고 knowledge는 주�
     const inboxData = inbox.data as {
       items: Array<{ kind: string; source: string }>;
       total: number;
+      counts: Record<string, number>;
     };
     assert.equal(inboxData.total, 3);
+    assert.deepEqual(inboxData.counts, {
+      total: 3,
+      plan_approval: 1,
+      question: 1,
+      block: 1,
+      merge_ready: 0,
+      account_mismatch: 0,
+    });
     const kinds = inboxData.items.map((i) => i.kind).sort();
     assert.deepEqual(kinds, ['block', 'plan_approval', 'question']);
     const filtered = await get(t, '/api/inbox?kind=question');
-    const filteredData = filtered.data as { items: Array<{ kind: string }> };
+    const filteredData = filtered.data as {
+      items: Array<{ kind: string }>;
+      total: number;
+      counts: Record<string, number>;
+    };
     assert.equal(filteredData.items.length, 1);
     assert.equal(filteredData.items[0]?.kind, 'question');
+    assert.equal(filteredData.total, 1);
+    assert.equal(filteredData.counts['total'], 3);
+    assert.equal(filteredData.counts['block'], 1);
   } finally {
     await t.close();
   }

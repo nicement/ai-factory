@@ -64,7 +64,9 @@ export function listGoals(
       `SELECT g.id, g.factory_id, g.repo_id, r.name AS repo_name, g.title, g.body, g.priority,
               g.status, g.budget_usd, g.fix_rounds, g.created_by, g.created_at, g.started_at, g.finished_at,
               (SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE goal_id = g.id) AS cost_usd,
-              (SELECT COUNT(*) FROM runs WHERE goal_id = g.id) AS run_count
+              (SELECT COUNT(*) FROM runs WHERE goal_id = g.id) AS run_count,
+              (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id AND t.status = 'done') AS tasks_done,
+              (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id) AS tasks_total
          FROM goals g JOIN repos r ON r.id = g.repo_id
         ${clause}
         ORDER BY g.priority DESC, g.id DESC`,

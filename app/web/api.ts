@@ -277,7 +277,30 @@ export function listInbox(
     }
   }
   items.sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
-  return ok({ items: items.slice(0, limit), total: items.length });
+  const requestCounts = db
+    .prepare(
+      `SELECT kind, COUNT(*) AS c FROM human_requests WHERE status = 'open' GROUP BY kind`,
+    )
+    .all() as Array<{ kind: string; c: number }>;
+  const byKind: Record<string, number> = {};
+  for (const row of requestCounts) byKind[row.kind] = row.c;
+  const blockCount = db
+    .prepare(`SELECT COUNT(*) AS c FROM blocks WHERE status = 'open'`)
+    .get() as { c: number };
+  const counts = {
+    total:
+      (byKind['plan_approval'] ?? 0) +
+      (byKind['question'] ?? 0) +
+      blockCount.c +
+      (byKind['merge_ready'] ?? 0) +
+      (byKind['account_mismatch'] ?? 0),
+    plan_approval: byKind['plan_approval'] ?? 0,
+    question: byKind['question'] ?? 0,
+    block: blockCount.c,
+    merge_ready: byKind['merge_ready'] ?? 0,
+    account_mismatch: byKind['account_mismatch'] ?? 0,
+  };
+  return ok({ items: items.slice(0, limit), total: items.length, counts });
 }
 
 export function listFactories(db: DatabaseSync): ApiResult {

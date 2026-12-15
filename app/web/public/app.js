@@ -1,6 +1,21 @@
+const roleLabel = { planner: '마스터(계획)', implement: '구현', fix: '수정', review: '리뷰', verify: '검증' };
+const REQUEST_KIND_LABELS = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: 'merge 준비', account_mismatch: '계정' };
+const REQUEST_STATUS_LABELS = { open: '열림', answered: '답변됨', cancelled: '취소' };
+function promptHtml(text) {
+  const full = String(text ?? '');
+  if (full.length <= 240) return '<div class="inbox-prompt">' + esc(full) + '</div>';
+  return '<div class="inbox-prompt">' + esc(shortText(full, 240)) + '</div>' +
+    '<details><summary class="muted">전체 내용 보기 (' + full.length + '자)</summary><div class="inbox-prompt">' + esc(full) + '</div></details>';
+}
+function shortPath(value) {
+  const text = String(value ?? '');
+  if (!text) return '-';
+  const parts = text.split('/').filter(Boolean);
+  if (parts.length <= 2) return text;
+  return '…/' + parts.slice(-2).join('/');
+}
 function overviewHtml(o) {
   const a = o.attention;
-  const roleLabel = { planner: '마스터(계획)', implement: '구현', fix: '수정', review: '리뷰', verify: '검증' };
   const activeRuns = o.active_runs || [];
   const activeHtml = activeRuns.length
     ? activeRuns.map(r =>
@@ -39,7 +54,6 @@ function overviewHtml(o) {
     '<div class="muted">오늘 run ' + esc(o.today_runs || 0) + '개</div></div>' +
     '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div><a href="#/inbox">가장 오래 기다린 요청</a></div></div></div>' +
     (o.update_available ? '<section><p class="gate-closed">새 버전 ' + esc(o.update_available) + '개 커밋이 있습니다. bash scripts/update.sh 로 업데이트하세요.</p></section>' : '') +
-    '<section><h2>기록 검색</h2><input aria-label="기록 검색" id="transcript-search" placeholder="run 기록에서 찾기"> <button id="transcript-search-btn">검색</button><div id="transcript-results"></div></section>' +
     '<section><h2>함대</h2>' + (o.github_account ? '<p class="muted">GitHub 계정: ' + esc(o.github_account) + ' (레포와 PR은 이 계정으로 만들어집니다)</p>' : '') + '<div class="fleet">' +
     ((o.fleet || []).map(g => {
       const run = activeRuns.find(r => r.goal_id === g.id);
@@ -47,7 +61,7 @@ function overviewHtml(o) {
       return '<a class="fleet-card" href="#/goals/' + g.id + '">' +
         '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
         (run ? '<div class="agent-row"><span class="pulse"></span>' + esc(roleLabel[run.role] || run.role) + ' 수행 중 · ' + esc(run.model || '-') + '</div>' : '') +
-        '<span class="bar-track"><span class="bar-fill status-bg-' + esc(s) + '" style="width:' + pct + '%"></span></span>' +
+        '<span class="bar-track"><span class="bar-fill status-bg-' + esc(g.status) + '" style="width:' + pct + '%"></span></span>' +
         '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
         '<div class="fleet-gate">' + (g.plan_approved ? '<span class="gate-open">승인 게이트 통과</span>' : '<span class="gate-closed">승인 게이트 대기 — 실행 불가</span>') +
         ' <span class="muted">사람 개입 ' + esc(g.human_questions || 0) + '회 · 마스터 자동 해결 ' + esc(g.master_resolved || 0) + '회</span></div>' +
@@ -55,19 +69,23 @@ function overviewHtml(o) {
         '</a>';
     }).join('') || '<p class="muted">진행 중인 목표가 없습니다.</p>') +
     '</div></section>' +
-    '<section><h2>수행 중 에이전트</h2>' + activeHtml + '</section>' +
+    (activeRuns.length
+      ? '<section><h2>수행 중 에이전트 (' + esc(activeRuns.length) + ')</h2>' + activeHtml + '</section>'
+      : '<section><p class="muted">수행 중 에이전트 0 — 지금 수행 중인 에이전트가 없습니다.</p></section>') +
     '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section>' +
-    '<section><h2><a href="#/settings">공장</a></h2><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + factoryRows + '</table></section>' +
-    '<section><h2><a href="#/accounts">계정</a></h2><table><tr><th>이름</th><th>한도</th><th>로그인 만료</th><th>오늘 run</th></tr>' + accountRows + '</table></section>';
+    '<section><details><summary><h2 style="display:inline">공장 (' + esc(o.factories.length) + ')</h2></summary><p class="muted"><a href="#/settings">설정에서 공장 보기</a></p><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + (factoryRows || '<tr><td colspan="6" class="muted">공장이 없습니다.</td></tr>') + '</table></details></section>' +
+    '<section><details><summary><h2 style="display:inline">계정 (' + esc(o.accounts.length) + ')</h2></summary><p class="muted"><a href="#/accounts">계정 화면에서 보기</a></p><table><tr><th>이름</th><th>한도</th><th>로그인 만료</th><th>오늘 run</th></tr>' + (accountRows || '<tr><td colspan="4" class="muted">계정이 없습니다.</td></tr>') + '</table></details></section>' +
+    '<section><details><summary><h2 style="display:inline">기록 검색</h2></summary><input aria-label="기록 검색" id="transcript-search" placeholder="run 기록에서 찾기"> <button id="transcript-search-btn">검색</button><div id="transcript-results"></div></details></section>';
 }
 function goalsHtml(goals, query) {
   const rows = goals.map(g =>
-    '<tr><td class="muted">#' + g.id + '</td><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></td><td>' +
+    '<tr><td class="muted">#' + g.id + '</td><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></td>' +
+    '<td>' + (g.tasks_total ? esc(g.tasks_done) + '/' + esc(g.tasks_total) : '<span class="muted">-</span>') + '</td><td>' +
     esc(g.factory_id) + '</td><td>' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td>' + fmtMoney(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
   const repos = query.repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
     '<option value="new">+ 새 레포 만들기</option>' +
     '<option value="clone">+ 기존 레포 가져오기</option>';
-  const emptyRow = goals.length ? '' : '<tr><td colspan="7" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
+  const emptyRow = goals.length ? '' : '<tr><td colspan="9" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
   return '<section><details><summary><h1 style="display:inline">+ 새 목표 등록</h1></summary>' +
     '<label>제목 <input id="g-title" aria-label="목표 제목" placeholder="제목" size="40"></label> ' +
     '<label>레포 <select id="g-repo" aria-label="레포">' + repos + '</select></label> ' +
@@ -84,7 +102,7 @@ function goalsHtml(goals, query) {
     ['draft','queued','planning','plan_review','running','reviewing','fixing','waiting_human','ready_to_merge','done','paused','limited','failed','cancelled'].map(s => '<option value="' + s + '">' + esc(statusLabel(s)) + '</option>').join('') +
     '</select></label> <label>공장 <input id="f-factory" aria-label="공장 필터" size="6"></label> ' +
     '<button id="f-apply">필터</button>' +
-    '<table><tr><th>제목</th><th>상태</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + emptyRow + '</table></section>';
+    '<table><tr><th>#</th><th>제목</th><th>상태</th><th>진행</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + emptyRow + '</table></section>';
 }
 function goalControlsHtml(status) {
   const pause = '<button data-control="pause">일시정지</button> ';
@@ -136,7 +154,7 @@ function goalDetailHtml(d) {
       '<div class="muted">v' + esc(p.version) + ' ' + esc(planStatusLabel(p.status)) + ' · ' + esc(p.summary) + '</div>').join('');
     planSection = '<div><b>v' + esc(latestPlan.version) + ' · ' + esc(planStatusLabel(latestPlan.status)) + ' · ' + (parsed.deliverable === 'report' ? '보고서 목표 (PR 없음)' : '코드 변경 목표') + '</b>' +
       (latestPlan.status === 'proposed' ? ' <a class="btn" href="#/plans/' + latestPlan.id + '">검토하고 승인</a>' : '') +
-      '<details><summary>' + esc(shortText(latestPlan.summary, 200)) + '</summary><p>' + esc(latestPlan.summary) + '</p></details>' + planDecisions + planTasks + (history ? '<details><summary class="muted">이전 계획</summary>' + history + '</details>' : '') + '</div>';
+      '<details><summary>' + esc(shortText(latestPlan.summary, 200)) + '</summary><p>' + esc(latestPlan.summary) + '</p></details>' + planDecisions + planTasks + (history ? '<details><summary class="muted">이전 계획 (' + esc(d.plans.length - 1) + ')</summary>' + history + '</details>' : '') + '</div>';
   } else if (g.status === 'planning' || g.status === 'queued' || g.status === 'draft') {
     planSection = '<p class="muted">아직 계획이 없습니다. 플래너가 계획을 제출하면 여기에 나타납니다.</p>';
   } else if (g.status === 'waiting_human' || g.status === 'failed') {
@@ -171,20 +189,24 @@ function goalDetailHtml(d) {
   }).join('');
   const reportMessages = (d.messages || []).filter(m => m.kind === 'report');
   const reportSection = reportMessages.length
-    ? '<section><h2>보고서</h2>' + reportMessages.map(m => renderMarkdown(m.body)).join('') + '</section>'
+    ? '<section data-tab="기록"><h2>보고서</h2>' + reportMessages.map(m => renderMarkdown(m.body)).join('') + '</section>'
     : '';
   const reqRows = d.requests.map(r =>
-    '<tr><td>' + esc(r.kind) + '</td><td class="pre-wrap">' + esc(r.prompt) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.answer) + '</td></tr>').join('');
+    '<tr><td>' + esc(REQUEST_KIND_LABELS[r.kind] || r.kind) + '</td><td class="pre-wrap">' + promptHtml(r.prompt) + '</td><td>' + esc(REQUEST_STATUS_LABELS[r.status] || r.status) + '</td><td class="pre-wrap">' + esc(shortText(r.answer, 240)) + '</td></tr>').join('');
+  const tasksDone = d.tasks.filter(t => t.status === 'done').length;
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' + activeHtml +
-    '<p class="muted">상태 ' + esc(statusLabel(g.status)) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
-    ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
+    '<p><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span> <span class="muted">공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
+    ' · 작업 ' + esc(tasksDone) + '/' + esc(d.tasks.length) + ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</span></p>' +
     goalControlsHtml(g.status) +
-    '<span id="ctl-msg" class="muted" aria-live="polite"></span></details></section>' +
-    '<section><details><summary><h2 style="display:inline">결정과 가정</h2></summary><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
-    '<section><h2>계획</h2>' + planSection + '</section>' +
+    '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
+    '<div class="tabs" role="tablist">' +
+    ['작업', '대화', '계획', '기록'].map((label, i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + '</button>').join('') +
+    '</div>' +
+    '<section data-tab="계획"><details><summary><h2 style="display:inline">결정과 가정 (' + esc(d.decisions.length) + ')</h2></summary><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
+    '<section data-tab="계획"><h2>계획</h2>' + planSection + '</section>' +
     '<div class="goal-grid">' +
-    '<section><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
-    '<section><h2>마스터와 에이전트 대화</h2><div id="goal-messages">' +
+    '<section data-tab="작업"><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
+    '<section data-tab="대화"><h2>마스터와 에이전트 대화</h2><div id="goal-messages">' +
     ((d.messages || []).filter(m => m.kind !== 'report').map(m => {
       const labels = { master: '마스터', agent: '에이전트', human: '나', system: '시스템' };
       const cls = m.author === 'human' ? ' right' : '';
@@ -196,14 +218,14 @@ function goalDetailHtml(d) {
     '</div></section>' +
     '</div>' +
     reportSection +
-    '<section><details><summary><h2 style="display:inline">산출물</h2></summary><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
-    '<section><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
-    '<section><h2>diff 미리보기</h2><div id="diff-view"><span class="muted">불러오는 중…</span></div></section>' +
-    '<section><details><summary><h2 style="display:inline">첨부</h2></summary><div id="attachments"></div>' +
-    '<input type="file" id="att-file" aria-label="첨부 파일"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted" aria-live="polite"></span></section>' +
-    '<section><details><summary><h2 style="display:inline">요청</h2></summary><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></details></section>' +
+    '<section data-tab="기록"><details><summary><h2 style="display:inline">산출물 (' + esc(d.artifacts.length) + ')</h2></summary><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
+    '<section data-tab="기록"><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
+    '<section data-tab="기록"><h2>diff 미리보기</h2><div id="diff-view"><span class="muted">불러오는 중…</span></div></section>' +
+    '<section data-tab="기록"><details><summary><h2 style="display:inline">첨부</h2></summary><div id="attachments"></div>' +
+    '<input type="file" id="att-file" aria-label="첨부 파일"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted" aria-live="polite"></span></details></section>' +
+    '<section data-tab="기록"><details><summary><h2 style="display:inline">요청 (' + esc(d.requests.length) + ')</h2></summary><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></details></section>' +
 
-    '<section><h2>마스터에게 댓글</h2><div id="comments">' +
+    '<section data-tab="대화"><h2>마스터에게 댓글</h2><div id="comments">' +
     ((d.comments || []).map(c =>
       '<div class="chat-row' + (c.author === 'human' ? ' right' : '') + '"><div class="bubble ' + (c.author === 'human' ? 'user' : 'agent') + '">' +
       '<span class="kind">' + (c.author === 'human' ? '나' : '마스터') + '</span>' + renderMarkdown(c.body) +
@@ -211,7 +233,7 @@ function goalDetailHtml(d) {
       '</div></div>').join('') || '<p class="muted">댓글이 없습니다. 마스터 세션에게 묻거나 지시할 내용을 적어주세요.</p>') +
     '</div><div class="inbox-actions"><input id="comment-input" aria-label="마스터에게 댓글" placeholder="마스터에게 댓글" size="48">' +
     '<button id="comment-send" class="primary">댓글 달기</button><span id="comment-msg" class="muted" aria-live="polite"></span></div></section>' +
-    '<section><h2>run</h2><div id="runs"></div><h2>이벤트</h2><div id="events"></div></section>';
+    '<section><details><summary><h2 style="display:inline">run · 이벤트</h2></summary><h3 id="runs-heading">run</h3><div id="runs"></div><h3 id="events-heading">이벤트</h3><div id="events"></div></details></section>';
 }
 function planHtml(p) {
   const parsed = p.plan.parsed || {};
@@ -239,10 +261,15 @@ function planHtml(p) {
     '</section>';
 }
 function inboxHtml(data, kind) {
-  const kindLabels = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: 'merge 준비', account_mismatch: '계정' };
+  const kindLabels = REQUEST_KIND_LABELS;
+  const counts = data.counts || {};
+  const allTotal = counts.total ?? data.total;
   const tabs = [['', '전체'], ...Object.entries(kindLabels)];
-  const tabHtml = tabs.map(([k, label]) =>
-    '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '">' + label + '</button>').join(' ');
+  const tabHtml = tabs.map(([k, label]) => {
+    const count = k === '' ? allTotal : (counts[k] ?? 0);
+    const disabled = k !== '' && count === 0 && kind !== k;
+    return '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '"' + (disabled ? ' disabled' : '') + '>' + label + ' (' + esc(count) + ')</button>';
+  }).join(' ');
   const rows = data.items.map(item => {
     const isNew = !seenInboxIds.has(item.source + ':' + item.id);
     const link = item.plan_id ? ' <a class="btn" href="#/plans/' + item.plan_id + '">검토</a>' : '';
@@ -266,12 +293,12 @@ function inboxHtml(data, kind) {
     return '<div class="inbox-card ' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '">' +
       '<div class="inbox-head">' + batchBox + '<span class="kind">' + esc(kindLabels[item.kind] || item.kind) + '</span> ' +
       '<b>' + esc(item.title) + '</b> <span class="muted">' + shortTs(item.created_at) + ' (' + ageMinutes(item.created_at) + '분 전)</span></div>' +
-      '<div class="inbox-prompt">' + esc(item.prompt) + '</div>' +
+      promptHtml(item.prompt) +
       '<div class="inbox-actions">' + link + goalLink + action + '</div></div>';
   }).join('');
   for (const item of data.items) seenInboxIds.add(item.source + ':' + item.id);
   const emptyRow = data.items.length ? '' : '<p class="muted">처리할 요청이 없습니다.</p>';
-  return '<section><h1>개입함 (' + esc(data.total) + ')</h1>' +
+  return '<section><h1>개입함 (' + esc(allTotal) + ')</h1>' +
     '<p class="muted">질문에 답하면 데몬이 다시 시작합니다 · 막힘은 10분마다 묶어서 처리합니다 · knowledge 제안은 규칙 화면에서 검토합니다 · 계획 승인은 묶음 처리가 아니라 여기서 직접 검토합니다</p>' +
     '<p class="muted">30분 지나면 주황, 2시간 지나면 빨강으로 표시합니다</p>' +
     '<div class="tabs">' + tabHtml + '</div>' +
@@ -450,7 +477,7 @@ function runHtml(run, messages) {
     (r.prompt ? '<div class="chat-row right"><div class="bubble user"><span class="kind">지시</span><div>' + esc(r.prompt) + '</div></div></div>' : '') +
     '<details class="terminal-box"' + (r.ended_at ? '' : ' open') + '><summary>터미널</summary><pre class="terminal">' + esc(terminal || (r.ended_at ? '' : '실행 중…')) + '</pre></details>' +
     (rows || '<p class="muted">' + (r.ended_at ? '저장된 메시지가 없습니다.' : '실행 중입니다. 메시지가 도착하는 대로 여기에 쌓입니다.') + '</p>') +
-    rows + '</section>';
+    '</section>';
 }
 function accountsHtml(accounts) {
   const rows = accounts.map(a =>
@@ -506,7 +533,7 @@ function opsHtml(o) {
     '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + expiryCell(a.login_expires_at) + '</td></tr>').join('');
   const backupRows = o.backups.map(b =>
     '<tr><td>' + esc(b.name) + '</td><td>' + esc(formatBytes(b.size_bytes)) + '</td><td>' + shortTs(b.mtime) + '</td></tr>').join('');
-  return '<section><h1>운영</h1><div class="cards">' +
+  return '<section><h1>운영</h1><p class="muted"><a href="#/accounts">계정</a> · <a href="#/usage">사용량</a> · <a href="#/activity">활동</a> · <a href="#/templates">템플릿</a> · <a href="#/rules">규칙·지식</a> · <a href="#/kanban">칸반</a></p><div class="cards">' +
     '<div class="card"><div class="num">' + esc(o.node_version) + '</div><div>Node 버전</div></div>' +
     '<div class="card"><div class="num">' + esc(formatBytes(o.db_size_bytes)) + '</div><div>DB 크기</div></div>' +
     '<div class="card"><div class="num">' + (q ? Math.round(q.ratio * 100) + '%' : '-') + '</div><div>원문 용량 (' + (q ? esc(formatBytes(q.usedBytes)) + ' / ' + esc(formatBytes(q.quotaBytes)) : '-') + ') · ' + (q ? esc(q.level) : '-') + '</div></div>' +
@@ -549,7 +576,7 @@ function rulesHtml(rules, knowledge, repos) {
     '<label>주제 패턴 <input id="r-topic" aria-label="규칙 주제 패턴" placeholder="주제 패턴" size="20"></label> <label>답변 <input id="r-answer" aria-label="규칙 답변" placeholder="답변" size="30"></label> ' +
     '<label>범위 <select id="r-scope" aria-label="규칙 범위"><option value="global">global</option><option value="repo">repo</option></select></label> ' +
     '<label>레포 <select id="r-repo" aria-label="규칙 레포">' + repoOptions + '</select></label> <button class="primary" id="r-create">규칙 만들기</button> <span id="r-msg" class="muted" aria-live="polite"></span>' +
-    '<table><tr><th>주제</th><th>답변</th><th>범위</th><th>상태</th><th></th></tr>' + ruleRows + '</table>' +
+    '<table><tr><th>주제</th><th>답변</th><th>범위</th><th>상태</th><th></th></tr>' + (ruleRows || '<tr><td colspan="5" class="muted">규칙이 없습니다. 위에서 만들 수 있습니다.</td></tr>') + '</table>' +
     '<h2>knowledge</h2><table><tr><th>제목</th><th>내용</th><th>범위</th><th>상태</th><th></th></tr>' + (knowRows || '<tr><td colspan="5" class="muted">없음</td></tr>') + '</table></section>';
 }
 const MODEL_ROLES = [
@@ -565,19 +592,39 @@ const MODEL_PROFILE_DESCRIPTIONS = {
   savings: '구현을 Haiku로, 가장 많이 절약. 구현 품질 위험 있음',
   custom: '역할별로 직접 선택',
 };
+const SETTING_LABELS = {
+  transcript_quota_gb: { label: '기록 보관 용량', unit: 'GB', desc: 'run 원문 기록을 보관할 최대 용량입니다.' },
+  block_batch_minutes: { label: '막힘 묶음 간격', unit: '분', desc: '막힘 요청을 묶어서 처리하는 간격입니다.' },
+  factory2_enabled: { label: '공장 2 사용', unit: '', desc: '켜면 두 번째 공장도 목표를 실행합니다.', toggle: true },
+  daemon_poll_ms: { label: '데몬 확인 간격', unit: 'ms', desc: '데몬이 새 일을 확인하는 간격입니다.' },
+  max_parallel: { label: '동시 실행 상한', unit: '개', desc: '한 번에 동시에 실행하는 작업 수의 상한입니다. (1–8)' },
+};
 function settingsHtml(settings, rules, repos, operators) {
   const ruleRows = rules.map(r =>
     '<tr><td>' + esc(r.topic_pattern) + '</td><td>' + esc(r.answer) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td><td><button data-rule="' + r.id + '" data-enabled="' + (r.enabled ? 'false' : 'true') + '">' + (r.enabled ? '끄기' : '켜기') + '</button></td></tr>').join('');
   const repoRows = repos.map(r =>
-    '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.default_branch) + '</td><td>' + esc(r.owner_factory_id) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td><td class="muted">' + esc(r.local_path || '-') + '</td></tr>').join('');
+    '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.default_branch) + '</td><td>' + esc(r.owner_factory_id) + '</td><td>' + (r.enabled ? '켜짐' : '꺼짐') + '</td><td class="muted" title="' + esc(r.local_path || '') + '">' + esc(shortPath(r.local_path)) + '</td></tr>').join('');
+  const opRoleLabels = { owner: '소유자', viewer: '보기 전용' };
   const opRows = operators.map(o =>
-    '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(o.role) + '</td><td>' + esc(o.disabled_at) + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
+    '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(opRoleLabels[o.role] || o.role) + '</td><td>' + (o.disabled_at ? shortTs(o.disabled_at) : '<span class="muted">-</span>') + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
   const storedKeys = new Set(settings.stored_keys || []);
   const modelKeys = new Set(MODEL_ROLES.map((r) => r.key));
-  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k)).map(([k, v]) =>
-    '<tr><td>' + esc(k) + '</td><td><input data-setting-key="' + esc(k) + '" aria-label="설정 ' + esc(k) + '" value="' + esc(v) + '" size="12"></td>' +
-    '<td>' + (storedKeys.has(k) ? '' : '<span class="muted">기본값</span>') + '</td>' +
-    '<td><button data-setting-save="' + esc(k) + '">저장</button></td></tr>').join('');
+  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k)).map(([k, v]) => {
+    const meta = SETTING_LABELS[k] || { label: k, unit: '', desc: '' };
+    const secondsHint = k === 'daemon_poll_ms' && Number.isFinite(Number(v))
+      ? ' <span class="muted">약 ' + esc(Math.round(Number(v) / 100) / 10) + '초</span>' : '';
+    const valueCell = meta.toggle
+      ? '<select data-setting-key="' + esc(k) + '" aria-label="' + esc(meta.label) + '">' +
+        '<option value="1"' + (String(v) === '1' ? ' selected' : '') + '>켜짐</option>' +
+        '<option value="0"' + (String(v) === '1' ? '' : ' selected') + '>꺼짐</option></select>'
+      : '<input data-setting-key="' + esc(k) + '" aria-label="' + esc(meta.label) + '" value="' + esc(v) + '" size="12">' +
+        (meta.unit ? ' <span class="muted">' + esc(meta.unit) + '</span>' : '') + secondsHint;
+    return '<tr><td><b>' + esc(meta.label) + '</b>' +
+      (meta.desc ? '<div class="muted">' + esc(meta.desc) + '</div>' : '') +
+      '<div class="muted">' + esc(k) + '</div></td><td>' + valueCell + '</td>' +
+      '<td>' + (storedKeys.has(k) ? '' : '<span class="muted">기본값</span>') + '</td>' +
+      '<td><button data-setting-save="' + esc(k) + '">저장</button></td></tr>';
+  }).join('');
   const profile = settings.model_profile || 'balanced';
   const profileOptions = ['balanced', 'quality', 'savings', 'custom'].map((p) =>
     '<label><input type="radio" name="model-profile" value="' + p + '" data-profile="' + p + '" aria-label="프로파일 ' + p + '"' + (profile === p ? ' checked' : '') + '> ' + p + ' — ' + MODEL_PROFILE_DESCRIPTIONS[p] + '</label><br>').join('');
@@ -588,15 +635,15 @@ function settingsHtml(settings, rules, repos, operators) {
   }).join('');
   const modelSection = '<h2>모델 프로파일</h2><p>현재 프로파일: <strong>' + esc(profile) + '</strong> <span class="muted">(다섯 역할이 프리셋과 정확히 일치하지 않으면 custom입니다. 회고는 항상 haiku입니다.)</span></p>' +
     profileOptions + '<p>' + roleSelects + '</p><p><span id="model-msg" class="muted" aria-live="polite"></span></p>';
-  return '<section><h1>설정</h1><h2>settings</h2><p class="muted">기본값으로 표시된 값은 저장된 선택이 아니라 내장 기본값입니다. 저장하면 그 값이 적용됩니다.</p>' + modelSection +
-    '<h2>기타 설정</h2><table><tr><th>키</th><th>값</th><th></th><th></th></tr>' + settingRows + '</table>' +
-    '<h2>rules (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + ruleRows + '</table>' +
-    '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + repoRows + '</table>' +
+  return '<section><h1>설정</h1><p class="muted">기본값으로 표시된 값은 저장된 선택이 아니라 내장 기본값입니다. 저장하면 그 값이 적용됩니다.</p>' + modelSection +
+    '<h2>기타 설정</h2><table><tr><th>설정</th><th>값</th><th></th><th></th></tr>' + (settingRows || '<tr><td colspan="4" class="muted">설정이 없습니다.</td></tr>') + '</table>' +
+    '<h2>규칙 (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + (ruleRows || '<tr><td colspan="4" class="muted">규칙이 없습니다. 규칙 화면에서 만들 수 있습니다.</td></tr>') + '</table>' +
+    '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + (repoRows || '<tr><td colspan="5" class="muted">레포가 없습니다. 아래에서 만들거나 가져오세요.</td></tr>') + '</table>' +
     '<p><label>레포 이름 <input id="repo-name" aria-label="레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
     '<label>공개 범위 <select id="repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label> ' +
     '<button id="repo-create">새 레포 만들기</button> <button id="repo-clone">기존 레포 가져오기</button> ' +
     '<span id="repo-msg" class="muted" aria-live="polite"></span></p>' +
-    '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th><th>토큰 만료</th></tr>' + opRows + '</table></section>';
+    '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th><th>토큰 만료</th></tr>' + (opRows || '<tr><td colspan="5" class="muted">운영자가 없습니다.</td></tr>') + '</table></section>';
 }
 let lastHash = null;
 async function render() {
@@ -609,14 +656,24 @@ async function render() {
     if (parts[0] === 'goals' && parts[1]) {
       const d = await api('/api/goals/' + parts[1]);
       app.innerHTML = goalDetailHtml(d);
+      const applyTab = (label) => {
+        document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== label; });
+        document.querySelectorAll('[data-goal-tab]').forEach(el => el.classList.toggle('active', el.dataset.goalTab === label));
+      };
+      document.querySelectorAll('[data-goal-tab]').forEach(el => { el.onclick = () => applyTab(el.dataset.goalTab); });
+      applyTab('작업');
       if (scrollY) window.scrollTo(0, scrollY);
       const loadRuns = async () => {
         const el = document.getElementById('runs');
         if (!el) return;
         try {
           const runs = await api('/api/goals/' + parts[1] + '/runs');
+          const heading = document.getElementById('runs-heading');
+          if (heading) heading.textContent = 'run (' + runs.runs.length + ')';
+          const resultLabels = { success: '성공', error: '오류' };
+          const transcriptLabels = { live: '기록 중', hot: '최근 기록', archived: '보관됨', missing: '기록 없음' };
           el.innerHTML = runs.runs.map(r =>
-            '<div><a href="#/runs/' + r.id + '">run ' + r.id + ' ' + esc(r.role) + '</a> ' + esc(r.result_subtype) + ' ' + fmtMoney(r.cost_usd) + ' ' + esc(r.transcript_state) + '</div>').join('') || 'run 없음';
+            '<div><a href="#/runs/' + r.id + '">run ' + r.id + ' ' + esc(roleLabel[r.role] || r.role) + '</a> ' + esc(resultLabels[r.result_subtype] || r.result_subtype || '') + ' ' + fmtMoney(r.cost_usd) + ' ' + esc(transcriptLabels[r.transcript_state] || r.transcript_state || '') + '</div>').join('') || '<p class="muted">run이 없습니다.</p>';
         } catch (e) {
           el.innerHTML = '<p>run 목록을 불러오지 못했습니다. ' + esc(e.message) + '</p><button data-retry-runs>다시 시도</button>';
           const btn = el.querySelector('[data-retry-runs]');
@@ -628,8 +685,11 @@ async function render() {
         if (!el) return;
         try {
           const events = await api('/api/goals/' + parts[1] + '/events');
+          const heading = document.getElementById('events-heading');
+          if (heading) heading.textContent = '이벤트 (' + events.events.length + ')';
+          const actorLabels = { human: '사람', daemon: '데몬', agent: '에이전트' };
           el.innerHTML = events.events.map(e =>
-            '<div>' + shortTs(e.ts) + ' ' + esc(e.actor_type) + ' ' + esc(e.kind) + ' ' + esc(e.message) + '</div>').join('') || '이벤트 없음';
+            '<div>' + shortTs(e.ts) + ' ' + esc(actorLabels[e.actor_type] || e.actor_type) + ' · ' + esc(e.message) + ' <span class="muted">' + esc(e.kind) + '</span></div>').join('') || '<p class="muted">이벤트가 없습니다.</p>';
         } catch (e) {
           el.innerHTML = '<p>이벤트를 불러오지 못했습니다. ' + esc(e.message) + '</p><button data-retry-events>다시 시도</button>';
           const btn = el.querySelector('[data-retry-events]');

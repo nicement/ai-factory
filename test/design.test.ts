@@ -196,6 +196,56 @@ test('C10: 계획 상태도 한글 라벨로 표시된다', () => {
   assert.ok(APP_JS.includes('statusLabel(p.plan.goal_status)'));
 });
 
+test('UX: 함대 바는 목표 상태를 쓰고 roleLabel은 전역에 한 번만 정의된다', () => {
+  assert.ok(APP_JS.includes("status-bg-' + esc(g.status)"));
+  assert.equal(APP_JS.split('const roleLabel').length - 1, 1);
+  assert.ok(APP_JS.indexOf('const roleLabel') < APP_JS.indexOf('function overviewHtml'));
+});
+
+test('UX: 목표 목록 헤더에 #와 진행 열이 있고 빈 행 colspan이 맞는다', () => {
+  assert.ok(APP_JS.includes('<th>#</th><th>제목</th><th>상태</th><th>진행</th>'));
+  assert.ok(APP_JS.includes('colspan="9"'));
+  assert.ok(APP_JS.includes('g.tasks_done'));
+});
+
+test('UX: 개입함은 긴 내용을 접고 필터 탭에 개수를 보여준다', () => {
+  assert.ok(APP_JS.includes('전체 내용 보기'));
+  assert.ok(APP_JS.includes('data.counts'));
+  assert.ok(APP_JS.includes("' disabled'"));
+  assert.ok(APP_JS.includes('promptHtml(item.prompt)'));
+  assert.ok(INDEX_HTML.includes('.tabs button:disabled'));
+});
+
+test('UX: 개요는 기록 검색을 아래로 접고 공장·계정을 접는다', () => {
+  assert.ok(APP_JS.indexOf('<h2>함대</h2>') < APP_JS.indexOf('기록 검색'));
+  assert.ok(APP_JS.includes("공장 (' + esc(o.factories.length)"));
+  assert.ok(APP_JS.includes("계정 (' + esc(o.accounts.length)"));
+  assert.ok(APP_JS.includes('수행 중 에이전트 0'));
+});
+
+test('UX: 설정은 한글 라벨·단위·토글을 쓰고 raw 제목이 없다', () => {
+  for (const label of ['기록 보관 용량', '막힘 묶음 간격', '공장 2 사용', '데몬 확인 간격', '동시 실행 상한']) {
+    assert.ok(APP_JS.includes(label), `missing setting label ${label}`);
+  }
+  assert.ok(!APP_JS.includes('<h2>settings</h2>'));
+  assert.ok(APP_JS.includes("toggle: true"));
+  assert.ok(APP_JS.includes('<option value="1"'));
+  assert.ok(APP_JS.includes('규칙이 없습니다'));
+  assert.ok(APP_JS.includes('shortPath(r.local_path)'));
+  assert.ok(APP_JS.includes("owner: '소유자'"));
+});
+
+test('UX: 목표 상세 접힌 섹션에 개수가 있고 요청 종류·상태가 한글이다', () => {
+  assert.ok(APP_JS.includes("결정과 가정 (' + esc(d.decisions.length)"));
+  assert.ok(APP_JS.includes("산출물 (' + esc(d.artifacts.length)"));
+  assert.ok(APP_JS.includes("요청 (' + esc(d.requests.length)"));
+  assert.ok(APP_JS.includes("plan_approval: '계획 승인'"));
+  assert.ok(APP_JS.includes("open: '열림'"));
+  assert.ok(APP_JS.includes("answered: '답변됨'"));
+  assert.ok(APP_JS.includes('run · 이벤트'));
+  assert.ok(!APP_JS.includes('id="ctl-msg" class="muted" aria-live="polite"></span></details>'));
+});
+
 const MIGRATION1 = fs.readFileSync(new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url), 'utf-8');
 const MIGRATION2 = fs.readFileSync(new URL('../app/shared/schema/migrations/002_init.sql', import.meta.url), 'utf-8');
 const MIGRATION3 = fs.readFileSync(new URL('../app/shared/schema/migrations/003_init.sql', import.meta.url), 'utf-8');
