@@ -131,7 +131,10 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
         );
   const activeRuns = db
     .prepare(
-      `SELECT r.id, r.role, r.model, r.factory_id, r.started_at, r.goal_id, g.title AS goal_title
+      `SELECT r.id, r.role, r.model, r.factory_id, r.started_at, r.goal_id, g.title AS goal_title,
+              (SELECT m.tool_name FROM run_messages m WHERE m.run_id = r.id AND m.tool_name IS NOT NULL ORDER BY m.seq DESC LIMIT 1) AS last_tool,
+              (SELECT substr(m.preview, 1, 120) FROM run_messages m WHERE m.run_id = r.id ORDER BY m.seq DESC LIMIT 1) AS last_preview,
+              (SELECT MAX(m.ts) FROM run_messages m WHERE m.run_id = r.id) AS last_at
          FROM runs r LEFT JOIN goals g ON g.id = r.goal_id
         WHERE r.ended_at IS NULL ORDER BY r.started_at ASC`,
     )

@@ -6,7 +6,9 @@ function overviewHtml(o) {
     ? activeRuns.map(r =>
         '<div class="agent-row"><span class="pulse"></span><b>' + esc(roleLabel[r.role] || r.role) + '</b> ' +
         '<a href="#/goals/' + r.goal_id + '">' + esc(r.goal_title || ('목표 ' + r.goal_id)) + '</a> ' +
-        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과</span></div>').join('')
+        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과</span>' +
+        (r.last_tool ? '<div class="muted">지금: ' + esc(r.last_tool) + (r.last_preview ? ' — ' + esc(shortText(r.last_preview, 100)) : '') + '</div>' : '<div class="muted">아직 도구 호출이 없습니다.</div>') +
+        '</div>').join('')
     : '<p class="muted">지금 수행 중인 에이전트가 없습니다.</p>';
   const statusOrder = ['draft', 'queued', 'planning', 'plan_review', 'running', 'reviewing', 'fixing', 'waiting_human', 'limited', 'paused', 'ready_to_merge', 'done', 'failed', 'cancelled'];
   const totalGoals = Object.values(o.goals_by_status).reduce((s, c) => s + c, 0) || 1;
@@ -177,8 +179,8 @@ function goalDetailHtml(d) {
     '<p class="muted">상태 ' + esc(statusLabel(g.status)) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
     goalControlsHtml(g.status) +
-    '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
-    '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></section>' +
+    '<span id="ctl-msg" class="muted" aria-live="polite"></span></details></section>' +
+    '<section><details><summary><h2 style="display:inline">결정과 가정</h2></summary><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
     '<section><h2>계획</h2>' + planSection + '</section>' +
     '<div class="goal-grid">' +
     '<section><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
@@ -194,12 +196,12 @@ function goalDetailHtml(d) {
     '</div></section>' +
     '</div>' +
     reportSection +
-    '<section><h2>산출물</h2><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></section>' +
+    '<section><details><summary><h2 style="display:inline">산출물</h2></summary><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
     '<section><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
     '<section><h2>diff 미리보기</h2><div id="diff-view"><span class="muted">불러오는 중…</span></div></section>' +
-    '<section><h2>첨부</h2><div id="attachments"></div>' +
+    '<section><details><summary><h2 style="display:inline">첨부</h2></summary><div id="attachments"></div>' +
     '<input type="file" id="att-file" aria-label="첨부 파일"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted" aria-live="polite"></span></section>' +
-    '<section><h2>요청</h2><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></section>' +
+    '<section><details><summary><h2 style="display:inline">요청</h2></summary><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></details></section>' +
 
     '<section><h2>마스터에게 댓글</h2><div id="comments">' +
     ((d.comments || []).map(c =>
