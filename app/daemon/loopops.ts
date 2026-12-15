@@ -343,7 +343,7 @@ export async function checkMergeReadyGoals(
         role: 'planner',
         factoryId: goal.factory_id ?? '',
         trigger: 'retro',
-        prompt: `회고: 목표 ${goal.id}가 merge됐다. 교훈 0~3건을 propose_knowledge로 남긴다`,
+        prompt: `회고: 목표 ${goal.id}가 merge됐다. 히스토리와 피드백에서 반복 패턴을 찾아 교훈 0~3건을 propose_knowledge로 남긴다. 놓친 버그가 있으면 규칙 후보로 남긴다`,
       });
     } else if (view.state === 'closed') {
       const result = setGoalStatus(db, full, 'closed_without_merge', {
