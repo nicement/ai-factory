@@ -168,11 +168,15 @@ export function restartInstructionPrompt(db: DatabaseSync, goalId: number): stri
     )
     .get(goalId) as { answer: string } | undefined;
   const answer = row?.answer.trim() ?? '';
-  if (!answer || answer === '다시 시작' || answer === 'merged') return '';
-  return [
-    'Latest restart instruction from the owner or master session. Follow it in this session:',
-    answer,
-  ].join('\n');
+  const comment = db
+    .prepare(`SELECT body FROM goal_comments WHERE goal_id = ? AND author = 'human' ORDER BY id DESC LIMIT 1`)
+    .get(goalId) as { body: string } | undefined;
+  const steering = comment?.body.trim() ?? '';
+  const parts: string[] = [];
+  if (answer && answer !== '다시 시작' && answer !== 'merged') parts.push(answer);
+  if (steering) parts.push(`Owner steering comment (may have been left while paused; apply it from now on): ${steering}`);
+  if (!parts.length) return '';
+  return ['Latest instruction from the owner or master session. Follow it in this session:', ...parts].join('\n');
 }
 
 export function buildSessionPrompt(
