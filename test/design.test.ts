@@ -216,10 +216,10 @@ test('UX: 개입함은 긴 내용을 접고 필터 탭에 개수를 보여준다
   assert.ok(INDEX_HTML.includes('.tabs button:disabled'));
 });
 
-test('UX: 개요는 기록 검색을 아래로 접고 공장·계정을 접는다', () => {
-  assert.ok(APP_JS.indexOf('<h2>함대</h2>') < APP_JS.indexOf('기록 검색'));
-  assert.ok(APP_JS.includes("공장 (' + esc(o.factories.length)"));
-  assert.ok(APP_JS.includes("계정 (' + esc(o.accounts.length)"));
+test('UX: 개요에는 공장·계정·기록 검색이 없고 업데이트 버튼이 있다', () => {
+  assert.ok(!APP_JS.includes("공장 (' + esc(o.factories.length)"));
+  assert.ok(!APP_JS.includes("계정 (' + esc(o.accounts.length)"));
+  assert.ok(APP_JS.includes('id="update-btn"'));
   assert.ok(APP_JS.includes('수행 중 에이전트'));
 });
 

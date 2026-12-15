@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -442,6 +443,12 @@ async function routeWrite(
   operatorId: number,
   dirs: WebDirs,
 ): Promise<api.ApiResult> {
+  if (segments[1] === 'update' && method === 'POST' && segments.length === 2) {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const child = spawn('bash', ['scripts/update.sh'], { cwd: root, detached: true, stdio: 'ignore' });
+    child.unref();
+    return { status: 202, body: { started: true } };
+  }
   if (segments[1] === 'plans' && method === 'PATCH' && segments.length === 3) {
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid plan id' } };
