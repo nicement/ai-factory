@@ -16,7 +16,7 @@ function overviewHtml(o) {
     const c = o.goals_by_status[s];
     const pct = Math.round((c / totalGoals) * 100);
     return '<div class="bar-row"><span class="bar-label"><a href="#/kanban">' + esc(statusLabel(s)) + '</a></span>' +
-      '<span class="bar-track"><span class="bar-fill" style="width:' + pct + '%"></span></span>' +
+      '<span class="bar-track"><span class="bar-fill status-bg-' + esc(s) + '" style="width:' + pct + '%"></span></span>' +
       '<span class="bar-num">' + esc(c) + '</span></div>';
   }).join('') || '<p class="muted">목표가 없습니다.</p>';
   const factoryRows = o.factories.map(f => {
@@ -47,7 +47,7 @@ function overviewHtml(o) {
       return '<a class="fleet-card" href="#/goals/' + g.id + '">' +
         '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
         (run ? '<div class="agent-row"><span class="pulse"></span>' + esc(roleLabel[run.role] || run.role) + ' 수행 중 · ' + esc(run.model || '-') + '</div>' : '') +
-        '<span class="bar-track"><span class="bar-fill" style="width:' + pct + '%"></span></span>' +
+        '<span class="bar-track"><span class="bar-fill status-bg-' + esc(s) + '" style="width:' + pct + '%"></span></span>' +
         '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
         '<div class="fleet-gate">' + (g.plan_approved ? '<span class="gate-open">승인 게이트 통과</span>' : '<span class="gate-closed">승인 게이트 대기 — 실행 불가</span>') +
         ' <span class="muted">사람 개입 ' + esc(g.human_questions || 0) + '회 · 마스터 자동 해결 ' + esc(g.master_resolved || 0) + '회</span></div>' +
@@ -62,13 +62,13 @@ function overviewHtml(o) {
 }
 function goalsHtml(goals, query) {
   const rows = goals.map(g =>
-    '<tr><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td>' + esc(statusLabel(g.status)) + '</td><td>' +
+    '<tr><td class="muted">#' + g.id + '</td><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></td><td>' +
     esc(g.factory_id) + '</td><td>' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td>' + fmtMoney(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
   const repos = query.repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
     '<option value="new">+ 새 레포 만들기</option>' +
     '<option value="clone">+ 기존 레포 가져오기</option>';
   const emptyRow = goals.length ? '' : '<tr><td colspan="7" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
-  return '<section><h1>목표 등록</h1>' +
+  return '<section><details><summary><h1 style="display:inline">+ 새 목표 등록</h1></summary>' +
     '<label>제목 <input id="g-title" aria-label="목표 제목" placeholder="제목" size="40"></label> ' +
     '<label>레포 <select id="g-repo" aria-label="레포">' + repos + '</select></label> ' +
     '<span id="g-repo-new" hidden><label>레포 이름 <input id="g-repo-name" aria-label="새 레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
@@ -78,7 +78,7 @@ function goalsHtml(goals, query) {
     '<br><label>본문 <textarea id="g-body" aria-label="목표 본문" rows="3" cols="80" placeholder="본문"></textarea></label><br>' +
     '<button class="primary" id="g-create">등록</button> <span id="g-msg" class="muted" aria-live="polite"></span> ' +
     '<button id="g-example">예시 채우기</button>' +
-    (loggedIn ? '' : '<p class="muted">등록하려면 먼저 로그인하세요.</p>') + '</section>' +
+    (loggedIn ? '' : '<p class="muted">등록하려면 먼저 로그인하세요.</p>') + '</details></section>' +
     '<section><h2>목표 목록</h2>' +
     '<label>상태 <select id="f-status" aria-label="상태 필터"><option value="">전체</option>' +
     ['draft','queued','planning','plan_review','running','reviewing','fixing','waiting_human','ready_to_merge','done','paused','limited','failed','cancelled'].map(s => '<option value="' + s + '">' + esc(statusLabel(s)) + '</option>').join('') +
@@ -125,18 +125,18 @@ function goalDetailHtml(d) {
   if (latestPlan) {
     const parsed = parseJsonSafe(latestPlan.body) || {};
     const planTasks = (parsed.tasks || []).map(t =>
-      '<div class="plan-task"><b>' + esc(t.key) + ' ' + esc(t.title) + '</b>' +
+      '<div class="plan-task"><details><summary><b>' + esc(t.key) + ' ' + esc(t.title) + '</b></summary>' +
       (t.contract && t.contract.spec ? '<div>' + esc(t.contract.spec) + '</div>' : '') +
       (t.contract && t.contract.acceptance ? '<div class="muted">완료 기준: ' + esc(t.contract.acceptance) + '</div>' : '') +
       (t.contract && t.contract.verify_cmd ? '<div class="muted">검증: <code>' + esc(t.contract.verify_cmd) + '</code></div>' : '') +
-      '</div>').join('');
+      '</details></div>').join('');
     const planDecisions = (parsed.decisions || []).map(x =>
       '<div class="muted">결정 · ' + esc(x.topic) + ': ' + esc(x.choice) + (x.rationale ? ' (' + esc(x.rationale) + ')' : '') + '</div>').join('');
     const history = d.plans.slice(1).map(p =>
       '<div class="muted">v' + esc(p.version) + ' ' + esc(planStatusLabel(p.status)) + ' · ' + esc(p.summary) + '</div>').join('');
     planSection = '<div><b>v' + esc(latestPlan.version) + ' · ' + esc(planStatusLabel(latestPlan.status)) + ' · ' + (parsed.deliverable === 'report' ? '보고서 목표 (PR 없음)' : '코드 변경 목표') + '</b>' +
       (latestPlan.status === 'proposed' ? ' <a class="btn" href="#/plans/' + latestPlan.id + '">검토하고 승인</a>' : '') +
-      '<p>' + esc(latestPlan.summary) + '</p>' + planDecisions + planTasks + history + '</div>';
+      '<details><summary>' + esc(shortText(latestPlan.summary, 200)) + '</summary><p>' + esc(latestPlan.summary) + '</p></details>' + planDecisions + planTasks + (history ? '<details><summary class="muted">이전 계획</summary>' + history + '</details>' : '') + '</div>';
   } else if (g.status === 'planning' || g.status === 'queued' || g.status === 'draft') {
     planSection = '<p class="muted">아직 계획이 없습니다. 플래너가 계획을 제출하면 여기에 나타납니다.</p>';
   } else if (g.status === 'waiting_human' || g.status === 'failed') {
@@ -146,10 +146,10 @@ function goalDetailHtml(d) {
   }
   const taskRows = d.tasks.map(t => {
     const contract = parseJsonSafe(t.contract) || {};
-    return '<tr><td>' + esc(t.key) + '</td><td>' + esc(t.title) +
+    return '<tr><td>' + esc(t.key) + '</td><td class="pre-wrap"><details><summary>' + esc(t.title) + '</summary>' +
       (contract.spec ? '<div class="muted">' + esc(contract.spec) + '</div>' : '') +
       (contract.verify_cmd ? '<div class="muted">검증: <code>' + esc(contract.verify_cmd) + '</code></div>' : '') +
-      '</td><td>' + esc(taskStatusLabel(t.status)) + '</td><td>' + esc(t.attempts) + '</td><td>' + esc(t.branch || '-') + '</td></tr>';
+      '</details></td><td><span class="kind status-' + esc(t.status) + '">' + esc(taskStatusLabel(t.status)) + '</span></td><td>' + esc(t.attempts) + '</td><td class="muted">' + esc(t.branch || '-') + '</td></tr>';
   }).join('');
   const decRows = d.decisions.map(x => {
     let action = '';

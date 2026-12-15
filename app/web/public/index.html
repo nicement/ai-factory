@@ -143,6 +143,13 @@ details.raw summary { cursor: pointer; font-size: 11px; color: var(--muted); }
 .bar-track { flex: 1; height: 10px; background: var(--surface-muted); border-radius: 5px; overflow: hidden; display: inline-block; vertical-align: middle; }
 .bar-track.small { width: 80px; height: 7px; margin-left: 8px; flex: none; }
 .bar-fill { display: block; height: 100%; background: var(--accent); }
+.status-bg-done { background: var(--success); } .status-bg-cancelled, .status-bg-failed { background: var(--danger); }
+.status-bg-running, .status-bg-reviewing, .status-bg-fixing, .status-bg-planning { background: var(--link); }
+.status-bg-waiting_human, .status-bg-plan_review, .status-bg-ready_to_merge { background: var(--accent); }
+.status-done { color: var(--success); } .status-cancelled, .status-failed { color: var(--danger); }
+.status-running, .status-reviewing, .status-fixing, .status-planning { color: var(--link); }
+.status-waiting_human, .status-plan_review, .status-ready_to_merge { color: var(--accent); }
+summary { cursor: pointer; } td { white-space: nowrap; } td.pre-wrap { white-space: pre-wrap; }
 .bar-num { width: 32px; text-align: right; font-family: var(--mono); }
 .plan-task { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin: 8px 0; background: var(--surface); line-height: 1.55; }
 .pre-wrap { white-space: pre-wrap; word-break: break-word; }
