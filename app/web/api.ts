@@ -124,7 +124,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
   try {
     fleet = db
       .prepare(
-        `SELECT g.id, g.title, g.status, g.factory_id, g.updated_at,
+        `SELECT g.id, g.title, g.status, g.factory_id, g.created_at,
                 (SELECT COALESCE(SUM(cost_usd), 0) FROM runs r WHERE r.goal_id = g.id) AS cost_usd,
                 (SELECT body FROM goal_messages m WHERE m.goal_id = g.id ORDER BY m.id DESC LIMIT 1) AS last_message,
                 (SELECT author FROM goal_messages m WHERE m.goal_id = g.id ORDER BY m.id DESC LIMIT 1) AS last_author,
@@ -135,7 +135,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
                 EXISTS (SELECT 1 FROM plans pl WHERE pl.goal_id = g.id AND pl.status = 'approved') AS plan_approved
            FROM goals g
           WHERE g.status NOT IN ('done', 'cancelled')
-          ORDER BY g.updated_at DESC LIMIT 20`,
+          ORDER BY g.id DESC LIMIT 20`,
       )
       .all();
   } catch (err) {

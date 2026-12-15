@@ -80,7 +80,7 @@ function seedBase(db: DatabaseSync): void {
 async function makeServer(): Promise<TestServer> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-web-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 7);
+  applyPendingMigrations(db, 8);
   seedBase(db);
   const attachmentsDir = path.join(dir, 'attachments');
   const server = createWebServer(db, path.join(dir, 'transcripts'), {
@@ -219,6 +219,7 @@ test('대시보드 메인 페이지가 200을 주고 CSRF 쿠키를 심는다', 
     const text = await res.text();
     assert.match(text, /AI factory/);
     assert.match(text, /개입함/);
+    assert.ok(text.indexOf('id="fab-back"') < text.indexOf('<script src="/app.js">'));
     const cookies = res.headers.getSetCookie().join('; ');
     assert.match(cookies, /factory_csrf=/);
   } finally {
@@ -229,6 +230,12 @@ test('대시보드 메인 페이지가 200을 주고 CSRF 쿠키를 심는다', 
 test('개요는 공장·계정·주의 개수를 돌려준다', async () => {
   const t = await makeServer();
   try {
+    t.db
+      .prepare(
+        `INSERT INTO goals (id, factory_id, repo_id, title, body, created_by, status)
+         VALUES (1, 'f1', 1, '실행 중 목표', '본문', 1, 'running')`,
+      )
+      .run();
     const res = await fetch(`${t.base}/api/overview`, { headers: { Cookie: t.cookies } });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
@@ -238,12 +245,15 @@ test('개요는 공장·계정·주의 개수를 돌려준다', async () => {
       factories: Array<{ id: string }>;
       accounts: Array<{ display_name: string }>;
       goals_by_status: Record<string, number>;
+      fleet: Array<{ id: number; title: string; status: string }>;
     };
     assert.equal(data.attention.total, 0);
     assert.equal(data.factories.length, 1);
     assert.equal(data.factories[0]?.id, 'f1');
     assert.equal(data.accounts[0]?.display_name, 'owner');
-    assert.deepEqual(data.goals_by_status, {});
+    assert.deepEqual(data.goals_by_status, { running: 1 });
+    assert.equal(data.fleet.length, 1);
+    assert.equal(data.fleet[0]?.title, '실행 중 목표');
   } finally {
     await t.close();
   }
