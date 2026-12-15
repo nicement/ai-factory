@@ -138,7 +138,8 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
           ORDER BY g.updated_at DESC LIMIT 20`,
       )
       .all();
-  } catch {
+  } catch (err) {
+    console.log(`fleet query failed: ${err instanceof Error ? err.message : String(err)}`);
     fleet = [];
   }
   return ok({
