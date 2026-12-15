@@ -56,22 +56,35 @@ function fakeHandle(messages: unknown[]): QueryHandle {
   };
 }
 
-function makeFakeSdk(): SdkQueryFactory {
+function makeFakeSdk(plan: unknown = PLAN_DRAFT, observed: { synthesisFindings?: string } = {}): SdkQueryFactory {
   return {
     query(request) {
       if (request.prompt.startsWith('Plan goal')) {
         return fakeHandle([
           { type: 'system', subtype: 'init', session_id: 'fake-plan' },
-          { type: 'tool_use', tool_name: 'submit_plan', input: PLAN_DRAFT },
+          { type: 'tool_use', tool_name: 'submit_plan', input: plan },
           { type: 'result', subtype: 'success', total_cost_usd: 0.01, session_id: 'fake-plan' },
         ]);
       }
       if (request.prompt.startsWith('implement task')) {
         const cwd = request.cwd ?? '';
-        fs.mkdirSync(path.join(cwd, 'docs/security'), { recursive: true });
-        fs.writeFileSync(path.join(cwd, 'docs/security/README.md'), '# 보안 보고서\n\n심각도 높음: 예시\n');
-        execFileSync('git', ['-C', cwd, 'add', 'docs/security/README.md']);
-        execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', '보안 보고서'], { env: GIT_ENV });
+        const key = request.prompt.match(/^implement task ([^:]+):/)?.[1] ?? 'task';
+        const contractText = request.prompt.split('Task contract:\n')[1]?.split('\nWork only')[0] ?? '{}';
+        const contract = JSON.parse(contractText) as { owned_paths: string[] };
+        let extra = '';
+        if (key === 'S8') {
+          const findings = ['docs/security/findings/a1.md', 'docs/security/findings/a2.md']
+            .map((file) => fs.existsSync(path.join(cwd, file)) ? fs.readFileSync(path.join(cwd, file), 'utf-8') : '')
+            .join('\n');
+          observed.synthesisFindings = findings;
+          extra = `\n통합 근거:\n${findings}\n`;
+        }
+        for (const owned of contract.owned_paths) {
+          fs.mkdirSync(path.dirname(path.join(cwd, owned)), { recursive: true });
+          fs.writeFileSync(path.join(cwd, owned), `# 보안 보고서 ${key}\n\n심각도 높음: ${key} 결과\n${extra}`);
+        }
+        execFileSync('git', ['-C', cwd, 'add', ...contract.owned_paths]);
+        execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `보안 보고서 ${key}`], { env: GIT_ENV });
         return fakeHandle([
           { type: 'system', subtype: 'init', session_id: 'fake-impl' },
           { type: 'assistant', text: 'done' },
@@ -92,7 +105,7 @@ function makeFakeSdk(): SdkQueryFactory {
   };
 }
 
-test('보고서 목표는 push와 PR 없이 대시보드 보고서로 완료된다', async () => {
+async function runReportGoal(plan: unknown, observed: { synthesisFindings?: string } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-report-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
@@ -126,7 +139,7 @@ test('보고서 목표는 push와 PR 없이 대시보드 보고서로 완료된�
     fs.mkdirSync(workRoot, { recursive: true });
     const ghCalls: string[][] = [];
     const deps: LoopDeps = {
-      sdk: makeFakeSdk(),
+      sdk: makeFakeSdk(plan, observed),
       repoRoot,
       workRoot,
       expectedAccount: { email: 'owner@example.com', orgName: 'Owner Org', claudeAccountId: 1 },
@@ -147,30 +160,84 @@ test('보고서 목표는 push와 PR 없이 대시보드 보고서로 완료된�
       },
     };
     const summary = await runLoop(db, deps);
-    assert.equal(summary.readyToMerge, 0);
-    assert.equal(getGoal(db, 1)?.status, 'done');
-    assert.deepEqual(ghCalls, []);
     const prCount = db
       .prepare(`SELECT COUNT(*) AS c FROM artifacts WHERE goal_id = 1 AND kind = 'pr'`)
       .get() as { c: number };
-    assert.equal(prCount.c, 0);
     const mergeRequests = db
       .prepare(`SELECT COUNT(*) AS c FROM human_requests WHERE goal_id = 1 AND kind = 'merge_ready'`)
       .get() as { c: number };
-    assert.equal(mergeRequests.c, 0);
     const report = db
       .prepare(`SELECT body FROM goal_messages WHERE goal_id = 1 AND kind = 'report'`)
       .get() as { body: string } | undefined;
-    assert.match(report?.body ?? '', /보안 보고서/);
-    assert.match(report?.body ?? '', /docs\/security\/README\.md/);
     const originBranches = execFileSync('git', ['-C', origin, 'branch', '--format=%(refname:short)'])
       .toString()
       .trim();
-    assert.equal(originBranches, 'main');
+    return {
+      summary,
+      status: getGoal(db, 1)?.status,
+      ghCalls,
+      prCount: prCount.c,
+      mergeRequests: mergeRequests.c,
+      report: report?.body ?? '',
+      originBranches,
+    };
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test('보고서 목표는 push와 PR 없이 대시보드 보고서로 완료된다', async () => {
+  const result = await runReportGoal(PLAN_DRAFT);
+  assert.equal(result.summary.readyToMerge, 0);
+  assert.equal(result.status, 'done');
+  assert.deepEqual(result.ghCalls, []);
+  assert.equal(result.prCount, 0);
+  assert.equal(result.mergeRequests, 0);
+  assert.match(result.report, /보안 보고서/);
+  assert.match(result.report, /docs\/security\/README\.md/);
+  assert.equal(result.originBranches, 'main');
+});
+
+test('통합 보고서 작업은 선행 보고서 파일을 실제로 읽고 완료된다', async () => {
+  const task = (key: string, owned: string, dependsOn: string[]) => ({
+    key,
+    kind: 'implement',
+    title: `${key} 보고서`,
+    depends_on: dependsOn,
+    contract: {
+      spec: `${owned}에 결과를 정리한다`,
+      acceptance: '보고서 파일이 있고 심각도가 적혀 있다',
+      scope_in: [owned],
+      scope_out: ['코드 변경'],
+      owned_paths: [owned],
+      defaults: ['코드는 고치지 않는다'],
+      verify_cmd: `grep -q "심각도" ${owned}`,
+      topics: ['security'],
+    },
+  });
+  const plan = {
+    deliverable: 'report',
+    summary: '영역별 보고서를 병렬로 쓰고 통합한다. 코드는 고치지 않는다.',
+    decisions: [],
+    tasks: [
+      task('A1', 'docs/security/findings/a1.md', []),
+      task('A2', 'docs/security/findings/a2.md', []),
+      task('S8', 'docs/security/remediation-plan.md', ['A1', 'A2']),
+    ],
+  };
+  const observed: { synthesisFindings?: string } = {};
+  const result = await runReportGoal(plan, observed);
+  assert.equal(result.status, 'done');
+  assert.match(observed.synthesisFindings ?? '', /A1 결과/);
+  assert.match(observed.synthesisFindings ?? '', /A2 결과/);
+  assert.match(result.report, /findings\/a1\.md/);
+  assert.match(result.report, /findings\/a2\.md/);
+  assert.match(result.report, /remediation-plan\.md/);
+  assert.equal(result.report.match(/## docs\/security\/findings\/a1\.md/g)?.length, 1);
+  assert.deepEqual(result.ghCalls, []);
+  assert.equal(result.prCount, 0);
+  assert.equal(result.originBranches, 'main');
 });
 
 test('PR 만들지 말라는 목표는 코드 수정 계획으로 제출할 수 없다', () => {

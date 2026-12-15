@@ -109,8 +109,8 @@ function collectReport(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, runId: n
     for (const owned of contract.value.owned_paths ?? []) {
       if (!/\.(md|txt)$/i.test(owned)) continue;
       const file = path.resolve(worktree, owned);
-      if (!file.startsWith(worktree + path.sep) || seen.has(file)) continue;
-      seen.add(file);
+      if (!file.startsWith(worktree + path.sep) || seen.has(owned)) continue;
+      seen.add(owned);
       if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
       const body = fs.readFileSync(file, 'utf-8').slice(0, 100000);
       if (total + body.length > 300000) continue;
@@ -130,6 +130,46 @@ function collectReport(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, runId: n
       : '보고서 파일을 찾지 못했습니다. 목표 상세의 diff와 작업 기록을 확인하세요.',
     runId,
   });
+}
+
+function mergeBranchesIntoWorktree(
+  db: DatabaseSync,
+  deps: LoopDeps,
+  goal: GoalRow,
+  worktreeAbs: string,
+  branches: string[],
+): { ok: boolean; error?: string } {
+  if (!fs.existsSync(path.join(worktreeAbs, '.git'))) return { ok: true };
+  const executeGit = deps.executeGit ?? defaultExecuteGit;
+  const gitOutput = deps.gitOutput ?? (deps.executeGit ? null : defaultGitOutput);
+  for (const branch of [...new Set(branches)]) {
+    if (gitOutput) {
+      try {
+        gitOutput(['git', '-C', worktreeAbs, 'merge-base', '--is-ancestor', branch, 'HEAD']);
+        continue;
+      } catch {
+      }
+    }
+    try {
+      executeGit(['git', '-C', worktreeAbs, 'merge', '--no-ff', '--no-edit', branch]);
+      if (gitOutput) {
+        gitOutput(['git', '-C', worktreeAbs, 'merge-base', '--is-ancestor', branch, 'HEAD']);
+      }
+      recordGoalMessage(db, {
+        goalId: goal.id,
+        author: 'system',
+        kind: 'branch_merge',
+        body: `작업 브랜치 ${branch}를 현재 작업 공간에 합쳤습니다.`,
+      });
+    } catch (err) {
+      try {
+        executeGit(['git', '-C', worktreeAbs, 'merge', '--abort']);
+      } catch {
+      }
+      return { ok: false, error: `${branch}: ${err instanceof Error ? err.message : 'merge failed'}` };
+    }
+  }
+  return { ok: true };
 }
 
 export async function runGoalStep(
@@ -314,6 +354,45 @@ export async function runGoalStep(
         const verifiedStage = await runTaskStage(db, deps, goal, 'verify');
         if (!verifiedStage.ok) {
           return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+        }
+        const integrationTask = db
+          .prepare(
+            `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND worktree_path IS NOT NULL ORDER BY id LIMIT 1`,
+          )
+          .get(goalId) as { branch: string | null; worktree_path: string } | undefined;
+        if (integrationTask) {
+          const siblings = db
+            .prepare(
+              `SELECT DISTINCT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL AND branch != ?`,
+            )
+            .all(goalId, integrationTask.branch ?? '') as Array<{ branch: string }>;
+          const merged = mergeBranchesIntoWorktree(
+            db,
+            deps,
+            goal,
+            path.join(deps.workRoot, integrationTask.worktree_path),
+            siblings.map((row) => row.branch),
+          );
+          if (!merged.ok) {
+            insertEvent(db, {
+              actorType: 'daemon',
+              factoryId: goal.factory_id,
+              goalId,
+              kind: 'error',
+              message: `task branch integration failed: ${merged.error ?? 'merge failed'}`,
+            });
+            const current = getGoal(db, goalId);
+            if (current) {
+              setGoalStatus(db, current, 'escalate', {
+                reason: [
+                  '병렬 작업 결과를 하나로 합치지 못했습니다.',
+                  '충돌이나 커밋되지 않은 변경 때문일 수 있어, 통합 확인과 리뷰를 돌리지 않고 멈췄습니다.',
+                  '결정할 것: 충돌을 직접 해결한 뒤 다시 시작할지, 추가 지시를 적어 마스터가 조율하게 할지, 취소할지입니다.',
+                ].join('\n'),
+              });
+            }
+            return { goalId, status: 'waiting_human', prBranch };
+          }
         }
         const checked = db
           .prepare(`SELECT COUNT(*) AS c FROM events WHERE goal_id = ? AND kind = 'master_check'`)
@@ -820,6 +899,52 @@ export async function runTaskStage(
       branch,
       task.id,
     );
+    if (kind === 'implement') {
+      const dependencyKeys = parseJson<string[]>(task.depends_on ?? '[]');
+      const keys = dependencyKeys.ok && Array.isArray(dependencyKeys.value) ? dependencyKeys.value : [];
+      if (keys.length > 0) {
+        const dependencyRows = db
+          .prepare(
+            `SELECT key, branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND status = 'done'`,
+          )
+          .all(goal.id) as Array<{ key: string; branch: string | null }>;
+        const byKey = new Map(dependencyRows.map((row) => [row.key, row.branch]));
+        const missing = keys.filter((key) => !byKey.get(key));
+        const merged = missing.length > 0
+          ? { ok: false, error: `missing dependency branch: ${missing.join(', ')}` }
+          : mergeBranchesIntoWorktree(
+              db,
+              deps,
+              goal,
+              worktreeAbs,
+              keys.map((key) => byKey.get(key) as string).filter((depBranch) => depBranch !== branch),
+            );
+        if (!merged.ok) {
+          insertEvent(db, {
+            actorType: 'daemon',
+            factoryId: goal.factory_id,
+            goalId: goal.id,
+            taskId: task.id,
+            kind: 'error',
+            message: `dependency branch merge failed for ${task.key}: ${merged.error ?? 'merge failed'}`,
+          });
+          withTransaction(db, () => {
+            db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+            const current = getGoal(db, goal.id);
+            if (current) {
+              setGoalStatus(db, current, 'escalate', {
+                reason: [
+                  `선행 작업 결과를 ${task.key} 작업 공간에 합치지 못했습니다.`,
+                  '이 작업은 선행 결과를 읽어야 해서, 합쳐지지 않은 상태로 시작하지 않고 멈췄습니다.',
+                  '결정할 것: 충돌을 직접 해결한 뒤 다시 시작할지, 추가 지시를 적어 마스터가 조율하게 할지, 취소할지입니다.',
+                ].join('\n'),
+              });
+            }
+          });
+          return { ok: false };
+        }
+      }
+    }
     const knowledge = knowledgePrompt(db, goal.repo_id);
     const outcome = await runSession(db, deps, {
       goalId: goal.id,
