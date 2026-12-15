@@ -62,6 +62,7 @@ function overviewHtml(o) {
         '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
         (run ? '<div class="agent-row"><span class="pulse"></span>' + esc(roleLabel[run.role] || run.role) + ' 수행 중 · ' + esc(run.model || '-') + '</div>' : '') +
         '<span class="bar-track"><span class="bar-fill status-bg-' + esc(g.status) + '" style="width:' + pct + '%"></span></span>' +
+        '<div class="muted">단계: 계획 → 승인 → 실행 → 리뷰 → 완료 · 현재 ' + esc(statusLabel(g.status)) + '</div>' +
         '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
         '<div class="fleet-gate">' + (g.plan_approved ? '<span class="gate-open">승인 게이트 통과</span>' : '<span class="gate-closed">승인 게이트 대기 — 실행 불가</span>') +
         ' <span class="muted">사람 개입 ' + esc(g.human_questions || 0) + '회 · 마스터 자동 해결 ' + esc(g.master_resolved || 0) + '회</span></div>' +

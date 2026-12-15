@@ -164,8 +164,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
                 (SELECT COUNT(*) FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage') AS master_resolved,
                 EXISTS (SELECT 1 FROM plans pl WHERE pl.goal_id = g.id AND pl.status = 'approved') AS plan_approved
            FROM goals g
-          WHERE g.status NOT IN ('done', 'cancelled')
-          ORDER BY g.id DESC LIMIT 20`,
+          ORDER BY CASE WHEN g.status IN ('done', 'cancelled') THEN 1 ELSE 0 END, g.id DESC LIMIT 20`,
       )
       .all();
   } catch (err) {
