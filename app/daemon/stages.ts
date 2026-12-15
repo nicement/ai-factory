@@ -61,7 +61,7 @@ import {
   collectDaemonKnownSecrets,
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
-import { runSession } from './runsession.ts';
+import { runSession, isDeferredOutcome } from './runsession.ts';
 import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
 
 
@@ -233,7 +233,7 @@ export async function runGoalStep(
         if (outcome.sessionId) {
           db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(outcome.sessionId, goalId);
         }
-        if (outcome.concurrencyBlocked) {
+        if (isDeferredOutcome(outcome)) {
           return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
         }
         if (!outcome.accountOk) {
@@ -511,7 +511,7 @@ export async function runGoalStep(
             message: `fix push failed for ${implTask.branch}: ${err instanceof Error ? err.message : 'push failed'}`,
           });
           db.prepare(
-            `UPDATE tasks SET status = 'failed' WHERE id = (
+            `UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = (
                SELECT id FROM tasks WHERE goal_id = ? AND kind = 'fix' AND status = 'done' ORDER BY id DESC LIMIT 1
              )`,
           ).run(goalId);
@@ -655,7 +655,7 @@ export async function runGoalStep(
           sessionId: reviewSessionId,
         });
         if (outcome.sessionId) reviewSessionId = outcome.sessionId;
-        if (outcome.concurrencyBlocked) {
+        if (isDeferredOutcome(outcome)) {
           return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
         }
         if (!outcome.accountOk) {
@@ -805,19 +805,23 @@ export async function runTaskStage(
   goal: GoalRow,
   kind: 'implement' | 'fix' | 'verify',
 ): Promise<TaskStageResult> {
-  const tasks = db
+  const allTasks = db
     .prepare(
-      `SELECT id, key, title, contract, depends_on, status, attempts FROM tasks WHERE goal_id = ? AND kind = ? ORDER BY id ASC`,
+      `SELECT id, key, kind, title, contract, depends_on, status, attempts, version FROM tasks WHERE goal_id = ? ORDER BY id ASC`,
     )
-    .all(goal.id, kind) as Array<{
+    .all(goal.id) as Array<{
     id: number;
     key: string;
+    kind: string;
     title: string;
     contract: string;
     depends_on: string;
     status: TaskStatus;
     attempts: number;
+    version: number;
   }>;
+  const tasks = allTasks.filter((task) => task.kind === kind);
+  const claimedElsewhere = new Set<number>();
   const executeGit = deps.executeGit ?? defaultExecuteGit;
   const verify = deps.verify ?? defaultVerify;
   const runOne = async (task: (typeof tasks)[number]): Promise<TaskStageResult | null> => {
@@ -825,10 +829,10 @@ export async function runTaskStage(
     if (task.status === 'failed' || task.status === 'cancelled') {
       return { ok: false };
     }
-    if (!dependenciesDone(tasks, task)) return null;
+    if (!dependenciesDone(allTasks, task)) return null;
     if (task.attempts >= MAX_TASK_ATTEMPTS) {
       withTransaction(db, () => {
-        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
         if (current) setGoalStatus(db, current, 'escalate', { reason: '작업이 최대 시도 횟수를 넘었습니다. 추가 지시를 적고 다시 시작하거나 취소하세요.' });
       });
@@ -845,16 +849,29 @@ export async function runTaskStage(
         message: `task contract is not valid JSON: ${contractParsed.error}`,
       });
       withTransaction(db, () => {
-        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
         if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 계약 정보가 깨져 있습니다. 다시 시작하면 계획부터 확인합니다.' });
       });
       return { ok: false };
     }
     const contract = contractParsed.value;
-    db.prepare(`UPDATE tasks SET status = 'running', attempts = attempts + 1, started_at = datetime('now') WHERE id = ?`).run(
-      task.id,
-    );
+    const claimed = db
+      .prepare(
+        `UPDATE tasks SET status = 'running', attempts = attempts + 1, started_at = datetime('now'), version = version + 1 WHERE id = ? AND status = ? AND version = ?`,
+      )
+      .run(task.id, task.status, task.version);
+    if (Number(claimed.changes) !== 1) {
+      const currentTask = db.prepare(`SELECT status FROM tasks WHERE id = ?`).get(task.id) as
+        | { status: TaskStatus }
+        | undefined;
+      if (currentTask) task.status = currentTask.status;
+      claimedElsewhere.add(task.id);
+      return null;
+    }
+    task.attempts += 1;
+    task.version += 1;
+    task.status = 'running';
     const factoryId = goal.factory_id ?? '';
     let branch = branchName(factoryId, goal.id, task.key.toLowerCase());
     let worktreeRel = worktreePath(factoryId, goal.id, task.id);
@@ -865,7 +882,7 @@ export async function runTaskStage(
         )
         .get(goal.id) as { branch: string; worktree_path: string } | undefined;
       if (!impl) {
-        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
         if (current) setGoalStatus(db, current, 'escalate', { reason: '구현 작업의 worktree를 찾을 수 없어 검증/수정을 진행할 수 없습니다. 다시 시작하면 구현부터 확인합니다.' });
         return { ok: false };
@@ -898,7 +915,7 @@ export async function runTaskStage(
           kind: 'error',
           message: `worktree setup failed: ${err instanceof Error ? err.message : 'git failed'}`,
         });
-        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
         if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 공간(worktree)을 만들지 못했습니다. 레포 상태를 확인하고 다시 시작하세요.' });
         return { ok: false };
@@ -939,7 +956,7 @@ export async function runTaskStage(
             message: `dependency branch merge failed for ${task.key}: ${merged.error ?? 'merge failed'}`,
           });
           withTransaction(db, () => {
-            db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+            db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
             const current = getGoal(db, goal.id);
             if (current) {
               setGoalStatus(db, current, 'escalate', {
@@ -979,23 +996,45 @@ export async function runTaskStage(
       ].filter(Boolean).join('\n'),
       cwd: worktreeAbs,
     });
-    if (outcome.concurrencyBlocked) {
-      db.prepare(`UPDATE tasks SET status = 'todo' WHERE id = ?`).run(task.id);
+    if (isDeferredOutcome(outcome)) {
+      db.prepare(
+        `UPDATE tasks SET status = 'todo', attempts = MAX(attempts - 1, 0), version = version + 1 WHERE id = ? AND status = 'running'`,
+      ).run(task.id);
+      task.status = 'todo';
+      task.attempts = Math.max(task.attempts - 1, 0);
       return { ok: false };
     }
     if (!outcome.accountOk) {
+      db.prepare(
+        `UPDATE tasks SET status = 'todo', version = version + 1 WHERE id = ? AND status = 'running'`,
+      ).run(task.id);
+      task.status = 'todo';
       const current = getGoal(db, goal.id);
       if (current) setGoalStatus(db, current, 'account_mismatch');
       return { ok: false };
     }
     if (outcome.limited) {
+      db.prepare(
+        `UPDATE tasks SET status = 'todo', version = version + 1 WHERE id = ? AND status = 'running'`,
+      ).run(task.id);
+      task.status = 'todo';
       const current = getGoal(db, goal.id);
       if (current) setGoalStatus(db, current, 'limit');
       return { ok: false };
     }
+    const openBlock = db
+      .prepare(`SELECT id FROM blocks WHERE task_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1`)
+      .get(task.id) as { id: number } | undefined;
+    if (openBlock) {
+      db.prepare(
+        `UPDATE tasks SET status = 'blocked', version = version + 1 WHERE id = ? AND status = 'running'`,
+      ).run(task.id);
+      task.status = 'blocked';
+      return { ok: false };
+    }
     if (outcome.error) {
       withTransaction(db, () => {
-        db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+        db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
         if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 세션이 실패했습니다. 다시 시작하면 이 작업부터 재시도합니다.' });
       });
@@ -1044,7 +1083,7 @@ export async function runTaskStage(
             : `no commits ahead of origin/${repo.default_branch} on ${branch}`,
         });
         withTransaction(db, () => {
-          db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+          db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
           const current = getGoal(db, goal.id);
           if (current) setGoalStatus(db, current, 'escalate', { reason });
         });
@@ -1052,7 +1091,7 @@ export async function runTaskStage(
       }
     }
     if (verified && headOk) {
-      db.prepare(`UPDATE tasks SET status = 'done', finished_at = datetime('now') WHERE id = ?`).run(
+      db.prepare(`UPDATE tasks SET status = 'done', finished_at = datetime('now'), version = version + 1 WHERE id = ?`).run(
         task.id,
       );
       task.status = 'done';
@@ -1067,7 +1106,7 @@ export async function runTaskStage(
       return null;
     }
     withTransaction(db, () => {
-      db.prepare(`UPDATE tasks SET status = 'failed' WHERE id = ?`).run(task.id);
+      db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
       const current = getGoal(db, goal.id);
       if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 검증 명령이 실패했습니다. 다시 시작하면 이 작업부터 재시도합니다.' });
     });
@@ -1075,17 +1114,39 @@ export async function runTaskStage(
   };
   for (;;) {
     const ready = tasks.filter(
-      (task) => task.status !== 'done' && task.status !== 'failed' && task.status !== 'cancelled' && dependenciesDone(tasks, task),
+      (task) => !claimedElsewhere.has(task.id) && (task.status === 'todo' || task.status === 'running') && dependenciesDone(allTasks, task),
     );
     if (ready.length === 0) break;
     const results = await Promise.all(ready.map((task) => runOne(task)));
     const failed = results.find((result) => result !== null && !result.ok);
     if (failed) return failed;
   }
-  const remaining = db
-    .prepare(`SELECT COUNT(*) AS c FROM tasks WHERE goal_id = ? AND kind = ? AND status != 'done'`)
-    .get(goal.id, kind) as { c: number };
-  return { ok: remaining.c === 0 };
+  const remainingRows = db
+    .prepare(
+      `SELECT key, status, depends_on FROM tasks WHERE goal_id = ? AND kind = ? AND status != 'done' ORDER BY id`,
+    )
+    .all(goal.id, kind) as Array<{ key: string; status: string; depends_on: string }>;
+  if (remainingRows.length > 0) {
+    const stuck = remainingRows.filter(
+      (row) => row.status === 'todo' || row.status === 'running',
+    );
+    const current = getGoal(db, goal.id);
+    if (
+      claimedElsewhere.size === 0 &&
+      stuck.length > 0 &&
+      stuck.length === remainingRows.length &&
+      current &&
+      (current.status === 'running' || current.status === 'fixing')
+    ) {
+      const detail = stuck
+        .map((row) => `${row.key} (의존: ${row.depends_on})`)
+        .join(', ');
+      setGoalStatus(db, current, 'escalate', {
+        reason: `실행할 수 있는 작업이 없어 멈췄습니다. 남은 작업의 의존성이 완료되지 않았거나 없습니다: ${detail}. 계획을 확인하고 다시 시작하거나 취소하세요.`,
+      });
+    }
+  }
+  return { ok: remainingRows.length === 0 };
 }
 
 export function buildPrPayload(

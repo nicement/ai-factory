@@ -30,7 +30,7 @@ function setup(): { db: DatabaseSync; dir: string; transcriptsDir: string; runId
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-archive-test-'));
   const transcriptsDir = path.join(dir, 'transcripts');
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 7);
+  applyPendingMigrations(db, 9);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name) VALUES (1, 'k', 'hk', 'owner@example.com', 'Owner Org')`,

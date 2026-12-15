@@ -14,12 +14,20 @@ function shortPath(value) {
   if (parts.length <= 2) return text;
   return '…/' + parts.slice(-2).join('/');
 }
+function livenessLabel(r) {
+  const age = r.evidence_age_seconds;
+  const ageText = age === null || age === undefined ? '' : age < 60 ? ' · ' + age + '초 전' : ' · ' + Math.floor(age / 60) + '분 전';
+  if (r.liveness === 'stale') return '활동 없음 (긴 도구 실행일 수 있음)' + ageText;
+  if (r.liveness === 'unverifiable') return '출력 증거 없음 — 실행 중인지 확인 불가' + ageText;
+  if (r.liveness === 'exited') return '종료됨';
+  return '수행 중' + (r.evidence_at ? ' · 마지막 활동' + ageText : '');
+}
 function overviewHtml(o) {
   const a = o.attention;
   const activeRuns = o.active_runs || [];
   const activeHtml = activeRuns.length
     ? activeRuns.map(r =>
-        '<div class="agent-row"><span class="pulse"></span><b>' + esc(roleLabel[r.role] || r.role) + '</b> ' +
+         '<div class="agent-row">' + (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + '<b>' + esc(roleLabel[r.role] || r.role) + '</b> ' + esc(livenessLabel(r)) + ' ' +
         '<a href="#/goals/' + r.goal_id + '">' + esc(r.goal_title || ('목표 ' + r.goal_id)) + '</a> ' +
         '<span class="muted">' + esc(r.factory_id) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과</span>' +
         (r.last_tool ? '<div class="muted">지금: ' + esc(r.last_tool) + (r.last_preview ? ' — ' + esc(shortText(r.last_preview, 100)) : '') + '</div>' : '<div class="muted">아직 도구 호출이 없습니다.</div>') +
@@ -61,7 +69,7 @@ function overviewHtml(o) {
       const pct = g.tasks_total ? Math.round((g.tasks_done / g.tasks_total) * 100) : 0;
       return '<a class="fleet-card" data-goal-select="' + g.id + '" href="#/goals/' + g.id + '">' +
         '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
-        (run ? '<div class="agent-row"><span class="pulse"></span>' + esc(roleLabel[run.role] || run.role) + ' 수행 중 · ' + esc(run.model || '-') + '</div>' : '') +
+        (run ? '<div class="agent-row">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[run.role] || run.role) + ' ' + esc(livenessLabel(run)) + ' · ' + esc(run.model || '-') + '</div>' : '') +
         '<span class="bar-track"><span class="bar-fill status-bg-' + esc(g.status) + '" style="width:' + pct + '%"></span></span>' +
         '<div class="muted">단계: 계획 → 승인 → 실행 → 리뷰 → 완료 · 현재 ' + esc(statusLabel(g.status)) + '</div>' +
         '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
@@ -134,7 +142,7 @@ function parseJsonSafe(text) {
 }
 function goalDetailHtml(d) {
   const activeHtml = (d.active_runs && d.active_runs.length)
-    ? '<div class="agent-row"><span class="pulse"></span>수행 중: ' + d.active_runs.map(r => esc(roleLabel[r.role] || r.role) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
+    ? '<div class="agent-row">' + d.active_runs.map(r => (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[r.role] || r.role) + ' ' + esc(livenessLabel(r)) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
     : '';
   const g = d.goal;
   const latestPlan = d.plans[0];
@@ -528,6 +536,9 @@ function opsHtml(o) {
     '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.status) + '</td><td>' + esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>' + esc(f.heartbeat_at) + '</td></tr>').join('');
   const accountRows = o.accounts.map(a =>
     '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + expiryCell(a.login_expires_at) + '</td></tr>').join('');
+  const cleanupRows = (o.cleanup_candidates || []).map(c =>
+    '<tr><td>' + esc(c.kind === 'orphan_dir' ? '기록 없는 폴더' : '목표 ' + c.goal_id + ' 작업 ' + c.task_id) + '</td><td>' + esc(c.goal_status || '-') + '</td><td>' + esc(shortPath(c.path)) + '</td><td>' +
+    (c.safe ? '정리 가능' : '보류: ' + esc((c.blockers || []).join(', '))) + '</td></tr>').join('');
   const backupRows = o.backups.map(b =>
     '<tr><td>' + esc(b.name) + '</td><td>' + esc(formatBytes(b.size_bytes)) + '</td><td>' + shortTs(b.mtime) + '</td></tr>').join('');
   return '<section><h1>운영</h1><p class="muted"><a href="#/accounts">계정</a> · <a href="#/usage">사용량</a> · <a href="#/activity">활동</a> · <a href="#/templates">템플릿</a> · <a href="#/rules">규칙·지식</a> · <a href="#/kanban">칸반</a></p><div class="cards">' +
@@ -538,6 +549,7 @@ function opsHtml(o) {
     '<h2>공장</h2><table><tr><th>id</th><th>상태</th><th>실행 중/상한</th><th>하트비트</th></tr>' + factoryRows + '</table>' +
     '<h2>계정</h2><table><tr><th>이름</th><th>한도</th><th>제한 해제</th><th>로그인 만료</th></tr>' + accountRows + '</table>' +
     '<h2>백업</h2><table><tr><th>파일</th><th>크기</th><th>수정</th></tr>' + (backupRows || '<tr><td colspan="3" class="muted">없음</td></tr>') + '</table>' +
+    '<h2>worktree 정리 후보 (읽기 전용)</h2><p class="muted">삭제는 아직 하지 않습니다. 보류 사유가 있는 후보는 손대지 마세요.</p><table><tr><th>대상</th><th>목표 상태</th><th>경로</th><th>판정</th></tr>' + (cleanupRows || '<tr><td colspan="4" class="muted">후보 없음</td></tr>') + '</table>' +
     '<h2>운영 버튼</h2>' +
     '<button id="ops-archive">보관 대상 원문 지금 보관</button> ' +
     '<button id="ops-backup">DB 백업 지금 실행</button> ' +
@@ -717,13 +729,30 @@ async function render() {
         if (diffEl) {
           if (diff.source === 'git' && diff.files && diff.files.length) {
             diffEl.innerHTML = '<pre class="muted">' + esc(diff.stat || '') + '</pre>' + diff.files.map(f =>
-              '<details class="diff-file"><summary><b>' + esc(f.file) + '</b></summary><pre class="diff-patch">' +
-              f.patch.split('\n').map(line => {
-                const cls = line.startsWith('+') && !line.startsWith('+++') ? 'diff-add' : (line.startsWith('-') && !line.startsWith('---') ? 'diff-del' : '');
-                return '<span class="' + cls + '">' + esc(line) + '</span>';
-              }).join('\n') + '</pre>' +
+              '<details class="diff-file" data-diff-details="' + esc(f.file) + '"><summary><b>' + esc(f.file) + '</b> <span class="muted">' +
+              (f.binary ? '바이너리' : '+' + esc(f.additions ?? 0) + ' -' + esc(f.deletions ?? 0)) +
+              (f.renamed_from ? ' · ' + esc(f.renamed_from) + '에서 이름 변경' : '') + '</span></summary>' +
+              '<pre class="diff-patch" data-diff-patch="' + esc(f.file) + '">펼치면 불러옵니다…</pre>' +
               '<div class="diff-comment"><input aria-label="diff 코멘트" placeholder="이 파일에 코멘트" data-diff-file="' + esc(f.file) + '"><button data-diff-comment="' + esc(f.file) + '">마스터에게 보내기</button></div>' +
               '</details>').join('');
+            diffEl.querySelectorAll('[data-diff-details]').forEach(details => {
+              details.addEventListener('toggle', async () => {
+                if (!details.open || details.dataset.loaded) return;
+                details.dataset.loaded = '1';
+                const file = details.getAttribute('data-diff-details');
+                const patchEl = details.querySelector('[data-diff-patch]');
+                try {
+                  const one = await api('/api/goals/' + parts[1] + '/diff/file?file=' + encodeURIComponent(file));
+                  patchEl.innerHTML = one.patch.split('\n').map(line => {
+                    const cls = line.startsWith('+') && !line.startsWith('+++') ? 'diff-add' : (line.startsWith('-') && !line.startsWith('---') ? 'diff-del' : '');
+                    return '<span class="' + cls + '">' + esc(line) + '</span>';
+                  }).join('\n') + (one.truncated ? '\n<span class="muted">… 길어서 잘렸습니다 (' + esc(one.total_chars) + '자). 전체는 GitHub에서 확인하세요.</span>' : '');
+                } catch (e) {
+                  patchEl.textContent = '이 파일 diff를 불러오지 못했습니다.';
+                  delete details.dataset.loaded;
+                }
+              });
+            });
             diffEl.querySelectorAll('[data-diff-comment]').forEach(btn => {
               btn.addEventListener('click', async () => {
                 const file = btn.getAttribute('data-diff-comment');

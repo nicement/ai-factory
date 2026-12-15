@@ -43,7 +43,7 @@ import {
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
 import { runGoalStep, runTaskStage, buildPrPayload } from './stages.ts';
-import { runSession } from './runsession.ts';
+import { runSession, isDeferredOutcome } from './runsession.ts';
 import type { TaskStageResult } from './stages.ts';
 import { resumeInterrupted, probeLimitedGoals, drainBlocks, checkMergeReadyGoals } from './loopops.ts';
 
@@ -144,6 +144,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       cwd: comment.local_path ?? deps.repoRoot,
       sessionId: comment.master_session_id ?? undefined,
     });
+    if (isDeferredOutcome(outcome) || outcome.limited) continue;
     const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
       | { action?: string; instruction?: string }
       | undefined;
@@ -246,6 +247,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       cwd: block.local_path ?? deps.repoRoot,
       sessionId: block.master_session_id ?? undefined,
     });
+    if (isDeferredOutcome(outcome) || outcome.limited) continue;
     const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as { action?: string; instruction?: string; question?: string } | undefined;
     withTransaction(db, () => {
       if (outcome.sessionId) db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(outcome.sessionId, block.goal_id);
@@ -253,7 +255,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       if (decision?.action === 'retry' && decision.instruction?.trim()) {
         const decisionRow = db.prepare(`INSERT INTO decisions (goal_id, task_id, topic, choice, rationale, source, status, reversible, run_id) VALUES (?, ?, ?, ?, ?, 'planner', 'active', 1, ?)`).run(block.goal_id, block.task_id, block.topic, decision.instruction.trim(), 'master resolved blocked agent question', outcome.runId);
         db.prepare(`UPDATE blocks SET status = 'resolved', resolved_by = 'planner', resolved_run_id = ?, decision_id = ?, resolved_at = datetime('now') WHERE id = ?`).run(outcome.runId, Number(decisionRow.lastInsertRowid), block.id);
-        db.prepare(`UPDATE tasks SET status = 'todo' WHERE id = ? AND status = 'blocked'`).run(block.task_id);
+        db.prepare(`UPDATE tasks SET status = 'todo', version = version + 1 WHERE id = ? AND status = 'blocked'`).run(block.task_id);
         recordGoalMessage(db, { goalId: block.goal_id, author: 'master', kind: 'block_resolved', body: `막힌 작업 상의 해결 (${block.topic}): ${decision.instruction.trim()}`, taskId: block.task_id, runId: outcome.runId });
       } else if (decision?.action === 'ask_human' && decision.question?.trim()) {
         db.prepare(`UPDATE blocks SET status = 'escalated' WHERE id = ?`).run(block.id);
@@ -315,7 +317,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
     const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
       | { action?: string; instruction?: string; question?: string }
       | undefined;
-    if (outcome.concurrencyBlocked || outcome.limited || outcome.quotaBlocked) {
+    if (isDeferredOutcome(outcome) || outcome.limited) {
       continue;
     }
     insertEvent(db, {

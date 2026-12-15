@@ -21,12 +21,21 @@ import {
 import type { ApiResult } from './helpers.ts';
 import { ok, fail, asRecord, reqString, optNumber, optInt, humanEvent } from './helpers.ts';
 import { createGoal } from './goals.ts';
+import { scanCleanupCandidates } from '../daemon/cleanup.ts';
 
 export function getOps(
   db: DatabaseSync,
   dirs: { dbPath?: string; transcriptsDir?: string; backupsDir?: string },
 ): ApiResult {
-  return ok(hostStatus(db, dirs));
+  const workRoot =
+    process.env['FACTORY_WORK_ROOT'] ?? path.join(process.cwd(), 'data', 'worktrees');
+  let cleanupCandidates: ReturnType<typeof scanCleanupCandidates> = [];
+  try {
+    cleanupCandidates = scanCleanupCandidates(db, workRoot);
+  } catch {
+    cleanupCandidates = [];
+  }
+  return ok({ ...hostStatus(db, dirs), cleanup_candidates: cleanupCandidates });
 }
 
 export function listTemplates(db: DatabaseSync): ApiResult {

@@ -62,7 +62,7 @@ test('fix rounds cap is a named constant', () => {
   assert.equal(transition('reviewing', 'review_changes', { fixRounds: MAX_FIX_ROUNDS }).to, 'waiting_human');
 });
 
-test('dependenciesDone: 같은 단계의 미완료 의존성만 막는다', () => {
+test('dependenciesDone: 미완료·없는 의존성은 막는다', () => {
   const tasks = [
     { key: 'a', status: 'done', depends_on: '[]' },
     { key: 'b', status: 'todo', depends_on: '["a"]' },
@@ -72,7 +72,7 @@ test('dependenciesDone: 같은 단계의 미완료 의존성만 막는다', () =
   assert.equal(dependenciesDone(tasks, tasks[1] as { depends_on: string | null }), true);
   assert.equal(dependenciesDone(tasks, tasks[2] as { depends_on: string | null }), false);
   assert.equal(dependenciesDone(tasks, { depends_on: 'not json' }), false);
-  assert.equal(dependenciesDone(tasks, { depends_on: '["missing-key"]' }), true);
+  assert.equal(dependenciesDone(tasks, { depends_on: '["missing-key"]' }), false);
   assert.equal(dependenciesDone(tasks, { depends_on: null }), true);
 });
 

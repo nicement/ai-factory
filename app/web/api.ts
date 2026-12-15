@@ -35,6 +35,7 @@ import {
   isFactory2Enabled,
 } from '../daemon/expansion.ts';
 import type { ApiResult } from './helpers.ts';
+import { withRunLiveness } from '../shared/liveness.ts';
 import { validDateParam, ok, fail, asRecord, reqString, optNumber, optInt, queryInt, humanEvent, daysUntilExpiry } from './helpers.ts';
 
 export function getAttention(db: DatabaseSync): {
@@ -175,7 +176,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
     github_account: githubAccount(),
     update_available: updateAvailable(),
     fleet,
-    active_runs: activeRuns,
+    active_runs: withRunLiveness(activeRuns as Array<Record<string, unknown>>),
     today_cost_usd: todayCost.c,
     today_runs: todayCost.runs,
     pending_assumptions: pendingAssumptions.c,

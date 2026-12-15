@@ -160,7 +160,11 @@ function unblockTask(db: DatabaseSync, taskId: number): void {
   if (!task) return;
   const result = taskTransition(task.status as 'todo' | 'running' | 'blocked' | 'done' | 'failed' | 'cancelled', 'unblock');
   if (result.ok) {
-    db.prepare(`UPDATE tasks SET status = ? WHERE id = ?`).run(result.to, taskId);
+    db.prepare(`UPDATE tasks SET status = ?, version = version + 1 WHERE id = ? AND status = ?`).run(
+      result.to,
+      taskId,
+      task.status,
+    );
   }
 }
 

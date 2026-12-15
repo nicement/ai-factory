@@ -87,9 +87,49 @@ export function getGoalPr(db: DatabaseSync, goalId: number): ApiResult {
   });
 }
 
-export function getGoalDiff(db: DatabaseSync, goalId: number): ApiResult {
+export interface DiffFileEntry {
+  file: string;
+  additions: number | null;
+  deletions: number | null;
+  binary: boolean;
+  renamed_from: string | null;
+}
+
+export function parseNumstatZ(output: string): DiffFileEntry[] {
+  const parts = output.split('\0');
+  const files: DiffFileEntry[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i] ?? '';
+    if (!part) continue;
+    const fields = part.split('\t');
+    if (fields.length < 3) continue;
+    const additions = fields[0] === '-' ? null : Number(fields[0]);
+    const deletions = fields[1] === '-' ? null : Number(fields[1]);
+    let file = fields.slice(2).join('\t');
+    let renamedFrom: string | null = null;
+    if (!file) {
+      renamedFrom = parts[i + 1] ?? null;
+      file = parts[i + 2] ?? '';
+      i += 2;
+    }
+    if (!file) continue;
+    files.push({
+      file,
+      additions: Number.isFinite(additions) ? additions : null,
+      deletions: Number.isFinite(deletions) ? deletions : null,
+      binary: fields[0] === '-' || fields[1] === '-',
+      renamed_from: renamedFrom,
+    });
+  }
+  return files;
+}
+
+function diffContext(
+  db: DatabaseSync,
+  goalId: number,
+): { branch: string; localPath: string; defaultBranch: string } | null {
   const goal = getGoal(db, goalId);
-  if (!goal) return fail(404, 'goal not found');
+  if (!goal) return null;
   const task = db
     .prepare(
       `SELECT branch, worktree_path FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL ORDER BY id LIMIT 1`,
@@ -98,27 +138,54 @@ export function getGoalDiff(db: DatabaseSync, goalId: number): ApiResult {
   const repo = db
     .prepare(`SELECT default_branch, local_path FROM repos WHERE id = ?`)
     .get(goal.repo_id) as { default_branch: string; local_path: string | null } | undefined;
-  if (task && repo?.local_path) {
+  if (!task || !repo?.local_path) return null;
+  return { branch: task.branch, localPath: repo.local_path, defaultBranch: repo.default_branch };
+}
+
+function diffManifest(ctx: { branch: string; localPath: string; defaultBranch: string }): {
+  stat: string;
+  files: DiffFileEntry[];
+  head: string | null;
+} {
+  const range = `origin/${ctx.defaultBranch}...${ctx.branch}`;
+  const stat = execFileSync('git', ['-C', ctx.localPath, 'diff', '--stat', range], {
+    encoding: 'utf-8',
+    timeout: 10000,
+  });
+  const numstat = execFileSync(
+    'git',
+    ['-C', ctx.localPath, 'diff', '--numstat', '-z', '-M', '-C', range],
+    { encoding: 'utf-8', timeout: 10000, maxBuffer: 8 * 1024 * 1024 },
+  );
+  let head: string | null = null;
+  try {
+    head = execFileSync('git', ['-C', ctx.localPath, 'rev-parse', ctx.branch], {
+      encoding: 'utf-8',
+      timeout: 10000,
+    }).trim();
+  } catch {
+    head = null;
+  }
+  return { stat, files: parseNumstatZ(numstat), head };
+}
+
+export function getGoalDiff(db: DatabaseSync, goalId: number): ApiResult {
+  const goal = getGoal(db, goalId);
+  if (!goal) return fail(404, 'goal not found');
+  const ctx = diffContext(db, goalId);
+  if (ctx) {
     try {
-      const stat = execFileSync(
-        'git',
-        ['-C', repo.local_path, 'diff', '--stat', `origin/${repo.default_branch}...${task.branch}`],
-        { encoding: 'utf-8', timeout: 10000 },
-      );
-      const patch = execFileSync(
-        'git',
-        ['-C', repo.local_path, 'diff', `origin/${repo.default_branch}...${task.branch}`],
-        { encoding: 'utf-8', timeout: 10000, maxBuffer: 2 * 1024 * 1024 },
-      );
-      const files = patch
-        .split(/^diff --git /m)
-        .filter(Boolean)
-        .map((chunk) => {
-          const firstLine = chunk.split('\n')[0] ?? '';
-          const match = firstLine.match(/b\/(.+)$/);
-          return { file: match ? match[1] : firstLine, patch: 'diff --git ' + chunk.slice(0, 20000) + (chunk.length > 20000 ? '\n… (길어서 잘렸습니다. 전체는 GitHub에서 확인하세요)' : '') };
-        });
-      return ok({ goal_id: goalId, available: files.length > 0, source: 'git', branch: task.branch, stat, files, entries: [] });
+      const { stat, files, head } = diffManifest(ctx);
+      return ok({
+        goal_id: goalId,
+        available: files.length > 0,
+        source: 'git',
+        branch: ctx.branch,
+        head,
+        stat,
+        files,
+        entries: [],
+      });
     } catch {
       const entries = extractDiffEntries(db, goalId);
       return ok({ goal_id: goalId, available: entries.length > 0, source: 'tools', entries, files: [] });
@@ -126,4 +193,45 @@ export function getGoalDiff(db: DatabaseSync, goalId: number): ApiResult {
   }
   const entries = extractDiffEntries(db, goalId);
   return ok({ goal_id: goalId, available: entries.length > 0, source: 'tools', entries, files: [] });
+}
+
+export const DIFF_PATCH_MAX_CHARS = 20000;
+
+export function getGoalDiffFile(db: DatabaseSync, goalId: number, file: string): ApiResult {
+  const goal = getGoal(db, goalId);
+  if (!goal) return fail(404, 'goal not found');
+  if (!file) return fail(400, 'file is required');
+  const ctx = diffContext(db, goalId);
+  if (!ctx) return fail(404, 'diff not available');
+  let manifest: ReturnType<typeof diffManifest>;
+  try {
+    manifest = diffManifest(ctx);
+  } catch {
+    return fail(404, 'diff not available');
+  }
+  const entry = manifest.files.find((f) => f.file === file);
+  if (!entry) return fail(404, 'file not in diff');
+  const range = `origin/${ctx.defaultBranch}...${ctx.branch}`;
+  let patch = '';
+  try {
+    patch = execFileSync(
+      'git',
+      ['-C', ctx.localPath, 'diff', '-M', '-C', range, '--', file],
+      { encoding: 'utf-8', timeout: 10000, maxBuffer: 8 * 1024 * 1024 },
+    );
+  } catch (err) {
+    const stdout = (err as { stdout?: unknown }).stdout;
+    if (typeof stdout !== 'string' || !stdout) return fail(500, 'diff failed');
+    patch = stdout;
+  }
+  const truncated = patch.length > DIFF_PATCH_MAX_CHARS;
+  return ok({
+    goal_id: goalId,
+    file,
+    head: manifest.head,
+    binary: entry.binary,
+    patch: truncated ? patch.slice(0, DIFF_PATCH_MAX_CHARS) : patch,
+    truncated,
+    total_chars: patch.length,
+  });
 }

@@ -13,7 +13,7 @@ export function dependenciesDone(
   const byKey = new Map(tasks.map((t) => [t.key, t]));
   return parsed.value.every((depKey) => {
     const dep = byKey.get(depKey);
-    return dep === undefined || dep.status === 'done';
+    return dep !== undefined && dep.status === 'done';
   });
 }
 

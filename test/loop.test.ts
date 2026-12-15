@@ -196,7 +196,7 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     const { repoRoot, origin, workRoot } = makePracticeRepo(dir);
     const ghCalls: string[][] = [];
@@ -268,7 +268,7 @@ test('push가 실패하면 pr artifact가 없고 목표가 waiting_human이 된�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     const { repoRoot, workRoot } = makePracticeRepo(dir);
     const deps = makeDeps(repoRoot, workRoot, makeFakeSdk());
@@ -302,7 +302,7 @@ test('SDK deny-list: the guard passed by runSession denies credential reads and 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     let captured: QueryRequest[] = [];
     const sdk: SdkQueryFactory = {
@@ -351,7 +351,7 @@ test('known secrets: knownSecrets passed to runSession redact stored messages', 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     const sdk: SdkQueryFactory = {
       query() {
@@ -394,7 +394,7 @@ test('plan을 거절하면 planning으로 돌아가고 task가 없다', async ()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     const { repoRoot, workRoot } = makePracticeRepo(dir);
     const deps = makeDeps(repoRoot, workRoot, makeFakeSdk(), () => false);
@@ -414,7 +414,7 @@ test('pause control이 있으면 실행하지 않고 paused가 된다', async ()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     db.prepare(`INSERT INTO controls (goal_id, action, requested_by) VALUES (1, 'pause', 1)`).run();
     const { repoRoot, workRoot } = makePracticeRepo(dir);
@@ -434,7 +434,7 @@ test('계정이 다르면 planner run이 실패하고 목표가 failed가 된다
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     const { repoRoot, workRoot } = makePracticeRepo(dir);
     const deps = makeDeps(repoRoot, workRoot, makeFakeSdk('other@example.com'));
@@ -450,11 +450,11 @@ test('계정이 다르면 planner run이 실패하고 목표가 failed가 된다
   }
 });
 
-test('일일 예산이 0이면 run을 시작하지 않고 limited로 본다', async () => {
+test('일일 예산이 0이면 run을 시작하지 않고 예산 deferral로 본다 (계정 limited 아님)', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db, 0);
     const deps = makeDeps('/tmp', '/tmp', makeFakeSdk());
     const outcome = await runSession(db, deps, {
@@ -465,7 +465,8 @@ test('일일 예산이 0이면 run을 시작하지 않고 limited로 본다', as
       trigger: 'start',
       prompt: 'Plan goal 1',
     });
-    assert.equal(outcome.limited, true);
+    assert.equal(outcome.limited, false);
+    assert.equal(outcome.blockedUnit, 'factory_daily_budget');
     assert.equal(outcome.runId, 0);
     const runs = db.prepare(`SELECT COUNT(*) AS c FROM runs`).get() as { c: number };
     assert.equal(runs.c, 0);
@@ -479,7 +480,7 @@ test('queued 목표는 factory가 없어도 dispatch되지 않는다', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
     db.prepare(`INSERT INTO repos (id, name) VALUES (1, 'practice/repo')`).run();
     db.prepare(
@@ -500,7 +501,7 @@ test('reassign control은 queued일 때만 factory를 바꾼다', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     db.prepare(
       `INSERT INTO controls (goal_id, action, payload, requested_by) VALUES (1, 'reassign', '{"factory_id":"f1"}', 1)`,
@@ -526,7 +527,7 @@ test('리뷰 changes면 수정 태스크가 같은 worktree에서 돌고 브랜�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     const { repoRoot, origin, workRoot } = makePracticeRepo(dir);
     const ghCalls: string[][] = [];
@@ -584,7 +585,7 @@ test('구현 세션이 커밋하지 않으면 PR을 만들지 않고 사람 대�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     const { repoRoot, workRoot } = makePracticeRepo(dir);
     const base = makeFakeSdk();
@@ -619,7 +620,7 @@ test('마스터 사전판단: 예산으로 막힌 시도는 기록으로 남지 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db, 0);
     db.prepare(`UPDATE goals SET status = 'waiting_human', factory_id = 'f1' WHERE id = 1`).run();
     db.prepare(
@@ -695,7 +696,7 @@ test('마스터 사전판단: 최근 1시간 자동 재시도가 3번이면 사�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     db.prepare(`UPDATE goals SET status = 'waiting_human', factory_id = 'f1' WHERE id = 1`).run();
     db.prepare(
@@ -728,7 +729,7 @@ test('리뷰 수정 상한: 카드에 지적이 남고 마스터가 자동 재�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     db.prepare(
       `UPDATE goals SET status = 'reviewing', factory_id = 'f1', fix_rounds = 1 WHERE id = 1`,
@@ -786,7 +787,7 @@ test('수정 push 실패: 수정 태스크가 failed로 남아 재시작이 수�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     const { repoRoot, workRoot } = makePracticeRepo(dir);
     const ghCalls: string[][] = [];
@@ -839,7 +840,7 @@ test('재시작: 세션 id 없이 중단된 run이 동시성 캡을 영원히 �
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 7);
+    applyPendingMigrations(db, 9);
     seedDb(db);
     db.prepare(`UPDATE goals SET status = 'reviewing', factory_id = 'f1' WHERE id = 1`).run();
     db.prepare(

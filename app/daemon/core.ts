@@ -31,7 +31,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 8;
+export const LATEST_SCHEMA_VERSION = 9;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 export const MAX_GOAL_STEPS = 12;
@@ -89,6 +89,7 @@ export interface GoalRow {
   fix_rounds: number;
   created_by: number;
   master_session_id: string | null;
+  version: number;
 }
 
 export function defaultExecuteGit(argv: string[]): void {
@@ -282,7 +283,7 @@ export function insertEvent(
 export function getGoal(db: DatabaseSync, goalId: number): GoalRow | null {
   const row = db
     .prepare(
-      `SELECT id, factory_id, repo_id, title, body, priority, status, budget_usd, fix_rounds, created_by, master_session_id
+      `SELECT id, factory_id, repo_id, title, body, priority, status, budget_usd, fix_rounds, created_by, master_session_id, version
        FROM goals WHERE id = ?`,
     )
     .get(goalId) as GoalRow | undefined;
@@ -357,10 +358,18 @@ export function setGoalStatus(
 ): TransitionResult {
   const result = transition(goal.status, event, opts);
   if (!result.ok) return result;
-  db.prepare(`UPDATE goals SET status = ? WHERE id = ?`).run(result.to, goal.id);
+  const claimed = db
+    .prepare(`UPDATE goals SET status = ?, version = version + 1 WHERE id = ? AND status = ? AND version = ?`)
+    .run(result.to, goal.id, goal.status, goal.version ?? 0);
+  if (Number(claimed.changes) !== 1) {
+    const current = db
+      .prepare(`SELECT status FROM goals WHERE id = ?`)
+      .get(goal.id) as { status: GoalStatus } | undefined;
+    return { ok: false, to: current?.status ?? goal.status, reason: 'state_conflict' };
+  }
   if ((event === 'answer' || event === 'retry') && (result.to === 'running' || result.to === 'fixing')) {
     db.prepare(
-      `UPDATE tasks SET status = 'todo', attempts = 0 WHERE goal_id = ? AND status = 'failed'`,
+      `UPDATE tasks SET status = 'todo', attempts = 0, version = version + 1 WHERE goal_id = ? AND status = 'failed'`,
     ).run(goal.id);
   }
   insertEvent(db, {
@@ -585,7 +594,7 @@ export function applyPendingControls(
       } else {
         withTransaction(db, () => {
           db.prepare(
-            `UPDATE tasks SET status = 'todo', attempts = 0 WHERE goal_id = ? AND status = 'failed'`,
+            `UPDATE tasks SET status = 'todo', attempts = 0, version = version + 1 WHERE goal_id = ? AND status = 'failed'`,
           ).run(goalId);
           db.prepare(`UPDATE goals SET fix_rounds = 0 WHERE id = ?`).run(goalId);
           setGoalStatus(db, current, 'retry', { resumeTo });

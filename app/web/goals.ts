@@ -9,6 +9,7 @@ import {
 } from '../daemon/main.ts';
 import type { GoalStatus } from '../shared/types.ts';
 import type { ApiResult } from './helpers.ts';
+import { withRunLiveness } from '../shared/liveness.ts';
 import { validDateParam, ok, fail, asRecord, reqString, optNumber, optInt, queryInt, humanEvent } from './helpers.ts';
 
 export function listGoals(
@@ -180,12 +181,12 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     .get(goalId) as { cost_usd: number; runs: number };
   const activeRuns = db
     .prepare(
-      `SELECT id, role, model, factory_id, started_at FROM runs WHERE goal_id = ? AND ended_at IS NULL ORDER BY id`,
+      `SELECT id, role, model, factory_id, started_at, (SELECT MAX(m.ts) FROM run_messages m WHERE m.run_id = runs.id) AS last_at FROM runs WHERE goal_id = ? AND ended_at IS NULL ORDER BY id`,
     )
     .all(goalId);
   return ok({
     goal,
-    active_runs: activeRuns,
+    active_runs: withRunLiveness(activeRuns as Array<Record<string, unknown>>),
     plans,
     tasks,
     decisions,

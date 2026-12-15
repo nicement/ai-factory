@@ -380,6 +380,11 @@ function routeRead(
     if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
     return api.getGoalDiff(db, id);
   }
+  if (segments[1] === 'goals' && segments.length === 5 && segments[3] === 'diff' && segments[4] === 'file') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
+    return api.getGoalDiffFile(db, id, query['file'] ?? '');
+  }
   if (segments[1] === 'goals' && segments.length === 4 && segments[3] === 'attachments') {
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid goal id' } };

@@ -288,6 +288,32 @@ export function validatePlanSubmission(
     }
   }
 
+  const depsByKey = new Map<string, string[]>();
+  for (const task of tasks) {
+    if (task.key) depsByKey.set(task.key, (task.depends_on ?? []).filter((dep) => keys.has(dep)));
+  }
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const findCycle = (key: string, path: string[]): string[] | null => {
+    if (visiting.has(key)) return [...path.slice(path.indexOf(key)), key];
+    if (visited.has(key)) return null;
+    visiting.add(key);
+    for (const dep of depsByKey.get(key) ?? []) {
+      const cycle = findCycle(dep, [...path, key]);
+      if (cycle) return cycle;
+    }
+    visiting.delete(key);
+    visited.add(key);
+    return null;
+  };
+  for (const key of depsByKey.keys()) {
+    const cycle = findCycle(key, []);
+    if (cycle) {
+      errors.push(`tasks: dependency cycle ${cycle.join(' -> ')}`);
+      break;
+    }
+  }
+
   for (let i = 0; i < tasks.length; i++) {
     for (let j = i + 1; j < tasks.length; j++) {
       const a = tasks[i];
