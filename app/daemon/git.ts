@@ -25,6 +25,31 @@ export function worktreePath(factoryId: string, goalId: number, taskId: number):
   return `worktrees/${factoryId}-g${goalId}-t${taskId}`;
 }
 
+function worktreePathUsable(absPath: string): boolean {
+  if (!fs.existsSync(absPath)) return true;
+  if (fs.existsSync(path.join(absPath, '.git'))) return true;
+  try {
+    return fs.statSync(absPath).isDirectory() && fs.readdirSync(absPath).length === 0;
+  } catch {
+    return false;
+  }
+}
+
+export function availableWorktreePath(
+  workRoot: string,
+  relPath: string,
+  suffix: string = Date.now().toString(36),
+): string {
+  if (worktreePathUsable(path.join(workRoot, relPath))) return relPath;
+  let candidate = `${relPath}-r${suffix}`;
+  let n = 2;
+  while (!worktreePathUsable(path.join(workRoot, candidate))) {
+    candidate = `${relPath}-r${suffix}-${n}`;
+    n += 1;
+  }
+  return candidate;
+}
+
 export function buildFetchCommand(repoPath: string): string[] {
   return ['git', '-C', repoPath, 'fetch'];
 }

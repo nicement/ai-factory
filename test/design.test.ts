@@ -209,7 +209,7 @@ test('UX: 목표 목록 헤더에 #와 진행 열이 있고 빈 행 colspan이 �
 });
 
 test('UX: 개입함은 긴 내용을 접고 필터 탭에 개수를 보여준다', () => {
-  assert.ok(APP_JS.includes('전체 내용 보기'));
+  assert.ok(APP_JS.includes('자세히 보기'));
   assert.ok(APP_JS.includes('data.counts'));
   assert.ok(APP_JS.includes("' disabled'"));
   assert.ok(APP_JS.includes('promptHtml(item.prompt)'));

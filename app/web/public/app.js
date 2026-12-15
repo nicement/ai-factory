@@ -4,8 +4,12 @@ const REQUEST_STATUS_LABELS = { open: '열림', answered: '답변됨', cancelled
 function promptHtml(text) {
   const full = String(text ?? '');
   if (full.length <= 240) return '<div class="inbox-prompt">' + esc(full) + '</div>';
-  return '<div class="inbox-prompt">' + esc(shortText(full, 240)) + '</div>' +
-    '<details><summary class="muted">전체 내용 보기 (' + full.length + '자)</summary><div class="inbox-prompt">' + esc(full) + '</div></details>';
+  const lines = full.split('\n').filter(Boolean);
+  const head = lines.slice(0, 2).join('\n');
+  const decision = lines.find(l => l.startsWith('결정할 것'));
+  const summary = decision && !head.includes(decision) ? head + '\n' + decision : head;
+  return '<div class="inbox-prompt">' + esc(summary) + '</div>' +
+    '<details><summary class="muted">자세히 보기</summary><div class="inbox-prompt">' + esc(full) + '</div></details>';
 }
 function shortPath(value) {
   const text = String(value ?? '');
@@ -608,6 +612,7 @@ const SETTING_LABELS = {
   factory2_enabled: { label: '공장 2 사용', unit: '', desc: '켜면 두 번째 공장도 목표를 실행합니다.', toggle: true },
   daemon_poll_ms: { label: '데몬 확인 간격', unit: 'ms', desc: '데몬이 새 일을 확인하는 간격입니다.' },
   max_parallel: { label: '동시 실행 상한', unit: '개', desc: '한 번에 동시에 실행하는 작업 수의 상한입니다. (1–8)' },
+  global_rules: { label: '글로벌 규칙', unit: '', desc: '모든 목표에 적용되는 규칙입니다. 한 줄에 하나씩 적으세요. 계획과 리뷰 프롬프트에 들어갑니다.', textarea: true },
 };
 function settingsHtml(settings, rules, repos, operators) {
   const ruleRows = rules.map(r =>
@@ -623,7 +628,9 @@ function settingsHtml(settings, rules, repos, operators) {
     const meta = SETTING_LABELS[k] || { label: k, unit: '', desc: '' };
     const secondsHint = k === 'daemon_poll_ms' && Number.isFinite(Number(v))
       ? ' <span class="muted">약 ' + esc(Math.round(Number(v) / 100) / 10) + '초</span>' : '';
-    const valueCell = meta.toggle
+    const valueCell = meta.textarea
+      ? '<textarea data-setting-key="' + esc(k) + '" aria-label="' + esc(meta.label) + '" rows="6" cols="60">' + esc(v) + '</textarea>'
+      : meta.toggle
       ? '<select data-setting-key="' + esc(k) + '" aria-label="' + esc(meta.label) + '">' +
         '<option value="1"' + (String(v) === '1' ? ' selected' : '') + '>켜짐</option>' +
         '<option value="0"' + (String(v) === '1' ? '' : ' selected') + '>꺼짐</option></select>'
