@@ -13,6 +13,7 @@ import {
   validateBranchForPush,
   validateReviewSubmission,
   normalizeReviewSubmission,
+  goalRequiresReportDeliverable,
 } from './tools.ts';
 import type { PlanSubmissionDraft } from './tools.ts';
 import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand, ensureModuleBoundary } from './git.ts';
@@ -84,6 +85,10 @@ function planDeliverable(db: DatabaseSync, goalId: number): 'code' | 'report' {
   const plan = db
     .prepare(`SELECT body FROM plans WHERE goal_id = ? ORDER BY version DESC LIMIT 1`)
     .get(goalId) as { body: string } | undefined;
+  const goal = db.prepare(`SELECT title, body FROM goals WHERE id = ?`).get(goalId) as
+    | { title: string; body: string }
+    | undefined;
+  if (goal && goalRequiresReportDeliverable(`${goal.title}\n${goal.body}`)) return 'report';
   if (!plan) return 'code';
   const parsed = parseJson<{ deliverable?: string }>(plan.body);
   return parsed.ok && parsed.value.deliverable === 'report' ? 'report' : 'code';
