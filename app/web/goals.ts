@@ -136,9 +136,9 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
   const tasks = db
     .prepare(
       `SELECT id, plan_id, key, kind, title, contract, depends_on, status, attempts, branch, worktree_path, started_at, finished_at
-         FROM tasks WHERE goal_id = ? ORDER BY id`,
+         FROM tasks WHERE goal_id = ? AND plan_id = (SELECT MAX(id) FROM plans WHERE goal_id = ?) ORDER BY id`,
     )
-    .all(goalId);
+    .all(goalId, goalId);
   const decisions = db
     .prepare(
       `SELECT id, topic, choice, rationale, source, status, created_at FROM decisions WHERE goal_id = ? ORDER BY id`,
