@@ -116,7 +116,7 @@ export function getGoalDiff(db: DatabaseSync, goalId: number): ApiResult {
         .map((chunk) => {
           const firstLine = chunk.split('\n')[0] ?? '';
           const match = firstLine.match(/b\/(.+)$/);
-          return { file: match ? match[1] : firstLine, patch: 'diff --git ' + chunk.slice(0, 20000) };
+          return { file: match ? match[1] : firstLine, patch: 'diff --git ' + chunk.slice(0, 20000) + (chunk.length > 20000 ? '\n… (길어서 잘렸습니다. 전체는 GitHub에서 확인하세요)' : '') };
         });
       return ok({ goal_id: goalId, available: files.length > 0, source: 'git', branch: task.branch, stat, files, entries: [] });
     } catch {
