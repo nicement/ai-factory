@@ -465,7 +465,7 @@ function terminalText(message) {
 }
 function runHtml(run, messages) {
   const r = run.run;
-  const rows = messages.messages.map(renderMessage).join('');
+  const rows = messages.messages.map(m => renderMessage(m) + '<div><button data-feedback="' + esc(m.seq) + '">이 항목에 피드백</button></div>').join('');
   const terminal = messages.messages.map((m) => terminalText(m.body ?? m)).filter(Boolean).join('\n');
   return '<section><h1>run ' + esc(r.id) + ' — ' + esc(r.role) + '</h1>' +
     '<p class="muted">목표 ' + esc(r.goal_title) + ' · 계정 ' + esc(r.account_name) + ' · 공장 ' + esc(r.factory_id) +
@@ -1006,6 +1006,15 @@ async function render() {
       const run = await api('/api/runs/' + parts[1]);
       const messages = await api('/api/runs/' + parts[1] + '/messages');
       app.innerHTML = runHtml(run, messages);
+      document.querySelectorAll('[data-feedback]').forEach(btn => {
+        btn.onclick = async () => {
+          const text = prompt('이 항목에 대한 피드백을 적어주세요. 마스터가 읽고 다음 판단에 반영합니다.');
+          if (!text) return;
+          await api('/api/goals/' + run.run.goal_id + '/comments', { method: 'POST', body: JSON.stringify({ body: '[run ' + run.run.id + ' 항목 ' + btn.dataset.feedback + ' 피드백] ' + text }) });
+          btn.textContent = '피드백 보냄';
+          btn.disabled = true;
+        };
+      });
       requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
     } else if (parts[0] === 'accounts') {
       const data = await api('/api/accounts');

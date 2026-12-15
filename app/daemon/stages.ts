@@ -39,6 +39,7 @@ import {
   approvePlan,
   rejectPlan,
   buildSessionPrompt,
+  goalHistorySummary,
   restartInstructionPrompt,
   defaultExecuteGit,
   defaultGitOutput,
@@ -215,7 +216,7 @@ export async function runGoalStep(
     }
     if (status === 'planning') {
       const knowledge = knowledgePrompt(db, goal.repo_id);
-      let prompt = buildSessionPrompt('Plan', goal, knowledge, restartInstructionPrompt(db, goalId));
+      let prompt = buildSessionPrompt('Plan', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId));
       let outcome: Awaited<ReturnType<typeof runSession>> | null = null;
       let draft: ReturnType<typeof normalizePlanSubmission> | null = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -626,7 +627,7 @@ export async function runGoalStep(
         }
       }
       const reviewPrompt = [
-        buildSessionPrompt('Review', goal, knowledge, restartInstructionPrompt(db, goalId)),
+        buildSessionPrompt('Review', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId)),
         '',
         `Branch under review: ${implTask?.branch ?? '(unknown)'}`,
         `Base branch: ${repoRow?.default_branch ?? 'main'}`,

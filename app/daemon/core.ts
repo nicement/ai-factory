@@ -180,6 +180,7 @@ export function buildSessionPrompt(
   goal: GoalRow,
   knowledge: string,
   restartInstruction = '',
+  history = '',
 ): string {
   const lines = [
     `${role} goal ${goal.id}: ${goal.title}`,
@@ -206,6 +207,7 @@ export function buildSessionPrompt(
       'You are the reviewer. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "changes", findings: [{summary}], assumptions: [] }.',
     );
   }
+  if (history) lines.push('', history);
   if (knowledge) lines.push('', knowledge);
   return lines.join('\n');
 }
@@ -824,4 +826,19 @@ export function rejectPlan(
     message: `plan ${planId} rejected`,
   });
   return { ok: result.ok, reason: result.reason };
+}
+
+export function goalHistorySummary(db: DatabaseSync, goalId: number): string {
+  const parts: string[] = [];
+  try {
+    const decisions = db.prepare(`SELECT topic, choice FROM decisions WHERE goal_id = ? AND status IN ('active','accepted') ORDER BY id DESC LIMIT 10`).all(goalId) as Array<{topic:string;choice:string}>;
+    if (decisions.length) parts.push('Recorded decisions:\n' + decisions.map(d => `- ${d.topic}: ${d.choice}`).join('\n'));
+    const messages = db.prepare(`SELECT author, substr(body, 1, 200) AS body FROM goal_messages WHERE goal_id = ? ORDER BY id DESC LIMIT 10`).all(goalId) as Array<{author:string;body:string}>;
+    if (messages.length) parts.push('Recent agent discussion:\n' + messages.reverse().map(m => `- ${m.author}: ${m.body}`).join('\n'));
+    const comments = db.prepare(`SELECT author, substr(body, 1, 200) AS body FROM goal_comments WHERE goal_id = ? ORDER BY id DESC LIMIT 10`).all(goalId) as Array<{author:string;body:string}>;
+    if (comments.length) parts.push('Owner feedback and master replies:\n' + comments.reverse().map(c => `- ${c.author}: ${c.body}`).join('\n'));
+  } catch {
+    return '';
+  }
+  return parts.length ? 'History from the factory database. Judge from this record and discuss with the other agents through it:\n\n' + parts.join('\n\n') : '';
 }
