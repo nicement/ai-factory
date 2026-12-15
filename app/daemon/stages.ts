@@ -969,6 +969,8 @@ export async function runTaskStage(
         '',
         'Work only inside the current worktree. Commit your changes when done. Do not push or open a PR; the daemon handles delivery.',
         knowledge,
+        goalHistorySummary(db, goal.id),
+        'Discuss with the master and other agents through the factory record: record assumptions with record_assumption, look up past decisions with lookup_decisions, and report progress with report_progress. If you are blocked on a decision another agent or the master can resolve, call block with the specific question instead of guessing or stopping silently.',
         restartInstructionPrompt(db, goal.id),
       ].filter(Boolean).join('\n'),
       cwd: worktreeAbs,
