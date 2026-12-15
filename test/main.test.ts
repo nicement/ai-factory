@@ -58,6 +58,10 @@ const MIGRATION9 = fs.readFileSync(
   new URL('../app/shared/schema/migrations/009_init.sql', import.meta.url),
   'utf-8',
 );
+const MIGRATION10 = fs.readFileSync(
+  new URL('../app/shared/schema/migrations/010_init.sql', import.meta.url),
+  'utf-8',
+);
 
 test('스키마 버전이 맞으면 ok, 다르면 시작 거부 판정', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-main-test-'));
@@ -81,8 +85,10 @@ test('스키마 버전이 맞으면 ok, 다르면 시작 거부 판정', () => {
     applyMigration(db, 8, MIGRATION8);
     assert.deepEqual(checkSchemaVersion(db), { ok: false, version: 8 });
     applyMigration(db, 9, MIGRATION9);
-    assert.deepEqual(checkSchemaVersion(db), { ok: true, version: 9 });
-    assert.deepEqual(checkSchemaVersion(db, 1), { ok: false, version: 9 });
+    assert.deepEqual(checkSchemaVersion(db), { ok: false, version: 9 });
+    applyMigration(db, 10, MIGRATION10);
+    assert.deepEqual(checkSchemaVersion(db), { ok: true, version: 10 });
+    assert.deepEqual(checkSchemaVersion(db, 1), { ok: false, version: 10 });
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

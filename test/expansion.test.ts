@@ -38,7 +38,7 @@ function seedAccount(db: DatabaseSync): void {
 function openTestDb(): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-expansion-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 9);
+  applyPendingMigrations(db, 10);
   seedAccount(db);
   return { db, dir };
 }

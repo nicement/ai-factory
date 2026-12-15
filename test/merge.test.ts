@@ -54,7 +54,7 @@ function setup(viewJson: string): {
 } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-merge-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 9);
+  applyPendingMigrations(db, 10);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name) VALUES (1, 'owner@example.com|org-1', 'owner', 'owner@example.com', 'Owner Org')`,

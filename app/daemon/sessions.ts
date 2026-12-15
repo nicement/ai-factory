@@ -326,10 +326,13 @@ function ensureSessionRow(db: DatabaseSync, runId: number, sessionId: string): v
 }
 
 export function insertRun(db: DatabaseSync, input: NewRunInput): number {
+  const previous = input.taskId
+    ? (db.prepare(`SELECT id, attempt_no FROM runs WHERE task_id = ? AND role = ? ORDER BY id DESC LIMIT 1`).get(input.taskId, input.role) as { id: number; attempt_no: number } | undefined)
+    : undefined;
   const row = db
     .prepare(
-      `INSERT INTO runs (session_id, goal_id, task_id, role, factory_id, trigger, model, sdk_version, cli_version, prompt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO runs (session_id, goal_id, task_id, role, factory_id, trigger, model, sdk_version, cli_version, prompt, retry_of_run_id, attempt_no)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.sessionId ?? null,
@@ -342,6 +345,8 @@ export function insertRun(db: DatabaseSync, input: NewRunInput): number {
       input.sdkVersion ?? null,
       input.cliVersion ?? null,
       input.prompt ?? null,
+      previous?.id ?? null,
+      (previous?.attempt_no ?? 0) + 1,
     );
   const runId = Number(row.lastInsertRowid);
   if (input.sessionId) ensureSessionRow(db, runId, input.sessionId);
