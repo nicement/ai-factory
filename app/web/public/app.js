@@ -114,7 +114,10 @@ function goalsHtml(goals, query) {
 function goalControlsHtml(status) {
   const pause = '<button data-control="pause">일시정지</button> ';
   const cancel = '<button data-control="cancel" class="danger">취소</button> ';
-  if (status === 'done' || status === 'cancelled') {
+  if (status === 'cancelled') {
+    return '<button class="primary" data-control="retry" data-resume-to="queued">다시 시작</button> ';
+  }
+  if (status === 'done') {
     return '<span class="muted">종료된 목표입니다.</span> ';
   }
   if (status === 'paused') {
@@ -853,6 +856,10 @@ async function render() {
       }
       app.querySelectorAll('[data-control]').forEach(btn => {
         btn.onclick = async () => {
+          if (btn.disabled) return;
+          btn.disabled = true;
+          btn.textContent = '수행 중…';
+          app.querySelectorAll('[data-control]').forEach(b => { b.disabled = true; });
           const action = btn.getAttribute('data-control');
           const payload = (action === 'resume' || action === 'retry') ? { resume_to: btn.getAttribute('data-resume-to') } : undefined;
           try {

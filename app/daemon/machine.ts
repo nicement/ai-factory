@@ -76,6 +76,9 @@ export function transition(
     if (from === 'done' || from === 'cancelled') return { ok: false, to: from, reason: 'terminal' };
     return { ok: true, to: 'cancelled' };
   }
+  if (from === 'cancelled' && event === 'retry') {
+    return { ok: true, to: 'queued' };
+  }
   if (from === 'done' || from === 'cancelled') {
     return { ok: false, to: from, reason: 'terminal' };
   }
