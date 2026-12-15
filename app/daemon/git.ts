@@ -39,7 +39,7 @@ export function buildWorktreeAddCommand(
 }
 
 export function buildWorktreeRemoveCommand(repoPath: string, worktree: string): string[] {
-  return ['git', '-C', repoPath, 'worktree', 'remove', '--force', worktree];
+  return ['git', '-C', repoPath, 'worktree', 'remove', worktree];
 }
 
 export function buildPushCommand(
