@@ -14,10 +14,8 @@ const INDEX_HTML = fs.readFileSync(
   new URL('../app/web/public/index.html', import.meta.url),
   'utf-8',
 );
-const APP_JS = fs.readFileSync(
-  new URL('../app/web/public/app.js', import.meta.url),
-  'utf-8',
-);
+const APP_JS = fs.readFileSync(new URL('../app/web/public/util.js', import.meta.url), 'utf-8') +
+  fs.readFileSync(new URL('../app/web/public/app.js', import.meta.url), 'utf-8');
 const README = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf-8');
 const INSTALL_SH = fs.readFileSync(new URL('../scripts/install.sh', import.meta.url), 'utf-8');
 

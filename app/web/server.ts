@@ -157,7 +157,7 @@ export function createWebServer(
   dirs: WebDirs = {},
 ): http.Server {
   const indexHtml = fs.readFileSync(path.join(publicDir(), 'index.html'), 'utf-8');
-  const appJs = fs.readFileSync(path.join(publicDir(), 'app.js'), 'utf-8');
+  const appJs = fs.readFileSync(path.join(publicDir(), 'util.js'), 'utf-8') + fs.readFileSync(path.join(publicDir(), 'app.js'), 'utf-8');
   const webDirs: WebDirs = {
     transcriptsDir,
     attachmentsDir: dirs.attachmentsDir,

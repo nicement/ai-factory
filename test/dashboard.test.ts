@@ -946,10 +946,8 @@ test('계정 로그인 만료 3일 전이면 개요에 일수가 나오고 경�
       'utf-8',
     );
     assert.match(html, /expiry-warn/);
-    const js = fs.readFileSync(
-      new URL('../app/web/public/app.js', import.meta.url),
-      'utf-8',
-    );
+    const js = fs.readFileSync(new URL('../app/web/public/util.js', import.meta.url), 'utf-8') +
+      fs.readFileSync(new URL('../app/web/public/app.js', import.meta.url), 'utf-8');
     assert.match(js, /login_expires_in_days/);
     assert.match(js, /일 남음/);
     const appJs = await fetch(`${t.base}/app.js`);
