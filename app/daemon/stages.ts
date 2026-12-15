@@ -80,6 +80,58 @@ function repoCwd(db: DatabaseSync, repoId: number, deps: LoopDeps): string {
   return repo?.local_path ?? deps.repoRoot;
 }
 
+function planDeliverable(db: DatabaseSync, goalId: number): 'code' | 'report' {
+  const plan = db
+    .prepare(`SELECT body FROM plans WHERE goal_id = ? ORDER BY version DESC LIMIT 1`)
+    .get(goalId) as { body: string } | undefined;
+  if (!plan) return 'code';
+  const parsed = parseJson<{ deliverable?: string }>(plan.body);
+  return parsed.ok && parsed.value.deliverable === 'report' ? 'report' : 'code';
+}
+
+function collectReport(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, runId: number): void {
+  const existing = db
+    .prepare(`SELECT id FROM goal_messages WHERE goal_id = ? AND kind = 'report' LIMIT 1`)
+    .get(goal.id) as { id: number } | undefined;
+  if (existing) return;
+  const tasks = db
+    .prepare(
+      `SELECT contract, worktree_path FROM tasks WHERE goal_id = ? AND worktree_path IS NOT NULL ORDER BY id`,
+    )
+    .all(goal.id) as Array<{ contract: string; worktree_path: string }>;
+  const seen = new Set<string>();
+  const sections: string[] = [];
+  let total = 0;
+  for (const task of tasks) {
+    const contract = parseJson<{ owned_paths?: string[] }>(task.contract);
+    if (!contract.ok) continue;
+    const worktree = path.resolve(deps.workRoot, task.worktree_path);
+    for (const owned of contract.value.owned_paths ?? []) {
+      if (!/\.(md|txt)$/i.test(owned)) continue;
+      const file = path.resolve(worktree, owned);
+      if (!file.startsWith(worktree + path.sep) || seen.has(file)) continue;
+      seen.add(file);
+      if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
+      const body = fs.readFileSync(file, 'utf-8').slice(0, 100000);
+      if (total + body.length > 300000) continue;
+      total += body.length;
+      sections.push(`## ${owned}\n\n${body}`);
+      db.prepare(
+        `INSERT INTO artifacts (goal_id, run_id, kind, ref, note) VALUES (?, ?, 'file', ?, ?)`,
+      ).run(goal.id, runId, owned, `보고서: ${goal.title}`);
+    }
+  }
+  recordGoalMessage(db, {
+    goalId: goal.id,
+    author: 'system',
+    kind: 'report',
+    body: sections.length
+      ? sections.join('\n\n---\n\n')
+      : '보고서 파일을 찾지 못했습니다. 목표 상세의 diff와 작업 기록을 확인하세요.',
+    runId,
+  });
+}
+
 export async function runGoalStep(
   db: DatabaseSync,
   deps: LoopDeps,
@@ -212,6 +264,10 @@ export async function runGoalStep(
       ).run(
         goalId,
         [
+          draft.deliverable === 'report'
+            ? '보고서 목표입니다. 승인하면 조사와 보고서 작성만 하고, push와 PR 없이 대시보드 보고서로 끝납니다.'
+            : '코드 변경 목표입니다. 승인하면 실행 후 PR까지 만듭니다.',
+          '',
           draft.summary ?? '',
           '',
           ...(draft.tasks ?? []).map((task) => `- ${task.key} ${task.title}`),
@@ -285,7 +341,7 @@ export async function runGoalStep(
               ...taskRows.map((task) => `- ${task.key} ${task.title}: ${task.status}`),
               '',
               'Check the actual branch state in this worktree (git log, git diff against the base branch, file list). Confirm every task result is integrated and the goal is actually met, not just each task in isolation.',
-              'If something is missing or inconsistent, call master_decision with action "retry" and a concrete instruction for a fix task. If the goal is met, call master_decision with action "ask_human" and question "통합 확인 완료" (this means proceed to PR; the owner is not actually asked).',
+              'If something is missing or inconsistent, call master_decision with action "retry" and a concrete instruction for a fix task. If the goal is met, call master_decision with action "ask_human" and question "통합 확인 완료" (this means proceed to review; the owner is not actually asked).',
               'Do not implement anything yourself.',
             ].join('\n'),
             cwd: implTask ? path.join(deps.workRoot, implTask.worktree_path) : repoCwd(db, goal.repo_id, deps),
@@ -311,7 +367,7 @@ export async function runGoalStep(
             kind: 'integration_check',
             body: decision?.action === 'retry'
               ? `통합 확인에서 부족한 점을 찾았습니다. 수정 작업을 지시합니다: ${decision.instruction ?? ''}`
-              : '통합 확인 완료. 모든 작업 결과가 목표 브랜치에 모였고 목표를 충족합니다. PR로 넘깁니다.',
+              : '통합 확인 완료. 모든 작업 결과가 목표 브랜치에 모였고 목표를 충족합니다. 리뷰로 넘깁니다.',
             runId: outcome.runId,
           });
           if (decision?.action === 'retry' && decision.instruction) {
@@ -334,6 +390,11 @@ export async function runGoalStep(
             return { goalId, status: 'fixing', prBranch };
           }
         }
+        if (planDeliverable(db, goalId) === 'report') {
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'all_done_report');
+          continue;
+        }
         const pr = buildPrPayload(db, deps, goal);
         if (!pr.ok) {
           const current = getGoal(db, goalId);
@@ -348,7 +409,7 @@ export async function runGoalStep(
       const implTask = db
         .prepare(`SELECT branch FROM tasks WHERE goal_id = ? AND kind = 'implement' AND branch IS NOT NULL ORDER BY id LIMIT 1`)
         .get(goalId) as { branch: string } | undefined;
-      if (implTask?.branch) {
+      if (implTask?.branch && planDeliverable(db, goalId) !== 'report') {
         const repoRow = db
           .prepare(`SELECT local_path FROM repos WHERE id = ?`)
           .get(goal.repo_id) as { local_path: string | null } | undefined;
@@ -411,7 +472,7 @@ export async function runGoalStep(
               goalId,
               author: 'system',
               kind: 'branch_merge',
-              body: `작업 브랜치 ${sibling.branch}를 PR 브랜치 ${implTask.branch}에 합쳤습니다.`,
+              body: `작업 브랜치 ${sibling.branch}를 목표 브랜치 ${implTask.branch}에 합쳤습니다.`,
             });
           } catch (err) {
             try {
@@ -438,7 +499,7 @@ export async function runGoalStep(
             return { goalId, status: 'waiting_human', prBranch };
           }
         }
-        if (fs.existsSync(path.join(reviewCwd, '.git'))) {
+        if (planDeliverable(db, goalId) !== 'report' && fs.existsSync(path.join(reviewCwd, '.git'))) {
           try {
             const reviewBranch = implTask.branch;
             const gitOutput = deps.gitOutput ?? (deps.executeGit ? null : defaultGitOutput);
@@ -565,15 +626,24 @@ export async function runGoalStep(
       db.prepare(
         `INSERT INTO artifacts (goal_id, run_id, kind, ref, note) VALUES (?, ?, 'review', ?, ?)`,
       ).run(goalId, outcome.runId, `review:${outcome.runId}`, review.verdict ?? '');
+      const isReport = planDeliverable(db, goalId) === 'report';
       recordGoalMessage(db, {
         goalId,
         author: 'agent',
         kind: 'review',
         body: review.verdict === 'pass'
-          ? '리뷰 통과. merge 준비 상태로 넘깁니다.'
+          ? isReport
+            ? '리뷰 통과. 보고서를 대시보드에 올리고 목표를 완료합니다. PR은 만들지 않습니다.'
+            : '리뷰 통과. merge 준비 상태로 넘깁니다.'
           : '리뷰 수정 요청:\n' + (review.findings ?? []).map((f) => `- ${f.summary ?? ''}`).join('\n'),
         runId: outcome.runId,
       });
+      if (review.verdict === 'pass' && isReport) {
+        collectReport(db, deps, goal, outcome.runId);
+        const current = getGoal(db, goalId);
+        if (current) setGoalStatus(db, current, 'report_done');
+        return { goalId, status: 'done', prBranch: null };
+      }
       if (review.verdict === 'pass') {
         const current = getGoal(db, goalId);
         if (current) setGoalStatus(db, current, 'review_pass');
@@ -766,7 +836,7 @@ export async function runTaskStage(
         'Task contract:',
         task.contract,
         '',
-        'Work only inside the current worktree. Commit your changes when done. Do not push or open a PR; the daemon does that.',
+        'Work only inside the current worktree. Commit your changes when done. Do not push or open a PR; the daemon handles delivery.',
         knowledge,
         restartInstructionPrompt(db, goal.id),
       ].filter(Boolean).join('\n'),

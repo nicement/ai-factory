@@ -24,6 +24,8 @@ export type GoalEvent =
   | 'approve'
   | 'reject'
   | 'all_done_pr'
+  | 'all_done_report'
+  | 'report_done'
   | 'review_pass'
   | 'review_changes'
   | 'fix_done'
@@ -38,6 +40,7 @@ export type GoalEvent =
   | 'retry'
   | 'account_mismatch'
   | 'merged'
+  | 'owner_fix'
   | 'closed_without_merge';
 
 export interface TransitionOptions {
@@ -142,6 +145,12 @@ export function transition(
     }
     return { ok: true, to: opts.resumeTo };
   }
+  if (event === 'owner_fix') {
+    if (from === 'ready_to_merge' || from === 'reviewing' || from === 'fixing') {
+      return { ok: true, to: 'fixing' };
+    }
+    return { ok: false, to: from, reason: 'owner_fix_only_after_implementation' };
+  }
 
   switch (from) {
     case 'draft':
@@ -161,10 +170,11 @@ export function transition(
       if (event === 'reject') return { ok: true, to: 'planning' };
       return { ok: false, to: from, reason: 'invalid' };
     case 'running':
-      return event === 'all_done_pr'
+      return event === 'all_done_pr' || event === 'all_done_report'
         ? { ok: true, to: 'reviewing' }
         : { ok: false, to: from, reason: 'invalid' };
     case 'reviewing':
+      if (event === 'report_done') return { ok: true, to: 'done' };
       if (event === 'review_pass') return { ok: true, to: 'ready_to_merge' };
       if (event === 'review_changes') {
         return (opts.fixRounds ?? 0) >= MAX_FIX_ROUNDS

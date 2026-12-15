@@ -134,22 +134,75 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
         'The owner left a comment on the execution record:',
         comment.body,
         '',
-        'Reply to the owner in Korean, briefly. If the comment asks for a change, say how you will reflect it in coordination. Do not implement anything yourself.',
+        'Reply to the owner in Korean, briefly. Do not implement anything yourself.',
+        'If the comment asks for a change to work that already exists (status reviewing, fixing, or ready_to_merge), you must also call master_decision with action "retry" and a concrete instruction for a fix task that includes the file and the requested change. The daemon creates the fix task and moves the goal back to fixing; your reply alone does not change anything.',
+        'If the comment is only a question or asks for no change, do not call master_decision. If the goal is already done or cancelled, say a new goal is needed instead of promising a fix.',
       ].join('\n'),
       cwd: comment.local_path ?? deps.repoRoot,
       sessionId: comment.master_session_id ?? undefined,
     });
-    if (outcome.sessionId) {
-      db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(
-        outcome.sessionId,
-        comment.goal_id,
-      );
-    }
-    const reply = outcome.result?.result?.trim() || outcome.error || '답변을 만들지 못했습니다.';
-    db.prepare(
-      `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, ?, datetime('now'))`,
-    ).run(comment.goal_id, reply, outcome.runId);
-    db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
+    const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
+      | { action?: string; instruction?: string }
+      | undefined;
+    let reply = outcome.result?.result?.trim() || outcome.error || '답변을 만들지 못했습니다.';
+    withTransaction(db, () => {
+      if (outcome.sessionId) {
+        db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(
+          outcome.sessionId,
+          comment.goal_id,
+        );
+      }
+      if (decision?.action === 'retry' && decision.instruction?.trim()) {
+        const goal = getGoal(db, comment.goal_id);
+        const impl = db
+          .prepare(
+            `SELECT plan_id, contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`,
+          )
+          .get(comment.goal_id) as { plan_id: number | null; contract: string } | undefined;
+        if (goal && impl) {
+          const baseContract = parseJson<Record<string, unknown>>(impl.contract);
+          const fixContract = {
+            ...(baseContract.ok ? baseContract.value : {}),
+            spec:
+              'Apply the owner comment below in the existing implementation worktree, then commit.\n' +
+              `Owner comment: ${comment.body}\n` +
+              `Master instruction: ${decision.instruction.trim()}`,
+            acceptance: 'The owner comment is addressed and the verify command passes.',
+          };
+          const fixRows = db
+            .prepare(`SELECT key FROM tasks WHERE goal_id = ? AND kind = 'fix'`)
+            .all(comment.goal_id) as Array<{ key: string }>;
+          const taken = new Set(fixRows.map((row) => row.key));
+          let n = fixRows.length + 1;
+          while (taken.has(`FIXO${n}`)) n += 1;
+          const fixKey = `FIXO${n}`;
+          const moved = setGoalStatus(db, goal, 'owner_fix');
+          if (moved.ok) {
+            db.prepare(
+              `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
+               VALUES (?, ?, ?, 'fix', '소유자 코멘트 수정', ?, '[]', 'todo')`,
+            ).run(comment.goal_id, impl.plan_id, fixKey, JSON.stringify(fixContract));
+            insertEvent(db, {
+              actorType: 'daemon',
+              runId: outcome.runId,
+              factoryId: comment.factory_id,
+              goalId: comment.goal_id,
+              kind: 'owner_comment_fix',
+              message: `owner comment ${comment.id} created fix task ${fixKey}: ${decision.instruction.trim()}`,
+            });
+            reply += `\n\n수정 작업 ${fixKey}를 만들었고 목표를 수정 단계로 되돌렸습니다. 수정 후 리뷰를 다시 거쳐 PR에 반영됩니다.`;
+          } else {
+            reply += `\n\n다만 지금 상태(${goal.status})에서는 수정 작업을 만들 수 없어, 이번 코멘트로 코드가 바뀌지는 않습니다.`;
+          }
+        } else {
+          reply += '\n\n다만 구현 작업 기록이 없어 수정 작업을 만들지 못했습니다.';
+        }
+      }
+      db.prepare(
+        `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, ?, datetime('now'))`,
+      ).run(comment.goal_id, reply, outcome.runId);
+      db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
+    });
   }
   const triageRequests = db
     .prepare(

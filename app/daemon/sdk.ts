@@ -61,6 +61,7 @@ export function buildFactoryMcpServer(): ReturnType<typeof createSdkMcpServer> {
       'Factory tools. The planner must call submit_plan, the reviewer must call submit_review. Record assumptions instead of asking questions.',
     tools: [
       tool('submit_plan', 'Submit the plan for owner approval', {
+        deliverable: z.enum(['code', 'report']).default('code'),
         summary: z.string(),
         decisions: z.array(record).default([]),
         tasks: z.array(record),

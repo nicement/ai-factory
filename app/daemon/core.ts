@@ -192,7 +192,8 @@ export function buildSessionPrompt(
     lines.push(
       '',
       'You are the master session for this goal. You coordinate the work: submit a plan that splits it into tasks that subagent sessions can complete independently, with clear contracts and no hidden dependencies. The daemon runs each task as its own subagent session after the owner approves the plan. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything yourself.',
-      'submit_plan input: { summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
+      'submit_plan input: { deliverable: "code" | "report", summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
+      'Set deliverable to "report" when the goal only asks to investigate, analyze, audit, or report findings and does not ask to change code. Report tasks write markdown report files only, owned_paths are those report files, and scope_out excludes code changes. A report goal ends in the dashboard without push or PR. Otherwise set deliverable to "code".',
       'Every contract field is required: spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics. Do not leave any empty.',
       'verify_cmd must be a single allowed command (npm test, npm run typecheck, node --test, grep ..., git status, ls, cat) with no shell metacharacters.',
       'Record reversible assumptions with record_assumption instead of asking questions.',
@@ -386,6 +387,12 @@ export function setGoalStatus(
     db.prepare(
       `UPDATE human_requests SET status = 'cancelled', answered_at = datetime('now')
         WHERE goal_id = ? AND kind = 'question' AND status = 'open'`,
+    ).run(goal.id);
+  }
+  if (event === 'owner_fix') {
+    db.prepare(
+      `UPDATE human_requests SET status = 'cancelled', answered_at = datetime('now')
+        WHERE goal_id = ? AND kind = 'merge_ready' AND status = 'open'`,
     ).run(goal.id);
   }
   if (result.to === 'done' || result.to === 'cancelled') {

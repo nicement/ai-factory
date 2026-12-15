@@ -174,6 +174,13 @@ function wireLogin() {
     }
   };
 }
+function elapsedText(startedAt) {
+  if (!startedAt) return '-';
+  const start = new Date(String(startedAt).replace(' ', 'T') + 'Z').getTime();
+  const minutes = Math.max(0, Math.floor((Date.now() - start) / 60000));
+  if (minutes < 60) return minutes + '분';
+  return Math.floor(minutes / 60) + '시간 ' + (minutes % 60) + '분';
+}
 function overviewHtml(o) {
   const a = o.attention;
   const roleLabel = { planner: '마스터(계획)', implement: '구현', fix: '수정', review: '리뷰', verify: '검증' };
@@ -182,7 +189,7 @@ function overviewHtml(o) {
     ? activeRuns.map(r =>
         '<div class="agent-row"><span class="pulse"></span><b>' + esc(roleLabel[r.role] || r.role) + '</b> ' +
         '<a href="#/goals/' + r.goal_id + '">' + esc(r.goal_title || ('목표 ' + r.goal_id)) + '</a> ' +
-        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc(r.model || '-') + ' · ' + shortTs(r.started_at) + ' 시작</span></div>').join('')
+        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과</span></div>').join('')
     : '<p class="muted">지금 수행 중인 에이전트가 없습니다.</p>';
   const statusOrder = ['draft', 'queued', 'planning', 'plan_review', 'running', 'reviewing', 'fixing', 'waiting_human', 'limited', 'paused', 'ready_to_merge', 'done', 'failed', 'cancelled'];
   const totalGoals = Object.values(o.goals_by_status).reduce((s, c) => s + c, 0) || 1;
@@ -303,7 +310,7 @@ function goalDetailHtml(d) {
       '<div class="muted">결정 · ' + esc(x.topic) + ': ' + esc(x.choice) + (x.rationale ? ' (' + esc(x.rationale) + ')' : '') + '</div>').join('');
     const history = d.plans.slice(1).map(p =>
       '<div class="muted">v' + esc(p.version) + ' ' + esc(planStatusLabel(p.status)) + ' · ' + esc(p.summary) + '</div>').join('');
-    planSection = '<div><b>v' + esc(latestPlan.version) + ' · ' + esc(planStatusLabel(latestPlan.status)) + '</b>' +
+    planSection = '<div><b>v' + esc(latestPlan.version) + ' · ' + esc(planStatusLabel(latestPlan.status)) + ' · ' + (parsed.deliverable === 'report' ? '보고서 목표 (PR 없음)' : '코드 변경 목표') + '</b>' +
       (latestPlan.status === 'proposed' ? ' <a class="btn" href="#/plans/' + latestPlan.id + '">검토하고 승인</a>' : '') +
       '<p>' + esc(latestPlan.summary) + '</p>' + planDecisions + planTasks + history + '</div>';
   } else if (g.status === 'planning' || g.status === 'queued' || g.status === 'draft') {
@@ -335,9 +342,13 @@ function goalDetailHtml(d) {
     const ref = /^https?:\/\//.test(a.ref || '')
       ? '<a href="' + esc(a.ref) + '" target="_blank" rel="noreferrer">' + esc(a.ref) + '</a>'
       : esc(a.ref);
-    const kind = { pr: 'PR', branch: '브랜치', commit: '커밋', review: '리뷰', file: '파일' }[a.kind] || a.kind;
+    const kind = { pr: 'PR', branch: '브랜치', commit: '커밋', review: '리뷰', file: '파일', report: '보고서' }[a.kind] || a.kind;
     return '<tr><td>' + esc(kind) + '</td><td>' + ref + '</td><td>' + esc(a.note) + '</td><td>' + shortTs(a.created_at) + '</td></tr>';
   }).join('');
+  const reportMessages = (d.messages || []).filter(m => m.kind === 'report');
+  const reportSection = reportMessages.length
+    ? '<section><h2>보고서</h2>' + reportMessages.map(m => renderMarkdown(m.body)).join('') + '</section>'
+    : '';
   const reqRows = d.requests.map(r =>
     '<tr><td>' + esc(r.kind) + '</td><td class="pre-wrap">' + esc(r.prompt) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.answer) + '</td></tr>').join('');
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' +
@@ -348,6 +359,7 @@ function goalDetailHtml(d) {
     '<section><h2>결정과 가정</h2><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></section>' +
     '<section><h2>계획</h2>' + planSection + '</section>' +
     '<section><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
+    reportSection +
     '<section><h2>산출물</h2><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></section>' +
     '<section><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
     '<section><h2>diff 미리보기</h2><div id="diff-view"><span class="muted">불러오는 중…</span></div></section>' +
@@ -355,7 +367,7 @@ function goalDetailHtml(d) {
     '<input type="file" id="att-file" aria-label="첨부 파일"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted" aria-live="polite"></span></section>' +
     '<section><h2>요청</h2><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></section>' +
     '<section><h2>마스터와 에이전트 대화</h2><div id="goal-messages">' +
-    ((d.messages || []).map(m => {
+    ((d.messages || []).filter(m => m.kind !== 'report').map(m => {
       const labels = { master: '마스터', agent: '에이전트', human: '나', system: '시스템' };
       const cls = m.author === 'human' ? ' right' : '';
       const bubble = m.author === 'human' ? 'user' : (m.author === 'master' ? 'agent' : 'tool');
@@ -825,7 +837,29 @@ async function render() {
               f.patch.split('\n').map(line => {
                 const cls = line.startsWith('+') && !line.startsWith('+++') ? 'diff-add' : (line.startsWith('-') && !line.startsWith('---') ? 'diff-del' : '');
                 return '<span class="' + cls + '">' + esc(line) + '</span>';
-              }).join('\n') + '</pre></details>').join('');
+              }).join('\n') + '</pre>' +
+              '<div class="diff-comment"><input aria-label="diff 코멘트" placeholder="이 파일에 코멘트" data-diff-file="' + esc(f.file) + '"><button data-diff-comment="' + esc(f.file) + '">마스터에게 보내기</button></div>' +
+              '</details>').join('');
+            diffEl.querySelectorAll('[data-diff-comment]').forEach(btn => {
+              btn.addEventListener('click', async () => {
+                const file = btn.getAttribute('data-diff-comment');
+                const input = diffEl.querySelector('input[data-diff-file="' + CSS.escape(file) + '"]');
+                const text = input ? input.value.trim() : '';
+                if (!text) return;
+                await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: { body: '[diff 코멘트] ' + file + ': ' + text } });
+                if (input) input.value = '';
+                btn.textContent = '보냈습니다';
+                const commentsEl = document.getElementById('comments');
+                if (commentsEl) {
+                  const row = document.createElement('div');
+                  row.className = 'chat-row right';
+                  row.innerHTML = '<div class="bubble user"><span class="kind">나</span>' +
+                    esc('[diff 코멘트] ' + file + ': ' + text) +
+                    '<div class="muted">마스터 답변 대기 중. 수정이 필요하면 마스터가 수정 작업을 만듭니다.</div></div>';
+                  commentsEl.appendChild(row);
+                }
+              });
+            });
           } else {
             diffEl.innerHTML = diff.available
               ? diff.entries.map(en => '<div><b>' + esc(en.file) + '</b> <span class="muted">' + esc(en.tool) + '</span><pre>- ' + esc(en.oldText) + '\n+ ' + esc(en.newText) + '</pre></div>').join('')

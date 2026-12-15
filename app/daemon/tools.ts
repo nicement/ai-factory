@@ -143,6 +143,7 @@ export interface PlanTaskDraft {
 }
 
 export interface PlanSubmissionDraft {
+  deliverable?: string;
   summary?: string;
   decisions?: Array<{ topic?: string; choice?: string; rationale?: string }>;
   tasks?: PlanTaskDraft[];
@@ -166,6 +167,7 @@ export function normalizePlanSubmission(draft: PlanSubmissionDraft): PlanSubmiss
   const raw = draft as unknown as Record<string, unknown>;
   const tasks = Array.isArray(raw['tasks']) ? (raw['tasks'] as Array<Record<string, unknown>>) : [];
   return {
+    deliverable: asText(raw['deliverable']) === 'report' ? 'report' : 'code',
     summary: asText(raw['summary']),
     decisions: (Array.isArray(raw['decisions']) ? raw['decisions'] : []).map((item) => {
       const decision = item as Record<string, unknown>;
@@ -227,6 +229,9 @@ function pathsOverlap(a: readonly string[], b: readonly string[]): string[] {
 export function validatePlanSubmission(submission: PlanSubmissionDraft): string[] {
   const errors: string[] = [];
   if (!submission.summary?.trim()) errors.push('summary: missing');
+  if (submission.deliverable && submission.deliverable !== 'code' && submission.deliverable !== 'report') {
+    errors.push('deliverable: must be code or report');
+  }
   if (!submission.tasks?.length) return [...errors, 'tasks: empty'];
   const tasks = submission.tasks;
 
