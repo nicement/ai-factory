@@ -20,6 +20,7 @@ import {
   approvePlan,
   rejectPlan,
   buildSessionPrompt,
+  recordGoalMessage,
   defaultExecuteGit,
   defaultVerify,
   dispatchQueuedGoals,
@@ -214,6 +215,49 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
         `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, ?, datetime('now'))`,
       ).run(comment.goal_id, reply, outcome.runId);
       db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
+    });
+  }
+  const openBlocks = db
+    .prepare(
+      `SELECT b.id, b.task_id, b.goal_id, b.topic, b.detail, g.factory_id, g.master_session_id, g.title, g.body AS goal_body, r.local_path
+         FROM blocks b JOIN goals g ON g.id = b.goal_id JOIN repos r ON r.id = g.repo_id
+        WHERE b.status = 'open' AND g.factory_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_block' AND e.message LIKE 'block ' || b.id || ':%')
+        ORDER BY b.id ASC LIMIT 3`,
+    )
+    .all() as Array<{ id: number; task_id: number; goal_id: number; topic: string; detail: string; factory_id: string; master_session_id: string | null; title: string; goal_body: string; local_path: string | null }>;
+  for (const block of openBlocks) {
+    const outcome = await runSession(db, deps, {
+      goalId: block.goal_id,
+      taskId: null,
+      role: 'planner',
+      factoryId: block.factory_id,
+      trigger: 'resume_answer',
+      prompt: [
+        `You are the master session coordinating goal ${block.goal_id}: ${block.title}`,
+        block.goal_body,
+        '',
+        `A subagent is blocked on topic "${block.topic}":`,
+        block.detail,
+        '',
+        'Discuss and decide from the goal, the repository, and the recorded history. If you can resolve it, call master_decision with action "retry" and a concrete instruction the blocked agent can follow. Only if it needs the owner preference, cost, or an irreversible choice, call master_decision with action "ask_human" and a specific Korean question.',
+      ].join('\n'),
+      cwd: block.local_path ?? deps.repoRoot,
+      sessionId: block.master_session_id ?? undefined,
+    });
+    const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as { action?: string; instruction?: string; question?: string } | undefined;
+    withTransaction(db, () => {
+      if (outcome.sessionId) db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(outcome.sessionId, block.goal_id);
+      insertEvent(db, { actorType: 'daemon', runId: outcome.runId, factoryId: block.factory_id, goalId: block.goal_id, kind: 'master_block', message: `block ${block.id}: ${decision?.action ?? 'none'}` });
+      if (decision?.action === 'retry' && decision.instruction?.trim()) {
+        const decisionRow = db.prepare(`INSERT INTO decisions (goal_id, task_id, topic, choice, rationale, source, status, reversible, run_id) VALUES (?, ?, ?, ?, ?, 'planner', 'active', 1, ?)`).run(block.goal_id, block.task_id, block.topic, decision.instruction.trim(), 'master resolved blocked agent question', outcome.runId);
+        db.prepare(`UPDATE blocks SET status = 'resolved', resolved_by = 'planner', resolved_run_id = ?, decision_id = ?, resolved_at = datetime('now') WHERE id = ?`).run(outcome.runId, Number(decisionRow.lastInsertRowid), block.id);
+        db.prepare(`UPDATE tasks SET status = 'todo' WHERE id = ? AND status = 'blocked'`).run(block.task_id);
+        recordGoalMessage(db, { goalId: block.goal_id, author: 'master', kind: 'block_resolved', body: `막힌 작업 상의 해결 (${block.topic}): ${decision.instruction.trim()}`, taskId: block.task_id, runId: outcome.runId });
+      } else if (decision?.action === 'ask_human' && decision.question?.trim()) {
+        db.prepare(`UPDATE blocks SET status = 'escalated' WHERE id = ?`).run(block.id);
+        db.prepare(`INSERT INTO human_requests (goal_id, kind, prompt, status) VALUES (?, 'question', ?, 'open')`).run(block.goal_id, decision.question.trim());
+      }
     });
   }
   const triageRequests = db
