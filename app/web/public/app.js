@@ -53,6 +53,7 @@ function overviewHtml(o) {
     '<div class="card"><div class="num">' + fmtMoney(o.today_cost_usd || 0) + '</div><div><a href="#/usage">오늘 비용</a></div>' +
     '<div class="muted">오늘 run ' + esc(o.today_runs || 0) + '개</div></div>' +
     '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div><a href="#/inbox">가장 오래 기다린 요청</a></div></div></div>' +
+    '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section>' +
     (o.update_available ? '<section><p class="gate-closed">새 버전 ' + esc(o.update_available) + '개 커밋이 있습니다. bash scripts/update.sh 로 업데이트하세요.</p></section>' : '') +
     '<section><h2>함대</h2>' + (o.github_account ? '<p class="muted">GitHub 계정: ' + esc(o.github_account) + ' (레포와 PR은 이 계정으로 만들어집니다)</p>' : '') + '<div class="fleet">' +
     ((o.fleet || []).map(g => {
@@ -73,7 +74,7 @@ function overviewHtml(o) {
     (activeRuns.length
       ? '<section><h2>수행 중 에이전트 (' + esc(activeRuns.length) + ')</h2>' + activeHtml + '</section>'
       : '<section><p class="muted">수행 중 에이전트 0 — 지금 수행 중인 에이전트가 없습니다.</p></section>') +
-    '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section></div><div>' +
+    '</div><div>' +
     '<section><details><summary><h2 style="display:inline">공장 (' + esc(o.factories.length) + ')</h2></summary><p class="muted"><a href="#/settings">설정에서 공장 보기</a></p><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + (factoryRows || '<tr><td colspan="6" class="muted">공장이 없습니다.</td></tr>') + '</table></details></section>' +
     '<section><details><summary><h2 style="display:inline">계정 (' + esc(o.accounts.length) + ')</h2></summary><p class="muted"><a href="#/accounts">계정 화면에서 보기</a></p><table><tr><th>이름</th><th>한도</th><th>로그인 만료</th><th>오늘 run</th></tr>' + (accountRows || '<tr><td colspan="4" class="muted">계정이 없습니다.</td></tr>') + '</table></details></section>' +
     '<section><details><summary><h2 style="display:inline">기록 검색</h2></summary><input aria-label="기록 검색" id="transcript-search" placeholder="run 기록에서 찾기"> <button id="transcript-search-btn">검색</button><div id="transcript-results"></div></details></section></div></div>';
