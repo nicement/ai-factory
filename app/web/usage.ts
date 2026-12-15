@@ -186,7 +186,7 @@ export function getUsage(
     .prepare(
       `SELECT f.id, f.label, f.daily_budget_usd,
               (SELECT COALESCE(SUM(cost_usd), 0) FROM runs r WHERE r.factory_id = f.id
-                AND date(r.started_at) = date('now')) AS today_cost_usd,
+                AND date(r.started_at, 'localtime') = date('now', 'localtime')) AS today_cost_usd,
               (SELECT COUNT(*) FROM goals g WHERE g.factory_id = f.id
                 AND g.status IN (${ACTIVE_GOAL_STATUS_SQL})) AS active_goals
          FROM factories f ORDER BY f.id`,

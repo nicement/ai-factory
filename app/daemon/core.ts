@@ -740,7 +740,7 @@ export function extractToolCalls(message: unknown): ToolCall[] {
 export function spentTodayUsd(db: DatabaseSync, factoryId: string): number {
   const row = db
     .prepare(
-      `SELECT COALESCE(SUM(cost_usd), 0) AS s FROM runs WHERE factory_id = ? AND date(started_at) = date('now')`,
+      `SELECT COALESCE(SUM(cost_usd), 0) AS s FROM runs WHERE factory_id = ? AND date(started_at, 'localtime') = date('now', 'localtime')`,
     )
     .get(factoryId) as { s: number };
   return row.s;
