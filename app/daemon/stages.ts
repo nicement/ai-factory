@@ -16,7 +16,7 @@ import {
   goalRequiresReportDeliverable,
 } from './tools.ts';
 import type { PlanSubmissionDraft } from './tools.ts';
-import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand, ensureModuleBoundary } from './git.ts';
+import { branchName, worktreePath, availableWorktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand, ensureModuleBoundary } from './git.ts';
 import {
   recordAssumption,
   resolveBlock,
@@ -892,7 +892,7 @@ export async function runTaskStage(
       branch = impl.branch;
       worktreeRel = impl.worktree_path;
     }
-    const worktreeAbs = path.join(deps.workRoot, worktreeRel);
+    let worktreeAbs = path.join(deps.workRoot, worktreeRel);
     ensureModuleBoundary(deps.workRoot);
     const repo = db
       .prepare(`SELECT default_branch, local_path FROM repos WHERE id = ?`)
@@ -901,6 +901,8 @@ export async function runTaskStage(
     if (kind === 'implement') {
       try {
         executeGit(buildFetchCommand(repoRoot));
+        worktreeRel = availableWorktreePath(deps.workRoot, worktreeRel);
+        worktreeAbs = path.join(deps.workRoot, worktreeRel);
         if (!fs.existsSync(path.join(worktreeAbs, '.git'))) {
           try {
             executeGit(buildWorktreeAddCommand(repoRoot, worktreeAbs, branch, repo.default_branch));

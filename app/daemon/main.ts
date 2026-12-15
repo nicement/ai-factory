@@ -263,6 +263,31 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       }
     });
   }
+  const staleWorktreeRequests = db
+    .prepare(
+      `SELECT hr.id, hr.goal_id FROM human_requests hr JOIN goals g ON g.id = hr.goal_id
+        WHERE hr.status = 'open' AND hr.kind = 'question' AND g.status = 'waiting_human'
+          AND hr.prompt LIKE '%작업 공간(worktree)을 만들지 못했습니다%'
+          AND (SELECT COUNT(*) FROM events e WHERE e.goal_id = g.id AND e.kind = 'worktree_auto_recovery'
+                AND e.ts > datetime('now', '-1 hour')) < 3
+        ORDER BY hr.id ASC LIMIT 3`,
+    )
+    .all() as Array<{ id: number; goal_id: number }>;
+  for (const request of staleWorktreeRequests) {
+    const goal = getGoal(db, request.goal_id);
+    if (!goal || goal.status !== 'waiting_human') continue;
+    insertEvent(db, {
+      actorType: 'daemon',
+      factoryId: goal.factory_id,
+      goalId: request.goal_id,
+      kind: 'worktree_auto_recovery',
+      message: `request ${request.id}: auto retry, existing worktree path is renamed or reused`,
+    });
+    db.prepare(
+      `UPDATE human_requests SET status = 'answered', answer = ?, answered_at = datetime('now') WHERE id = ? AND status = 'open'`,
+    ).run('데몬 자동 복구: 기존 worktree 경로가 있으면 재사용하고, 충돌하면 새 경로로 다시 시작합니다.', request.id);
+    setGoalStatus(db, goal, 'answer', { resumeTo: deriveRetryTarget(db, goal, {}) });
+  }
   const triageRequests = !getSettingBoolean(db, 'rule_master_auto_resolve', true) ? [] : db
     .prepare(
       `SELECT hr.id, hr.goal_id, hr.prompt, g.factory_id, g.master_session_id, g.title, g.body AS goal_body, r.local_path
