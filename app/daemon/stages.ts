@@ -903,6 +903,9 @@ export async function runTaskStage(
           try {
             executeGit(buildWorktreeAddCommand(repoRoot, worktreeAbs, branch, repo.default_branch));
           } catch {
+            try {
+              executeGit(['git', '-C', repoRoot, 'worktree', 'prune']);
+            } catch {}
             executeGit(['git', '-C', repoRoot, 'worktree', 'add', worktreeAbs, branch]);
           }
         }
