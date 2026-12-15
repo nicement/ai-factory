@@ -226,11 +226,32 @@ function pathsOverlap(a: readonly string[], b: readonly string[]): string[] {
   return a.filter((p) => setB.has(p));
 }
 
-export function validatePlanSubmission(submission: PlanSubmissionDraft): string[] {
+const REPORT_ONLY_PATTERNS: readonly RegExp[] = [
+  /pr\s*(?:을|를)?\s*(?:만들지\s*마|만들지\s*말|생성하지\s*마|없이|금지)/i,
+  /pull\s*request\s*(?:을|를)?\s*(?:만들지\s*마|없이|금지)/i,
+  /(?:계획|파악|분석|조사|보고서|리포트)\s*만(?:\s|으로|해|하|만들|작성|정리|$)/,
+  /(?:코드|소스)\s*(?:를|을)?\s*(?:수정하지\s*마|변경하지\s*마|고치지\s*마|수정\s*없이|변경\s*없이)/,
+  /\b(?:do\s+not|don't|no)\s+(?:create\s+)?(?:a\s+)?(?:pr|pull\s+request)\b/i,
+  /\b(?:plan|report|analysis|audit)\s+only\b/i,
+];
+
+export function goalRequiresReportDeliverable(goalText: string): boolean {
+  return REPORT_ONLY_PATTERNS.some((pattern) => pattern.test(goalText));
+}
+
+export function validatePlanSubmission(
+  submission: PlanSubmissionDraft,
+  goalText = '',
+): string[] {
   const errors: string[] = [];
   if (!submission.summary?.trim()) errors.push('summary: missing');
   if (submission.deliverable && submission.deliverable !== 'code' && submission.deliverable !== 'report') {
     errors.push('deliverable: must be code or report');
+  }
+  if (goalText && goalRequiresReportDeliverable(goalText) && submission.deliverable !== 'report') {
+    errors.push(
+      'deliverable: the goal asks for a plan or report only and forbids a PR, so deliverable must be "report" with markdown report files only and no code changes',
+    );
   }
   if (!submission.tasks?.length) return [...errors, 'tasks: empty'];
   const tasks = submission.tasks;
@@ -248,6 +269,15 @@ export function validatePlanSubmission(submission: PlanSubmissionDraft): string[
     if (!Array.isArray(task.depends_on)) errors.push(`task ${label}: depends_on must be an array`);
     for (const err of validatePlanContract(task.contract)) {
       errors.push(`task ${label}: ${err}`);
+    }
+    if (submission.deliverable === 'report') {
+      for (const ownedPath of task.contract?.owned_paths ?? []) {
+        if (!ownedPath.toLowerCase().endsWith('.md')) {
+          errors.push(
+            `task ${label}: report deliverable owned_paths must be markdown report files only (${ownedPath})`,
+          );
+        }
+      }
     }
   }
 

@@ -1,4 +1,18 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
+
+let githubAccountCache: { login: string | null; at: number } = { login: null, at: 0 };
+export function githubAccount(): string | null {
+  if (Date.now() - githubAccountCache.at < 60000) return githubAccountCache.login;
+  let login: string | null = null;
+  try {
+    login = execFileSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf-8', timeout: 5000 }).trim() || null;
+  } catch {
+    login = null;
+  }
+  githubAccountCache = { login, at: Date.now() };
+  return login;
+}
 import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db.ts';
 import { archiveEligibleRuns, readArchivedRun, transcriptQuota } from '../daemon/archive.ts';
 import {
@@ -143,6 +157,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
     fleet = [];
   }
   return ok({
+    github_account: githubAccount(),
     fleet,
     active_runs: activeRuns,
     today_cost_usd: todayCost.c,

@@ -137,6 +137,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
         'Reply to the owner in Korean, briefly. Do not implement anything yourself.',
         'If the comment asks for a change to work that already exists (status reviewing, fixing, or ready_to_merge), you must also call master_decision with action "retry" and a concrete instruction for a fix task that includes the file and the requested change. The daemon creates the fix task and moves the goal back to fixing; your reply alone does not change anything.',
         'If the comment is only a question or asks for no change, do not call master_decision. If the goal is already done or cancelled, say a new goal is needed instead of promising a fix.',
+        'If the goal status is plan_review and the comment asks to change the plan or its scope, you must call master_decision with action "retry" and an instruction describing the corrected plan. The daemon rejects the current plan and replans; your reply alone does not change the plan.',
       ].join('\n'),
       cwd: comment.local_path ?? deps.repoRoot,
       sessionId: comment.master_session_id ?? undefined,
@@ -152,7 +153,18 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
           comment.goal_id,
         );
       }
-      if (decision?.action === 'retry' && decision.instruction?.trim()) {
+      if (decision?.action === 'retry' && decision.instruction?.trim() && comment.status === 'plan_review') {
+        const goal = getGoal(db, comment.goal_id);
+        if (goal) {
+          db.prepare(`UPDATE plans SET status = 'rejected' WHERE goal_id = ? AND status = 'proposed'`).run(comment.goal_id);
+          db.prepare(`UPDATE human_requests SET status = 'cancelled' WHERE goal_id = ? AND kind = 'plan_approval' AND status = 'open'`).run(comment.goal_id);
+          db.prepare(
+            `INSERT INTO human_requests (goal_id, kind, prompt, status, answer) VALUES (?, 'question', '소유자 댓글로 재계획', 'answered', ?)`,
+          ).run(comment.goal_id, decision.instruction.trim());
+          const moved = setGoalStatus(db, goal, 'reject');
+          if (moved.ok) reply += '\n\n기존 계획을 거절하고 댓글 지시대로 다시 계획합니다.';
+        }
+      } else if (decision?.action === 'retry' && decision.instruction?.trim()) {
         const goal = getGoal(db, comment.goal_id);
         const impl = db
           .prepare(

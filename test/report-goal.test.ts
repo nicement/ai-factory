@@ -6,6 +6,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { runLoop, getGoal } from '../app/daemon/main.ts';
+import {
+  goalRequiresReportDeliverable,
+  validatePlanSubmission,
+} from '../app/daemon/tools.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
 
@@ -167,4 +171,48 @@ test('보고서 목표는 push와 PR 없이 대시보드 보고서로 완료된�
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('PR 만들지 말라는 목표는 코드 수정 계획으로 제출할 수 없다', () => {
+  const goalText = '보안 개선점 파악하기\n보안 취약점을 개선하기 위한 계획을 만들자. pr만들지 마.';
+  assert.equal(goalRequiresReportDeliverable(goalText), true);
+  const codePlan = {
+    ...PLAN_DRAFT,
+    deliverable: 'code',
+    tasks: [
+      {
+        ...PLAN_DRAFT.tasks[0],
+        contract: {
+          ...PLAN_DRAFT.tasks[0].contract,
+          owned_paths: ['src/auth.ts'],
+          scope_in: ['src/auth.ts'],
+        },
+      },
+    ],
+  };
+  assert.match(validatePlanSubmission(codePlan, goalText).join('\n'), /deliverable must be "report"/);
+  assert.deepEqual(validatePlanSubmission(PLAN_DRAFT, goalText), []);
+});
+
+test('보고서 계획은 코드 파일을 소유할 수 없고 일반 구현 목표는 강제되지 않는다', () => {
+  const disguisedCodePlan = {
+    ...PLAN_DRAFT,
+    tasks: [
+      {
+        ...PLAN_DRAFT.tasks[0],
+        contract: {
+          ...PLAN_DRAFT.tasks[0].contract,
+          owned_paths: ['src/auth.ts'],
+        },
+      },
+    ],
+  };
+  assert.match(
+    validatePlanSubmission(disguisedCodePlan).join('\n'),
+    /markdown report files only/,
+  );
+  assert.equal(
+    goalRequiresReportDeliverable('로그인 버그 수정\n계획대로 구현하고 PR을 만들어줘.'),
+    false,
+  );
 });

@@ -295,6 +295,9 @@ function parseJsonSafe(text) {
   try { return JSON.parse(text); } catch { return null; }
 }
 function goalDetailHtml(d) {
+  const activeHtml = (d.active_runs && d.active_runs.length)
+    ? '<div class="agent-row"><span class="pulse"></span>수행 중: ' + d.active_runs.map(r => esc(roleLabel[r.role] || r.role) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
+    : '';
   const g = d.goal;
   const latestPlan = d.plans[0];
   let planSection;
@@ -351,7 +354,7 @@ function goalDetailHtml(d) {
     : '';
   const reqRows = d.requests.map(r =>
     '<tr><td>' + esc(r.kind) + '</td><td class="pre-wrap">' + esc(r.prompt) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.answer) + '</td></tr>').join('');
-  return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' +
+  return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' + activeHtml +
     '<p class="muted">상태 ' + esc(statusLabel(g.status)) + ' · 공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</p>' +
     goalControlsHtml(g.status) +

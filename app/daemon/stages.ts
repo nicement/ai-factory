@@ -228,7 +228,7 @@ export async function runGoalStep(
           continue;
         }
         draft = normalizePlanSubmission(call.input as PlanSubmissionDraft);
-        const errors = validatePlanSubmission(draft);
+        const errors = validatePlanSubmission(draft, `${goal.title}\n${goal.body}`);
         if (errors.length === 0) break;
         insertEvent(db, {
           actorType: 'daemon',

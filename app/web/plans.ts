@@ -19,7 +19,7 @@ export function getPlan(db: DatabaseSync, planId: number): ApiResult {
     .prepare(
       `SELECT p.id, p.goal_id, p.version, p.summary, p.body, p.run_id, p.status,
               p.decided_by, p.decided_note, p.created_at, p.decided_at,
-              g.title AS goal_title, g.status AS goal_status
+              g.title AS goal_title, g.body AS goal_body, g.status AS goal_status
          FROM plans p JOIN goals g ON g.id = p.goal_id WHERE p.id = ?`,
     )
     .get(planId) as Record<string, unknown> | undefined;
@@ -35,7 +35,10 @@ export function getPlan(db: DatabaseSync, planId: number): ApiResult {
     .all(planId);
   const validation =
     plan['status'] === 'proposed'
-      ? validatePlanSubmission(parsed as PlanSubmissionDraft)
+      ? validatePlanSubmission(
+          parsed as PlanSubmissionDraft,
+          `${String(plan['goal_title'] ?? '')}\n${String(plan['goal_body'] ?? '')}`,
+        )
       : [];
   return ok({ plan: { ...plan, parsed }, tasks, validation });
 }
@@ -159,8 +162,20 @@ export function patchPlan(
   const record = asRecord(body);
   if (!record) return fail(400, 'body must be an object');
   const plan = db
-    .prepare(`SELECT id, goal_id, body, status FROM plans WHERE id = ?`)
-    .get(planId) as { id: number; goal_id: number; body: string; status: string } | undefined;
+    .prepare(
+      `SELECT p.id, p.goal_id, p.body, p.status, g.title AS goal_title, g.body AS goal_body
+         FROM plans p JOIN goals g ON g.id = p.goal_id WHERE p.id = ?`,
+    )
+    .get(planId) as
+    | {
+        id: number;
+        goal_id: number;
+        body: string;
+        status: string;
+        goal_title: string;
+        goal_body: string;
+      }
+    | undefined;
   if (!plan) return fail(404, 'plan not found');
   if (plan.status !== 'proposed') return fail(400, 'only a proposed plan can be edited');
   const parsed = parseJson<PlanSubmissionDraft>(plan.body);
@@ -201,7 +216,7 @@ export function patchPlan(
       }
     }
   }
-  const errors = validatePlanSubmission(draft);
+  const errors = validatePlanSubmission(draft, `${plan.goal_title}\n${plan.goal_body}`);
   if (errors.length) return fail(400, errors.join('; '));
   withTransaction(db, () => {
     db.prepare(`UPDATE plans SET body = ? WHERE id = ?`).run(JSON.stringify(draft), planId);

@@ -176,8 +176,14 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
       `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*) AS runs FROM runs WHERE goal_id = ?`,
     )
     .get(goalId) as { cost_usd: number; runs: number };
+  const activeRuns = db
+    .prepare(
+      `SELECT id, role, model, factory_id, started_at FROM runs WHERE goal_id = ? AND ended_at IS NULL ORDER BY id`,
+    )
+    .all(goalId);
   return ok({
     goal,
+    active_runs: activeRuns,
     plans,
     tasks,
     decisions,
