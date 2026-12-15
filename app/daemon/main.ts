@@ -136,6 +136,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
         comment.body,
         '',
         'Reply to the owner in Korean, briefly. Do not implement anything yourself.',
+        'State explicitly how this feedback changes the next judgment or work, or why it does not. The owner must be able to see the reflection, not just an acknowledgement.',
         'If the comment asks for a change to work that already exists (status reviewing, fixing, or ready_to_merge), you must also call master_decision with action "retry" and a concrete instruction for a fix task that includes the file and the requested change. The daemon creates the fix task and moves the goal back to fixing; your reply alone does not change anything.',
         'If the comment is only a question or asks for no change, do not call master_decision. If the goal is already done or cancelled, say a new goal is needed instead of promising a fix.',
         'If the goal status is plan_review and the comment asks to change the plan or its scope, you must call master_decision with action "retry" and an instruction describing the corrected plan. The daemon rejects the current plan and replans; your reply alone does not change the plan.',
