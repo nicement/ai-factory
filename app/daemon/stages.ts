@@ -883,7 +883,11 @@ export async function runTaskStage(
       try {
         executeGit(buildFetchCommand(repoRoot));
         if (!fs.existsSync(path.join(worktreeAbs, '.git'))) {
-          executeGit(buildWorktreeAddCommand(repoRoot, worktreeAbs, branch, repo.default_branch));
+          try {
+            executeGit(buildWorktreeAddCommand(repoRoot, worktreeAbs, branch, repo.default_branch));
+          } catch {
+            executeGit(['git', '-C', repoRoot, 'worktree', 'add', worktreeAbs, branch]);
+          }
         }
       } catch (err) {
         insertEvent(db, {
