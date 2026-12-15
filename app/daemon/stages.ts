@@ -917,7 +917,7 @@ export async function runTaskStage(
         });
         db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
         const current = getGoal(db, goal.id);
-        if (current) setGoalStatus(db, current, 'escalate', { reason: '작업 공간(worktree)을 만들지 못했습니다. 레포 상태를 확인하고 다시 시작하세요.' });
+        if (current) setGoalStatus(db, current, 'escalate', { reason: `작업 공간(worktree)을 만들지 못했습니다. 레포 상태를 확인하고 다시 시작하세요.\n원인: ${err instanceof Error ? err.message : 'git failed'}` });
         return { ok: false };
       }
     }
