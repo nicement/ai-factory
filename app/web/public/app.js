@@ -58,7 +58,7 @@ function overviewHtml(o) {
     ((o.fleet || []).map(g => {
       const run = activeRuns.find(r => r.goal_id === g.id);
       const pct = g.tasks_total ? Math.round((g.tasks_done / g.tasks_total) * 100) : 0;
-      return '<a class="fleet-card" href="#/goals/' + g.id + '">' +
+      return '<a class="fleet-card" data-goal-select="' + g.id + '" href="#/goals/' + g.id + '">' +
         '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
         (run ? '<div class="agent-row"><span class="pulse"></span>' + esc(roleLabel[run.role] || run.role) + ' 수행 중 · ' + esc(run.model || '-') + '</div>' : '') +
         '<span class="bar-track"><span class="bar-fill status-bg-' + esc(g.status) + '" style="width:' + pct + '%"></span></span>' +
@@ -1230,6 +1230,23 @@ async function render() {
     } else {
       const o = await api('/api/overview');
       app.innerHTML = overviewHtml(o);
+      document.querySelectorAll('[data-goal-select]').forEach(card => {
+        card.addEventListener('click', async (event) => {
+          event.preventDefault();
+          const id = card.dataset.goalSelect;
+          const d = await api('/api/goals/' + id);
+          const center = document.querySelector('.cockpit > div:nth-child(2)');
+          if (!center) return;
+          const msgs = (d.messages || []).slice(-5).map(m => '<div class="muted">' + esc(m.author) + ': ' + esc(shortText(m.body, 160)) + '</div>').join('');
+          center.innerHTML = '<section><h2>' + esc(d.goal.title) + '</h2><p><span class="kind status-' + esc(d.goal.status) + '">' + esc(statusLabel(d.goal.status)) + '</span> <span class="muted">작업 ' + d.tasks.filter(x => x.status === 'done').length + '/' + d.tasks.length + ' · 비용 ' + fmtMoney(d.cost_usd) + '</span></p>' + msgs + '<p><a href="#/goals/' + id + '">상세 열기</a></p><input aria-label="피드백" id="cockpit-feedback" placeholder="마스터에게 피드백"> <button id="cockpit-send">보내기</button></section>';
+          document.getElementById('cockpit-send').onclick = async () => {
+            const text = document.getElementById('cockpit-feedback').value.trim();
+            if (!text) return;
+            await api('/api/goals/' + id + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
+            document.getElementById('cockpit-feedback').value = '';
+          };
+        });
+      });
       document.getElementById('transcript-search-btn')?.addEventListener('click', async () => {
         const q = document.getElementById('transcript-search')?.value.trim();
         const el = document.getElementById('transcript-results');
