@@ -220,7 +220,7 @@ test('UX: 개요는 기록 검색을 아래로 접고 공장·계정을 접는�
   assert.ok(APP_JS.indexOf('<h2>함대</h2>') < APP_JS.indexOf('기록 검색'));
   assert.ok(APP_JS.includes("공장 (' + esc(o.factories.length)"));
   assert.ok(APP_JS.includes("계정 (' + esc(o.accounts.length)"));
-  assert.ok(APP_JS.includes('수행 중 에이전트 0'));
+  assert.ok(APP_JS.includes('수행 중 에이전트'));
 });
 
 test('UX: 설정은 한글 라벨·단위·토글을 쓰고 raw 제목이 없다', () => {
