@@ -45,7 +45,7 @@ function overviewHtml(o) {
   const accountRows = o.accounts.map(c =>
     '<tr><td>' + esc(c.display_name) + '</td><td>' + esc(c.limit_status) + '</td><td>' +
     expiryCell(c.login_expires_at, c.login_expires_in_days) + '</td><td>' + esc(c.runs_today) + '</td></tr>').join('');
-  return '<div class="cards">' +
+  return '<div class="cockpit"><div>' + '<div class="cards">' +
     '<div class="card"><div class="num">' + esc(activeRuns.length) + '</div><div><a href="#/kanban">수행 중 에이전트</a></div>' +
     '<div class="muted">동시 실행 상한 ' + esc(o.account.max_concurrency) + ' · 공장 2 ' + (o.account.factory2_enabled ? '켜짐' : '꺼짐') + '</div></div>' +
     '<div class="card"><div class="num">' + esc(a.total) + '</div><div><a href="#/inbox">처리할 일</a></div>' +
@@ -68,14 +68,14 @@ function overviewHtml(o) {
         (g.last_message ? '<div class="fleet-msg">' + esc(shortText(g.last_message, 120)) + '</div>' : '') +
         '</a>';
     }).join('') || '<p class="muted">진행 중인 목표가 없습니다.</p>') +
-    '</div></section>' +
+    '</div></section></div><div>' +
     (activeRuns.length
       ? '<section><h2>수행 중 에이전트 (' + esc(activeRuns.length) + ')</h2>' + activeHtml + '</section>'
       : '<section><p class="muted">수행 중 에이전트 0 — 지금 수행 중인 에이전트가 없습니다.</p></section>') +
-    '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section>' +
+    '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section></div><div>' +
     '<section><details><summary><h2 style="display:inline">공장 (' + esc(o.factories.length) + ')</h2></summary><p class="muted"><a href="#/settings">설정에서 공장 보기</a></p><table><tr><th>id</th><th>이름</th><th>상태</th><th>실행 중/상한</th><th>오늘 비용</th><th>하트비트</th></tr>' + (factoryRows || '<tr><td colspan="6" class="muted">공장이 없습니다.</td></tr>') + '</table></details></section>' +
     '<section><details><summary><h2 style="display:inline">계정 (' + esc(o.accounts.length) + ')</h2></summary><p class="muted"><a href="#/accounts">계정 화면에서 보기</a></p><table><tr><th>이름</th><th>한도</th><th>로그인 만료</th><th>오늘 run</th></tr>' + (accountRows || '<tr><td colspan="4" class="muted">계정이 없습니다.</td></tr>') + '</table></details></section>' +
-    '<section><details><summary><h2 style="display:inline">기록 검색</h2></summary><input aria-label="기록 검색" id="transcript-search" placeholder="run 기록에서 찾기"> <button id="transcript-search-btn">검색</button><div id="transcript-results"></div></details></section>';
+    '<section><details><summary><h2 style="display:inline">기록 검색</h2></summary><input aria-label="기록 검색" id="transcript-search" placeholder="run 기록에서 찾기"> <button id="transcript-search-btn">검색</button><div id="transcript-results"></div></details></section></div></div>';
 }
 function goalsHtml(goals, query) {
   const rows = goals.map(g =>
