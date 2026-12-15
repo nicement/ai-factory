@@ -208,7 +208,7 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
       .prepare(`SELECT status, branch, worktree_path FROM tasks WHERE goal_id = 1`)
       .get() as { status: string; branch: string; worktree_path: string };
     assert.equal(task.status, 'done');
-    assert.equal(task.branch, 'factory/f1/g1-readme-line');
+    assert.equal(task.branch, 'factory/f1/g1-readme-line-t1');
     const worktreeAbs = path.join(workRoot, task.worktree_path);
     const readme = fs.readFileSync(path.join(worktreeAbs, 'README.md'), 'utf-8');
     assert.match(readme, /한 줄 추가/);
@@ -222,7 +222,7 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
     const prEvent = db
       .prepare(`SELECT message, data FROM events WHERE goal_id = 1 AND kind = 'pr'`)
       .get() as { message: string; data: string };
-    assert.match(prEvent.message, /^gh pr create -R practice\/repo --base main --head factory\/f1\/g1-readme-line --title README 한 줄 수정 --body /);
+    assert.match(prEvent.message, /^gh pr create -R practice\/repo --base main --head factory\/f1\/g1-readme-line-t1 --title README 한 줄 수정 --body /);
     const prData = JSON.parse(prEvent.data) as { base: string };
     assert.equal(prData.base, 'main');
     assert.deepEqual(ghCalls, [
@@ -235,11 +235,11 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
         '--base',
         'main',
         '--head',
-        'factory/f1/g1-readme-line',
+        'factory/f1/g1-readme-line-t1',
         '--title',
         'README 한 줄 수정',
         '--body',
-        'Goal 1: README 한 줄 수정\nBranch: factory/f1/g1-readme-line\nBase: main',
+        'Goal 1: README 한 줄 수정\nBranch: factory/f1/g1-readme-line-t1\nBase: main',
       ],
     ]);
     const runs = db
@@ -257,7 +257,7 @@ test('가짜 SDK로 queued에서 ready_to_merge까지 간다', async () => {
     const originBranches = execFileSync('git', ['-C', origin, 'branch', '--format=%(refname:short)'])
       .toString()
       .trim();
-    assert.equal(originBranches, 'factory/f1/g1-readme-line\nmain');
+    assert.equal(originBranches, 'factory/f1/g1-readme-line-t1\nmain');
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -539,7 +539,7 @@ test('리뷰 changes면 수정 태스크가 같은 worktree에서 돌고 브랜�
         if (request.prompt.startsWith('Review goal')) {
           reviewCount += 1;
           reviewCwds.push(request.cwd ?? '');
-          assert.match(request.prompt, /Branch under review: factory\/f1\/g1-readme-line/);
+          assert.match(request.prompt, /Branch under review: factory\/f1\/g1-readme-line-t1/);
           const draft =
             reviewCount === 1
               ? { verdict: 'changes', findings: [{ summary: '한 줄을 더 다듬어라' }], assumptions: [] }
@@ -563,7 +563,7 @@ test('리뷰 changes면 수정 태스크가 같은 worktree에서 돌고 브랜�
       .prepare(`SELECT status, branch, worktree_path, contract FROM tasks WHERE goal_id = 1 AND kind = 'fix'`)
       .get() as { status: string; branch: string; worktree_path: string; contract: string };
     assert.equal(fix.status, 'done');
-    assert.equal(fix.branch, 'factory/f1/g1-readme-line');
+    assert.equal(fix.branch, 'factory/f1/g1-readme-line-t1');
     assert.match(fix.contract, /한 줄을 더 다듬어라/);
     assert.ok(reviewCwds.every((cwd) => cwd === path.join(workRoot, fix.worktree_path)));
     const originLog = execFileSync('git', [
@@ -571,7 +571,7 @@ test('리뷰 changes면 수정 태스크가 같은 worktree에서 돌고 브랜�
       origin,
       'log',
       '--oneline',
-      'factory/f1/g1-readme-line',
+      'factory/f1/g1-readme-line-t1',
     ]).toString();
     assert.equal((originLog.match(/README 한 줄 수정/g) ?? []).length, 2);
     assert.equal(ghCalls.length, 1);

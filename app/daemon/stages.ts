@@ -873,7 +873,7 @@ export async function runTaskStage(
     task.version += 1;
     task.status = 'running';
     const factoryId = goal.factory_id ?? '';
-    let branch = branchName(factoryId, goal.id, task.key.toLowerCase());
+    let branch = branchName(factoryId, goal.id, `${task.key.toLowerCase()}-t${task.id}`);
     let worktreeRel = worktreePath(factoryId, goal.id, task.id);
     if (kind === 'verify' || kind === 'fix') {
       const impl = db
