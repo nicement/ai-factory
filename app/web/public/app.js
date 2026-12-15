@@ -200,11 +200,10 @@ function goalDetailHtml(d) {
     goalControlsHtml(g.status) +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     '<div class="tabs" role="tablist">' +
-    ['작업', '대화', '계획', '기록'].map((label, i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + '</button>').join('') +
+    [['작업', d.tasks.length], ['대화', (d.messages || []).length], ['계획', d.plans.length], ['기록', d.artifacts.length]].map(([label, count], i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + ' ' + count + '</button>').join('') +
     '</div>' +
     '<section data-tab="계획"><details><summary><h2 style="display:inline">결정과 가정 (' + esc(d.decisions.length) + ')</h2></summary><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
     '<section data-tab="계획"><h2>계획</h2>' + planSection + '</section>' +
-    '<div class="goal-grid">' +
     '<section data-tab="작업"><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
     '<section data-tab="대화"><h2>마스터와 에이전트 대화</h2><div id="goal-messages">' +
     ((d.messages || []).filter(m => m.kind !== 'report').map(m => {
@@ -212,11 +211,10 @@ function goalDetailHtml(d) {
       const cls = m.author === 'human' ? ' right' : '';
       const bubble = m.author === 'human' ? 'user' : (m.author === 'master' ? 'agent' : 'tool');
       return '<div class="chat-row' + cls + '"><div class="bubble ' + bubble + '">' +
-        '<span class="kind">' + esc(labels[m.author] || m.author) + '</span>' + renderMarkdown(m.body) +
+        '<span class="kind">' + esc(labels[m.author] || m.author) + '</span>' + (m.body.length > 300 ? '<details><summary>' + esc(shortText(m.body, 200)) + '</summary>' + renderMarkdown(m.body) + '</details>' : renderMarkdown(m.body)) +
         '<div class="muted">' + shortTs(m.created_at) + '</div></div></div>';
     }).join('') || '<p class="muted">아직 대화가 없습니다. 계획 제출, 작업 완료, 리뷰, 마스터 판단이 여기에 기록됩니다.</p>') +
     '</div></section>' +
-    '</div>' +
     reportSection +
     '<section data-tab="기록"><details><summary><h2 style="display:inline">산출물 (' + esc(d.artifacts.length) + ')</h2></summary><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
     '<section data-tab="기록"><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
