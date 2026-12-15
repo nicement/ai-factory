@@ -881,3 +881,47 @@ test('재시작: 세션 id 없이 중단된 run이 동시성 캡을 영원히 �
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('업데이트 뒤 남은 워크트리 카드: 데몬이 새 경로로 자동 복구해 개입함에서 사라진다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
+  const db = openDatabase(path.join(dir, 'test.db'));
+  try {
+    applyPendingMigrations(db, 10);
+    seedDb(db);
+    const { repoRoot, workRoot } = makePracticeRepo(dir);
+    db.prepare(`UPDATE goals SET status = 'waiting_human', factory_id = 'f1' WHERE id = 1`).run();
+    db.prepare(
+      `INSERT INTO runs (id, goal_id, role, factory_id, trigger, ended_at) VALUES (1, 1, 'planner', 'f1', 'start', datetime('now'))`,
+    ).run();
+    db.prepare(
+      `INSERT INTO plans (id, goal_id, version, summary, body, run_id, status) VALUES (1, 1, 1, 's', '{}', 1, 'approved')`,
+    ).run();
+    const contract = PLAN_DRAFT.tasks[0]?.contract;
+    db.prepare(
+      `INSERT INTO tasks (id, goal_id, plan_id, key, kind, title, contract, depends_on, status)
+       VALUES (1, 1, 1, 'readme-line', 'implement', 'README 한 줄 추가', ?, '[]', 'failed')`,
+    ).run(JSON.stringify(contract));
+    db.prepare(
+      `INSERT INTO human_requests (goal_id, kind, prompt) VALUES (1, 'question', ?)`,
+    ).run('작업 공간(worktree)을 만들지 못했습니다. 레포 상태를 확인하고 다시 시작하세요.\n원인: already exists');
+    const orphan = path.join(workRoot, 'worktrees/f1-g1-t1');
+    fs.mkdirSync(orphan, { recursive: true });
+    fs.writeFileSync(path.join(orphan, 'leftover.txt'), 'keep me\n');
+    await runLoop(db, makeDeps(repoRoot, workRoot, makeFakeSdk()));
+    const openQuestions = db
+      .prepare(`SELECT COUNT(*) AS c FROM human_requests WHERE goal_id = 1 AND kind = 'question' AND status = 'open'`)
+      .get() as { c: number };
+    assert.equal(openQuestions.c, 0);
+    assert.equal(goalStatus(db), 'ready_to_merge');
+    const task = db
+      .prepare(`SELECT status, worktree_path FROM tasks WHERE id = 1`)
+      .get() as { status: string; worktree_path: string };
+    assert.equal(task.status, 'done');
+    assert.notEqual(task.worktree_path, 'worktrees/f1-g1-t1');
+    assert.match(fs.readFileSync(path.join(workRoot, task.worktree_path, 'README.md'), 'utf-8'), /한 줄 추가/);
+    assert.equal(fs.readFileSync(path.join(orphan, 'leftover.txt'), 'utf-8'), 'keep me\n');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -186,6 +186,7 @@ export function buildSessionPrompt(
   knowledge: string,
   restartInstruction = '',
   history = '',
+  globalRules = '',
 ): string {
   const lines = [
     `${role} goal ${goal.id}: ${goal.title}`,
@@ -212,6 +213,7 @@ export function buildSessionPrompt(
       'You are the reviewer. This review is pinned to the current HEAD commit; record it with git rev-parse HEAD and judge only that commit. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "changes", findings: [{summary}], assumptions: [] }.',
     );
   }
+  if (globalRules) lines.push('', 'Global rules set by the owner. Follow them:', globalRules);
   if (history) lines.push('', history);
   if (knowledge) lines.push('', knowledge);
   return lines.join('\n');
