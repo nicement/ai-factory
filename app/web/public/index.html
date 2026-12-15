@@ -129,6 +129,7 @@ details.raw summary { cursor: pointer; font-size: 11px; color: var(--muted); }
 .fleet-gate { margin-top: 6px; font-size: 0.9em; }
 .gate-open { color: var(--success); }
 .gate-closed { color: var(--danger); }
+.terminal { background: #0a0a0a; color: #d6ffd6; padding: 12px; border-radius: 6px; overflow-x: auto; max-height: 400px; overflow-y: auto; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
 .fleet { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .fleet-card { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; color: var(--text); text-decoration: none; }
 .fleet-card:hover { border-color: var(--accent); }
@@ -150,7 +151,7 @@ details.raw summary { cursor: pointer; font-size: 11px; color: var(--muted); }
 .inbox-prompt { white-space: pre-wrap; word-break: break-word; margin: 8px 0; line-height: 1.55; }
 .inbox-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (max-width: 640px) { main { padding: 8px; } .cards { flex-direction: column; } header { gap: 8px; flex-wrap: nowrap; overflow-x: auto; } header a, header .brand, header #login-state { flex-shrink: 0; } header a { padding: 4px 0; } section { padding: 12px; } input, select, textarea { max-width: 100%; } table { display: block; overflow-x: auto; } .kanban { flex-direction: column; } }
+@media (max-width: 640px) { .fleet { grid-template-columns: 1fr; } .fab-nav { right: 10px; bottom: 10px; } .fab-nav button { width: 48px; height: 48px; } main { padding: 8px; } .cards { flex-direction: column; } header { gap: 8px; flex-wrap: nowrap; overflow-x: auto; } header a, header .brand, header #login-state { flex-shrink: 0; } header a { padding: 4px 0; } section { padding: 12px; } input, select, textarea { max-width: 100%; } table { display: block; overflow-x: auto; } .kanban { flex-direction: column; } }
 .kanban { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; scroll-snap-type: x mandatory; }
 .kanban-col { flex: 1 1 0; min-width: 0; background: var(--surface-muted); border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 8px; scroll-snap-align: start; }
 .kanban-col h3 { margin: 4px 0 8px; font-size: 12px; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }

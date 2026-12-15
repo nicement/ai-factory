@@ -581,16 +581,36 @@ function renderMessage(m) {
   }
   return '<div class="chat-divider">' + esc(m.type) + (m.subtype ? '/' + esc(m.subtype) : '') + rawDetails + '</div>';
 }
+function terminalText(message) {
+  try {
+    const parsed = typeof message === 'string' ? JSON.parse(message) : message;
+    const content = parsed?.message?.content;
+    if (Array.isArray(content)) {
+      return content.map((block) => {
+        if (block.type === 'text') return block.text;
+        if (block.type === 'tool_use') return '$ ' + block.name + ' ' + JSON.stringify(block.input).slice(0, 200);
+        if (block.type === 'tool_result') return String(block.content ?? '').slice(0, 500);
+        return '';
+      }).filter(Boolean).join('\n');
+    }
+    if (parsed?.result) return String(parsed.result);
+    return '';
+  } catch {
+    return '';
+  }
+}
 function runHtml(run, messages) {
   const r = run.run;
   const rows = messages.messages.map(renderMessage).join('');
+  const terminal = messages.messages.map((m) => terminalText(m.body ?? m)).filter(Boolean).join('\n');
   return '<section><h1>run ' + esc(r.id) + ' — ' + esc(r.role) + '</h1>' +
     '<p class="muted">목표 ' + esc(r.goal_title) + ' · 계정 ' + esc(r.account_name) + ' · 공장 ' + esc(r.factory_id) +
     ' · 모델 ' + esc(r.model ?? '기본값') +
     ' · 비용 ' + fmtMoney(r.cost_usd) + ' (' + esc(r.cost_source) + ') · 원문 ' + esc(r.transcript_state) +
     ' · 메시지 ' + esc(r.stored_messages) + '개</p>' +
     (r.prompt ? '<div class="chat-row right"><div class="bubble user"><span class="kind">지시</span><div>' + esc(r.prompt) + '</div></div></div>' : '') +
-    (rows || '<p class="muted">' + (r.ended_at ? '저장된 메시지가 없습니다.' : '실행 중입니다. 메시지가 도착하는 대로 여기에 쌓입니다. 새로고침해서 확인하세요.') + '</p>') +
+    '<details class="terminal-box"' + (r.ended_at ? '' : ' open') + '><summary>터미널</summary><pre class="terminal">' + esc(terminal || (r.ended_at ? '' : '실행 중…')) + '</pre></details>' +
+    (rows || '<p class="muted">' + (r.ended_at ? '저장된 메시지가 없습니다.' : '실행 중입니다. 메시지가 도착하는 대로 여기에 쌓입니다.') + '</p>') +
     rows + '</section>';
 }
 function accountsHtml(accounts) {
