@@ -184,8 +184,12 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
       `SELECT id, role, model, factory_id, started_at, (SELECT MAX(m.ts) FROM run_messages m WHERE m.run_id = runs.id) AS last_at FROM runs WHERE goal_id = ? AND ended_at IS NULL ORDER BY id`,
     )
     .all(goalId);
+  const pendingControls = db
+    .prepare(`SELECT id, action, requested_at FROM controls WHERE goal_id = ? AND applied_at IS NULL ORDER BY id`)
+    .all(goalId);
   return ok({
     goal,
+    pending_controls: pendingControls,
     active_runs: withRunLiveness(activeRuns as Array<Record<string, unknown>>),
     plans,
     tasks,

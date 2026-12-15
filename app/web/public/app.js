@@ -111,7 +111,8 @@ function goalsHtml(goals, query) {
     '<button id="f-apply">필터</button>' +
     '<table><tr><th>#</th><th>제목</th><th>상태</th><th>진행</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + emptyRow + '</table></section>';
 }
-function goalControlsHtml(status) {
+function goalControlsHtml(status, pending) {
+  if (pending && pending.length) return '<span class="muted">데몬 적용 대기 중…</span> ';
   const pause = '<button data-control="pause">일시정지</button> ';
   const cancel = '<button data-control="cancel" class="danger">취소</button> ';
   if (status === 'cancelled') {
@@ -207,7 +208,7 @@ function goalDetailHtml(d) {
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' + activeHtml +
     '<p><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span> <span class="muted">공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 작업 ' + esc(tasksDone) + '/' + esc(d.tasks.length) + ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</span></p>' +
-    goalControlsHtml(g.status) +
+    goalControlsHtml(g.status, data.pending_controls) +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     '<div class="tabs" role="tablist">' +
     [['작업', d.tasks.length], ['대화', (d.messages || []).length], ['계획', d.plans.length], ['기록', d.artifacts.length]].map(([label, count], i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + ' ' + count + '</button>').join('') +
