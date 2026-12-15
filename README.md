@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-233%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-251%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -29,7 +29,13 @@ It is a personal system built for the owner's own use, not a product for other p
 
 - **Approval gate**: nothing runs without the owner's approval. A goal is planned, reviewed, and only then executed. The gate is enforced by a deterministic daemon, not by prompting the model to behave.
 - **Master session per goal**: a master coordinates subagent sessions, pre-judges questions it can resolve itself, and escalates only real decisions (preference, cost, irreversible) to the owner. Intervention counts are visible per goal.
-- **Fleet view**: every active goal as a card with status, running agent, task progress, cost, gate state, and the latest master/agent message.
+- **Fleet view**: every goal as a row with stage progress (plan, approval, execution, review, done), running agent, task progress, cost, gate state, and the latest master/agent message. Selecting a goal shows its flow and a feedback box without leaving the page.
+- **Parallel execution**: independent tasks run concurrently in separate worktrees (configurable cap), dependent tasks receive predecessor branches, and the daemon integrates branches before review.
+- **Report goals**: investigate-only goals finish as dashboard reports with no push and no PR, enforced from the goal text itself.
+- **Feedback loop**: comments on runs and diff lines reach the master, which states how the next judgment changes; pausing and commenting steers the next session.
+- **History-based judgment**: decisions, messages, and comments stored in SQLite are injected into plan, task, and review prompts, so agents discuss and resolve blocks among themselves.
+- **Rule settings**: master auto-resolution, report no-PR, fix-round cap, agent-added steps, and gate mode are owner settings, not code changes.
+- **Safety internals**: state-transition CAS, first-answer-wins gates, worktree removal without force, idempotent worktree creation, dependency cycle checks, stale/unverifiable agent states, lazy diff loading, and cleanup candidate scanning.
 - Goal registration, plan drafting and approval, implementation, review, and retrospectives.
 - Work branch pushes and PR creation; merging stays with the owner on GitHub.
 - Per-run cost and token records, with account, factory, and session tracked — including cost by model.
@@ -270,13 +276,13 @@ docs/
 
 ## Status and roadmap
 
-- M0–M5 code is complete and 233 tests pass.
+- M0–M5 code is complete and 251 tests pass. Live runs on the owner's MacBook completed goals end to end, including parallel agents and real PRs.
 - Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
-- Not done yet: the live SDK connection, a real PR, and the iMac install. All verification so far has used a fake SDK session and a local practice repo.
+- Not done yet: daemon kill-resume verification and the iMac always-on install.
 - The remaining iMac checks (disk, macOS/Node versions, non-login launchd authentication, pmset) could not be confirmed. The launchd branch (A–D) is TBD and no branch is assumed. Installation happens once the branch is decided.
 - The dashboard cannot see the CI status of a real GitHub PR, so PR cards show "Check CI status on GitHub".
-- Transcript search is classified as "later" in the plan, so it does not exist yet.
+- Transcript search is in: the overview searches run records and links to runs.
 
 ## Documentation
 
