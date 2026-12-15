@@ -743,10 +743,16 @@ async function render() {
                 const patchEl = details.querySelector('[data-diff-patch]');
                 try {
                   const one = await api('/api/goals/' + parts[1] + '/diff/file?file=' + encodeURIComponent(file));
-                  patchEl.innerHTML = one.patch.split('\n').map(line => {
+                  patchEl.innerHTML = one.patch.split('\n').map((line, idx) => {
                     const cls = line.startsWith('+') && !line.startsWith('+++') ? 'diff-add' : (line.startsWith('-') && !line.startsWith('---') ? 'diff-del' : '');
-                    return '<span class="' + cls + '">' + esc(line) + '</span>';
-                  }).join('\n') + (one.truncated ? '\n<span class="muted">… 길어서 잘렸습니다 (' + esc(one.total_chars) + '자). 전체는 GitHub에서 확인하세요.</span>' : '');
+                    return '<span class="' + cls + '" data-diff-line="' + (idx + 1) + '" title="눌러서 이 줄에 코멘트">' + esc(line) + '</span>';
+                  }).join('\n');
+                  patchEl.querySelectorAll('[data-diff-line]').forEach(span => {
+                    span.addEventListener('click', () => {
+                      const input = details.querySelector('input[data-diff-file]');
+                      if (input) { input.value = '[줄 ' + span.dataset.diffLine + '] '; input.focus(); }
+                    });
+                  }); + (one.truncated ? '\n<span class="muted">… 길어서 잘렸습니다 (' + esc(one.total_chars) + '자). 전체는 GitHub에서 확인하세요.</span>' : '');
                 } catch (e) {
                   patchEl.textContent = '이 파일 diff를 불러오지 못했습니다.';
                   delete details.dataset.loaded;
