@@ -27,6 +27,7 @@ export const SETTING_REGISTRY: readonly SettingDefinition[] = [
   { key: 'rule_report_no_pr', type: 'boolean', default: '1' },
   { key: 'rule_max_fix_rounds', type: 'number', default: '2', min: 0, max: 10 },
   { key: 'rule_agent_add_steps', type: 'boolean', default: '1' },
+  { key: 'rule_gate_mode', type: 'string', default: 'enforce', allowed: ['off', 'observe', 'enforce'] },
 ];
 
 export const TRANSCRIPT_QUOTA_GB_KEY = 'transcript_quota_gb';
