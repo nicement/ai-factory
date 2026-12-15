@@ -68,6 +68,20 @@ export interface RunSessionInput {
   toolResultFiles?: Array<{ toolUseId: string; content: string }>;
 }
 
+export type BlockedUnit =
+  | 'account_rate_limit'
+  | 'factory_daily_budget'
+  | 'transcript_quota'
+  | 'concurrency';
+
+export function isDeferredOutcome(outcome: RunSessionOutcome): boolean {
+  return (
+    outcome.blockedUnit === 'factory_daily_budget' ||
+    outcome.blockedUnit === 'transcript_quota' ||
+    outcome.blockedUnit === 'concurrency'
+  );
+}
+
 export interface RunSessionOutcome {
   runId: number;
   sessionId: string | null;
@@ -79,6 +93,7 @@ export interface RunSessionOutcome {
   costUsd: number | null;
   quotaBlocked: boolean;
   concurrencyBlocked: boolean;
+  blockedUnit: BlockedUnit | null;
   error?: string;
 }
 
@@ -114,6 +129,7 @@ export async function runSession(
         costUsd: null,
         quotaBlocked: true,
         concurrencyBlocked: false,
+        blockedUnit: 'transcript_quota',
       };
     }
   }
@@ -131,12 +147,13 @@ export async function runSession(
       sessionId: null,
       result: null,
       toolCalls: [],
-      limited: true,
+      limited: false,
       accountOk: true,
       accountReason: 'ok',
       costUsd: null,
       quotaBlocked: false,
       concurrencyBlocked: false,
+      blockedUnit: 'factory_daily_budget',
     };
   }
   if (!canStartRunAccountWide(db) || !canStartRunInFactory(db, input.factoryId)) {
@@ -159,6 +176,7 @@ export async function runSession(
       costUsd: null,
       quotaBlocked: false,
       concurrencyBlocked: true,
+      blockedUnit: 'concurrency',
     };
   }
   const knownSecrets = deps.knownSecrets ?? [];
@@ -220,6 +238,7 @@ export async function runSession(
         costUsd: null,
         quotaBlocked: false,
         concurrencyBlocked: false,
+        blockedUnit: null,
       };
     }
   } catch (err) {
@@ -252,6 +271,7 @@ export async function runSession(
       costUsd: null,
       quotaBlocked: false,
       concurrencyBlocked: false,
+      blockedUnit: null,
       error: message,
     };
   }
@@ -384,6 +404,7 @@ export async function runSession(
     costUsd: cost.costUsd,
     quotaBlocked: false,
     concurrencyBlocked: false,
+    blockedUnit: limited ? 'account_rate_limit' : null,
     error: sessionError ?? undefined,
   };
 }
