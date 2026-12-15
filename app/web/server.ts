@@ -397,6 +397,7 @@ function routeRead(
     return api.getPlan(db, id);
   }
   if (segments[1] === 'requests' && segments.length === 2) return api.listRequests(db, query);
+  if (segments[1] === 'search' && segments.length === 2) return api.searchTranscripts(db, query);
   if (segments[1] === 'runs' && segments.length === 3) {
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid run id' } };

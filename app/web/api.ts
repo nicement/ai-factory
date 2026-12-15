@@ -1,6 +1,19 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { execFileSync } from 'node:child_process';
 
+let updateCache: { behind: number; at: number } = { behind: 0, at: 0 };
+export function updateAvailable(): number {
+  if (Date.now() - updateCache.at < 300000) return updateCache.behind;
+  let behind = 0;
+  try {
+    execFileSync('git', ['fetch', '--quiet', 'origin', 'main'], { timeout: 15000 });
+    behind = Number(execFileSync('git', ['rev-list', '--count', 'HEAD..origin/main'], { encoding: 'utf-8', timeout: 5000 }).trim()) || 0;
+  } catch {
+    behind = 0;
+  }
+  updateCache = { behind, at: Date.now() };
+  return behind;
+}
 let githubAccountCache: { login: string | null; at: number } = { login: null, at: 0 };
 export function githubAccount(): string | null {
   if (Date.now() - githubAccountCache.at < 60000) return githubAccountCache.login;
@@ -158,6 +171,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
   }
   return ok({
     github_account: githubAccount(),
+    update_available: updateAvailable(),
     fleet,
     active_runs: activeRuns,
     today_cost_usd: todayCost.c,
@@ -469,3 +483,17 @@ export * from './usage.ts';
 export * from './catalog.ts';
 export * from './kanban.ts';
 export * from './ops.ts';
+
+export function searchTranscripts(db: DatabaseSync, query: Record<string, string | undefined>): ApiResult {
+  const q = (query['q'] ?? '').trim();
+  if (!q) return ok({ results: [] });
+  const rows = db
+    .prepare(
+      `SELECT m.run_id, m.seq, m.type, substr(m.preview, 1, 200) AS preview, r.goal_id, r.role, g.title AS goal_title
+         FROM run_messages m JOIN runs r ON r.id = m.run_id JOIN goals g ON g.id = r.goal_id
+        WHERE m.body LIKE '%' || ? || '%' OR m.preview LIKE '%' || ? || '%'
+        ORDER BY m.id DESC LIMIT 50`,
+    )
+    .all(q, q);
+  return ok({ results: rows });
+}

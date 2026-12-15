@@ -219,7 +219,9 @@ function overviewHtml(o) {
     '<div class="card"><div class="num">' + fmtMoney(o.today_cost_usd || 0) + '</div><div><a href="#/usage">오늘 비용</a></div>' +
     '<div class="muted">오늘 run ' + esc(o.today_runs || 0) + '개</div></div>' +
     '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div><a href="#/inbox">가장 오래 기다린 요청</a></div></div></div>' +
-    '<section><h2>함대</h2><div class="fleet">' +
+    (o.update_available ? '<section><p class="gate-closed">새 버전 ' + esc(o.update_available) + '개 커밋이 있습니다. bash scripts/update.sh 로 업데이트하세요.</p></section>' : '') +
+    '<section><h2>기록 검색</h2><input aria-label="기록 검색" id="transcript-search" placeholder="run 기록에서 찾기"> <button id="transcript-search-btn">검색</button><div id="transcript-results"></div></section>' +
+    '<section><h2>함대</h2>' + (o.github_account ? '<p class="muted">GitHub 계정: ' + esc(o.github_account) + ' (레포와 PR은 이 계정으로 만들어집니다)</p>' : '') + '<div class="fleet">' +
     ((o.fleet || []).map(g => {
       const run = activeRuns.find(r => r.goal_id === g.id);
       const pct = g.tasks_total ? Math.round((g.tasks_done / g.tasks_total) * 100) : 0;
@@ -1339,6 +1341,15 @@ async function render() {
     } else {
       const o = await api('/api/overview');
       app.innerHTML = overviewHtml(o);
+      document.getElementById('transcript-search-btn')?.addEventListener('click', async () => {
+        const q = document.getElementById('transcript-search')?.value.trim();
+        const el = document.getElementById('transcript-results');
+        if (!q || !el) return;
+        const data = await api('/api/search?q=' + encodeURIComponent(q));
+        el.innerHTML = data.results.length
+          ? data.results.map(r => '<div><a href="#/runs/' + r.run_id + '">run ' + r.run_id + '</a> ' + esc(r.goal_title) + ' <span class="muted">' + esc(r.preview || '') + '</span></div>').join('')
+          : '<p class="muted">결과가 없습니다.</p>';
+      });
     }
     if (!loggedIn) {
       app.innerHTML += loginForm();

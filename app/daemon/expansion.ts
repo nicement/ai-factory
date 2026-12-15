@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { getSettingBoolean, FACTORY2_ENABLED_KEY } from '../shared/settings.ts';
+import { getSettingBoolean, getSettingNumber, FACTORY2_ENABLED_KEY, MAX_PARALLEL_KEY } from '../shared/settings.ts';
 
 export const FACTORY_1_ID = 'f1';
 export const FACTORY_2_ID = 'f2';
@@ -11,7 +11,7 @@ export function isFactory2Enabled(db: DatabaseSync): boolean {
 }
 
 export function accountMaxConcurrency(db: DatabaseSync): number {
-  return isFactory2Enabled(db) ? ACCOUNT_MAX_CONCURRENCY : PILOT_MAX_CONCURRENCY;
+  return getSettingNumber(db, MAX_PARALLEL_KEY, PILOT_MAX_CONCURRENCY);
 }
 
 export function enabledFactoryIds(db: DatabaseSync): string[] {
@@ -29,7 +29,7 @@ export function ensureFactories(db: DatabaseSync, accountId: number): string[] {
        VALUES (?, 'factory 2', ?, 4)`,
     ).run(FACTORY_2_ID, accountId);
   }
-  db.prepare(`UPDATE factories SET max_concurrency = 4 WHERE max_concurrency < 4`).run();
+  db.prepare(`UPDATE factories SET max_concurrency = ?`).run(accountMaxConcurrency(db));
   return enabledFactoryIds(db);
 }
 

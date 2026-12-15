@@ -17,6 +17,7 @@ export const SETTING_REGISTRY: readonly SettingDefinition[] = [
   { key: 'block_batch_minutes', type: 'number', default: '10', min: 1, max: 1440 },
   { key: 'factory2_enabled', type: 'boolean', default: '0' },
   { key: 'daemon_poll_ms', type: 'number', default: '30000', min: 5000, max: 600000 },
+  { key: 'max_parallel', type: 'number', default: '4', min: 1, max: 8 },
   { key: 'model_planner', type: 'string', default: 'sonnet', allowed: MODEL_ALIASES },
   { key: 'model_implement', type: 'string', default: 'sonnet', allowed: MODEL_ALIASES },
   { key: 'model_fix', type: 'string', default: 'haiku', allowed: MODEL_ALIASES },
@@ -28,6 +29,7 @@ export const TRANSCRIPT_QUOTA_GB_KEY = 'transcript_quota_gb';
 export const BLOCK_BATCH_MINUTES_KEY = 'block_batch_minutes';
 export const FACTORY2_ENABLED_KEY = 'factory2_enabled';
 export const DAEMON_POLL_MS_KEY = 'daemon_poll_ms';
+export const MAX_PARALLEL_KEY = 'max_parallel';
 export const MODEL_PLANNER_KEY = 'model_planner';
 export const MODEL_IMPLEMENT_KEY = 'model_implement';
 export const MODEL_FIX_KEY = 'model_fix';

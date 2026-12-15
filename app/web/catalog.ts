@@ -197,11 +197,15 @@ export function createRepo(
   let localPath: string | null = null;
   if (mode !== 'register') {
     try {
+      const login = (!name.includes('/') || mode === 'create')
+        ? execute(['gh', 'api', 'user', '--jq', '.login']).trim()
+        : '';
+      if ((!name.includes('/') || mode === 'create') && !login) return fail(502, 'could not resolve GitHub account');
       if (!name.includes('/')) {
         if (mode === 'clone') return fail(400, 'clone needs owner/name');
-        const login = execute(['gh', 'api', 'user', '--jq', '.login']).trim();
-        if (!login) return fail(502, 'could not resolve GitHub account');
         name = `${login}/${name}`;
+      } else if (mode === 'create' && name.split('/')[0] !== login) {
+        return fail(400, `GitHub 계정 불일치: 현재 계정은 ${login}인데 ${name}을 만들려고 합니다. 계정을 바꾸거나 이름을 확인하세요.`);
       }
       const reposRoot = path.resolve(deps.reposRoot ?? path.join(process.cwd(), 'data', 'repos'));
       localPath = path.join(reposRoot, name.replace('/', '-'));
