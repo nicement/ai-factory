@@ -81,7 +81,7 @@ export function answerRequest(
     return fail(400, 'plan_approval needs plan approve or reject');
   }
   db.prepare(
-    `UPDATE human_requests SET status = 'answered', answer = ?, answered_by = ?, answered_at = datetime('now') WHERE id = ?`,
+    `UPDATE human_requests SET status = 'answered', answer = ?, answered_by = ?, answered_at = datetime('now') WHERE id = ? AND status = 'open'`,
   ).run(answer, operatorId, requestId);
   if (row.kind === 'merge_ready') {
     const goal = getGoal(db, row.goal_id);

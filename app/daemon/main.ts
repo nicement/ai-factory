@@ -328,7 +328,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
     });
     if (decision?.action === 'retry') {
       db.prepare(
-        `UPDATE human_requests SET status = 'answered', answer = ?, answered_at = datetime('now') WHERE id = ?`,
+        `UPDATE human_requests SET status = 'answered', answer = ?, answered_at = datetime('now') WHERE id = ? AND status = 'open'`,
       ).run(`마스터 판단으로 재시도: ${decision.instruction ?? ''}`, request.id);
       const goal = getGoal(db, request.goal_id);
       if (goal && goal.status === 'waiting_human') {
