@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
 import { transition, dependenciesDone, MAX_FIX_ROUNDS } from './machine.ts';
+import { getSetting } from '../shared/settings.ts';
 import type { GoalStatus, TaskStatus, SessionRole, RunTrigger } from '../shared/types.ts';
 import { dispatch } from './dispatcher.ts';
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
@@ -218,7 +219,7 @@ export async function runGoalStep(
     }
     if (status === 'planning') {
       const knowledge = knowledgePrompt(db, goal.repo_id);
-      let prompt = buildSessionPrompt('Plan', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId));
+      let prompt = buildSessionPrompt('Plan', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId), getSetting(db, 'global_rules') ?? '');
       let outcome: Awaited<ReturnType<typeof runSession>> | null = null;
       let draft: ReturnType<typeof normalizePlanSubmission> | null = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -629,7 +630,7 @@ export async function runGoalStep(
         }
       }
       const reviewPrompt = [
-        buildSessionPrompt('Review', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId)),
+        buildSessionPrompt('Review', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId), getSetting(db, 'global_rules') ?? ''),
         '',
         `Branch under review: ${implTask?.branch ?? '(unknown)'}`,
         `Base branch: ${repoRow?.default_branch ?? 'main'}`,
