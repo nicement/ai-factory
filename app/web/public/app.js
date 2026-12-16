@@ -613,6 +613,11 @@ const SETTING_LABELS = {
   daemon_poll_ms: { label: '데몬 확인 간격', unit: 'ms', desc: '데몬이 새 일을 확인하는 간격입니다.' },
   max_parallel: { label: '동시 실행 상한', unit: '개', desc: '한 번에 동시에 실행하는 작업 수의 상한입니다. (1–8)' },
   global_rules: { label: '글로벌 규칙', unit: '', desc: '모든 목표에 적용되는 규칙입니다. 한 줄에 하나씩 적으세요. 계획과 리뷰 프롬프트에 들어갑니다.', textarea: true },
+  rule_master_auto_resolve: { label: '마스터 자동 해결', unit: '', desc: '막힌 일을 사람에게 묻기 전에 마스터가 먼저 판단합니다.', toggle: true },
+  rule_report_no_pr: { label: '보고서 PR 금지', unit: '', desc: '보고서·계획서 목표는 PR 없이 보고서로 끝냅니다.', toggle: true },
+  rule_max_fix_rounds: { label: '리뷰 수정 상한', unit: '회', desc: '리뷰 지적을 자동으로 고치는 최대 횟수입니다.' },
+  rule_agent_add_steps: { label: '에이전트 단계 추가', unit: '', desc: '필요하면 검증·보안 단계를 에이전트가 판단해 추가합니다.', toggle: true },
+  rule_gate_mode: { label: '게이트 모드', unit: '', desc: '승인 게이트 동작 방식입니다.', options: [['enforce', '강제'], ['observe', '관찰'], ['off', '끔']] },
 };
 function settingsHtml(settings, rules, repos, operators) {
   const ruleRows = rules.map(r =>
@@ -624,11 +629,13 @@ function settingsHtml(settings, rules, repos, operators) {
     '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(opRoleLabels[o.role] || o.role) + '</td><td>' + (o.disabled_at ? shortTs(o.disabled_at) : '<span class="muted">-</span>') + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
   const storedKeys = new Set(settings.stored_keys || []);
   const modelKeys = new Set(MODEL_ROLES.map((r) => r.key));
-  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k)).map(([k, v]) => {
+  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k) && k !== 'global_rules').map(([k, v]) => {
     const meta = SETTING_LABELS[k] || { label: k, unit: '', desc: '' };
     const secondsHint = k === 'daemon_poll_ms' && Number.isFinite(Number(v))
       ? ' <span class="muted">약 ' + esc(Math.round(Number(v) / 100) / 10) + '초</span>' : '';
-    const valueCell = meta.textarea
+    const valueCell = meta.options
+      ? '<select data-setting-key="' + esc(k) + '" aria-label="' + esc(meta.label) + '">' + meta.options.map(([val, label]) => '<option value="' + esc(val) + '"' + (String(v) === val ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select>'
+      : meta.textarea
       ? '<textarea data-setting-key="' + esc(k) + '" aria-label="' + esc(meta.label) + '" rows="6" cols="60">' + esc(v) + '</textarea>'
       : meta.toggle
       ? '<select data-setting-key="' + esc(k) + '" aria-label="' + esc(meta.label) + '">' +
@@ -652,7 +659,10 @@ function settingsHtml(settings, rules, repos, operators) {
   }).join('');
   const modelSection = '<h2>모델 프로파일</h2><p>현재 프로파일: <strong>' + esc(profile) + '</strong> <span class="muted">(다섯 역할이 프리셋과 정확히 일치하지 않으면 custom입니다. 회고는 항상 haiku입니다.)</span></p>' +
     profileOptions + '<p>' + roleSelects + '</p><p><span id="model-msg" class="muted" aria-live="polite"></span></p>';
-  return '<section><h1>설정</h1><p class="muted">기본값으로 표시된 값은 저장된 선택이 아니라 내장 기본값입니다. 저장하면 그 값이 적용됩니다.</p>' + modelSection +
+  const globalRulesSection = '<h2>글로벌 규칙</h2><p class="muted">모든 목표에 적용됩니다. 한 줄에 하나씩 적으세요. 계획과 리뷰 판단에 들어갑니다.</p>' +
+    '<textarea data-setting-key="global_rules" aria-label="글로벌 규칙" rows="8" cols="80" style="width:100%">' + esc(settings.settings.global_rules || '') + '</textarea>' +
+    '<p><button class="primary" data-setting-save="global_rules">규칙 저장</button> <span class="muted">저장하면 다음 계획부터 적용됩니다.</span></p>';
+  return '<section><h1>설정</h1>' + globalRulesSection + modelSection +
     '<h2>기타 설정</h2><table><tr><th>설정</th><th>값</th><th></th><th></th></tr>' + (settingRows || '<tr><td colspan="4" class="muted">설정이 없습니다.</td></tr>') + '</table>' +
     '<h2>규칙 (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + (ruleRows || '<tr><td colspan="4" class="muted">규칙이 없습니다. 규칙 화면에서 만들 수 있습니다.</td></tr>') + '</table>' +
     '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + (repoRows || '<tr><td colspan="5" class="muted">레포가 없습니다. 아래에서 만들거나 가져오세요.</td></tr>') + '</table>' +
