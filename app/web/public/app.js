@@ -307,9 +307,9 @@ function inboxHtml(data, kind) {
       '<div class="inbox-actions">' + link + goalLink + action + '</div></div>';
   }).join('');
   for (const item of data.items) seenInboxIds.add(item.source + ':' + item.id);
-  const emptyRow = data.items.length ? '' : '<p class="muted">처리할 요청이 없습니다.</p>';
+  const emptyRow = data.items.length ? '' : '<p class="muted">처리할 요청이 없습니다. 자동 갱신 중입니다.</p><p><a href="#/">개요 보기</a> · <a href="#/goals">목표 보기</a></p>';
   return '<section><h1>개입함 (' + esc(allTotal) + ')</h1>' +
-    '<p class="muted">질문에 답하면 데몬이 다시 시작합니다 · 막힘은 10분마다 묶어서 처리합니다 · knowledge 제안은 규칙 화면에서 검토합니다 · 계획 승인은 묶음 처리가 아니라 여기서 직접 검토합니다</p>' +
+    '<p class="muted">답하면 작업이 다시 시작됩니다. 계획 승인은 여기서 직접 검토합니다.</p>' +
     '<p class="muted">30분 지나면 주황, 2시간 지나면 빨강으로 표시합니다</p>' +
     '<div class="tabs">' + tabHtml + '</div>' +
     (data.items.some(item => (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block')
@@ -1394,6 +1394,3 @@ async function init() {
 }
 init();
 
-document.getElementById('fab-back')?.addEventListener('click', () => history.back());
-document.getElementById('fab-forward')?.addEventListener('click', () => history.forward());
-document.getElementById('fab-top')?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));

@@ -174,7 +174,7 @@ test('C6/C7/C9: 칸반·인박스·포맷 헬퍼가 있다', () => {
   assert.ok(APP_JS.includes("function formatBytes"));
   assert.ok(APP_JS.includes("function shortTs"));
   assert.ok(APP_JS.includes("function messageText"));
-  assert.ok(APP_JS.includes("질문에 답하면 데몬이 다시 시작합니다"));
+  assert.ok(APP_JS.includes("답하면 작업이 다시 시작됩니다"));
   assert.ok(APP_JS.includes('목표가 없습니다. 목표를 등록하면 여기에 나타납니다.'));
   assert.ok(APP_JS.includes('처리할 요청이 없습니다.'));
   assert.ok(APP_JS.includes('class="btn"'));
