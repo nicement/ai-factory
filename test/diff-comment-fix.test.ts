@@ -77,7 +77,7 @@ test('diff 코멘트는 수정 작업을 만들어 PR 브랜치에 반영하고 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-diff-comment-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 11);
+    applyPendingMigrations(db, 12);
     const origin = path.join(dir, 'practice.git');
     const repoRoot = path.join(dir, 'practice');
     const workRoot = path.join(dir, 'worktrees');
