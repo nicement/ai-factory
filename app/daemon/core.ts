@@ -31,7 +31,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 10;
+export const LATEST_SCHEMA_VERSION = 11;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 export const MAX_GOAL_STEPS = 12;
@@ -187,6 +187,7 @@ export function buildSessionPrompt(
   restartInstruction = '',
   history = '',
   globalRules = '',
+  modelStrengths = '',
 ): string {
   const lines = [
     `${role} goal ${goal.id}: ${goal.title}`,
@@ -214,6 +215,7 @@ export function buildSessionPrompt(
     );
   }
   if (globalRules) lines.push('', 'Global rules set by the owner. Follow them:', globalRules);
+  if (role === 'Plan' && modelStrengths) lines.push('', 'Connected providers and model strengths set by the owner. When a task fits a model strength, note the intended provider and model in the task contract defaults with the reason:', modelStrengths);
   if (history) lines.push('', history);
   if (knowledge) lines.push('', knowledge);
   return lines.join('\n');
