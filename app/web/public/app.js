@@ -618,6 +618,13 @@ const SETTING_LABELS = {
   rule_report_no_pr: { label: '보고서 PR 금지', unit: '', desc: '보고서·계획서 목표는 PR 없이 보고서로 끝냅니다.', toggle: true },
   rule_max_fix_rounds: { label: '리뷰 수정 상한', unit: '회', desc: '리뷰 지적을 자동으로 고치는 최대 횟수입니다.' },
   rule_agent_add_steps: { label: '에이전트 단계 추가', unit: '', desc: '필요하면 검증·보안 단계를 에이전트가 판단해 추가합니다.', toggle: true },
+  provider_planner: { label: '계획 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_implement: { label: '구현 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_fix: { label: '수정 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_review: { label: '리뷰 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_verify: { label: '검증 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_master: { label: '마스터 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  model_strengths: { label: '모델 강점', unit: '', desc: '모델별 강점을 한 줄에 하나씩 적으세요. 마스터가 작업에 맞는 모델을 고를 때 참고합니다.', textarea: true },
   rule_gate_mode: { label: '게이트 모드', unit: '', desc: '승인 게이트 동작 방식입니다.', options: [['enforce', '강제'], ['observe', '관찰'], ['off', '끔']] },
 };
 function settingsHtml(settings, rules, repos, operators) {
