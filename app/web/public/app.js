@@ -1394,6 +1394,3 @@ async function init() {
 }
 init();
 
-document.getElementById('fab-back')?.addEventListener('click', () => history.back());
-document.getElementById('fab-forward')?.addEventListener('click', () => history.forward());
-document.getElementById('fab-top')?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
