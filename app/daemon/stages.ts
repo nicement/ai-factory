@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
 import { transition, dependenciesDone, MAX_FIX_ROUNDS } from './machine.ts';
-import { getSetting } from '../shared/settings.ts';
+import { getSetting, getSettingBoolean } from '../shared/settings.ts';
 import type { GoalStatus, TaskStatus, SessionRole, RunTrigger } from '../shared/types.ts';
 import { dispatch } from './dispatcher.ts';
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
@@ -342,7 +342,24 @@ export async function runGoalStep(
         )
         .get(goalId) as { id: number; body: string } | undefined;
       if (!plan) return { goalId, status, prBranch };
-      if (!deps.approvePlan) return { goalId, status, prBranch };
+      if (!deps.approvePlan) {
+        if (getSettingBoolean(db, 'rule_auto_approve_low_risk', true)) {
+          try {
+            const draft = JSON.parse(plan.body) as { tasks?: Array<{ contract?: { owned_paths?: string[] } }> };
+            const tasks = draft.tasks ?? [];
+            const paths = tasks.flatMap((task) => task.contract?.owned_paths ?? []);
+            if (tasks.length <= 1 && paths.length <= 1) {
+              const current = getGoal(db, goalId);
+              if (current) {
+                approvePlan(db, plan.id, current.created_by);
+                db.prepare(`UPDATE human_requests SET status = 'answered', answer = '저위험 자동 승인', answered_at = datetime('now') WHERE goal_id = ? AND kind = 'plan_approval' AND status = 'open'`).run(goalId);
+                continue;
+              }
+            }
+          } catch {}
+        }
+        return { goalId, status, prBranch };
+      }
       const approve = deps.approvePlan(goalId, plan.id);
       const current = getGoal(db, goalId);
       if (!current) return { goalId, status, prBranch };
