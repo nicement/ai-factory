@@ -15,6 +15,7 @@ import { resolveModel } from './models.ts';
 import { getSetting } from '../shared/settings.ts';
 import { createCodexQueryFactory } from './providers/codex.ts';
 import { createGeminiQueryFactory } from './providers/gemini.ts';
+import { createAntigravityQueryFactory } from './providers/antigravity.ts';
 import { storeRunMessage, markRunHot, mergeToolResultFile } from './run_messages.ts';
 import { redact } from './redact.ts';
 import { archiveEligibleRuns, transcriptQuota } from './archive.ts';
@@ -200,7 +201,7 @@ export async function runSession(
   const guard = buildSdkToolGuard(input.cwd ?? deps.workRoot);
   let handle: ReturnType<SdkQueryFactory['query']>;
   try {
-    const factory = provider === 'codex' ? createCodexQueryFactory() : provider === 'gemini' ? createGeminiQueryFactory() : deps.sdk;
+    const factory = provider === 'codex' ? createCodexQueryFactory() : provider === 'gemini' ? createGeminiQueryFactory() : provider === 'antigravity' ? createAntigravityQueryFactory() : deps.sdk;
     handle = factory.query({
       prompt: input.prompt,
       sessionId: input.sessionId,
