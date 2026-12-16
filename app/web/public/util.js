@@ -84,7 +84,7 @@ function shortTs(value) {
   const dd = String(d.getDate()).padStart(2, '0');
   const hh = String(d.getHours()).padStart(2, '0');
   const mi = String(d.getMinutes()).padStart(2, '0');
-  return '<span title="' + esc(value) + '">' + mm + '-' + dd + ' ' + hh + ':' + mi + '</span>';
+  return '<span title="' + esc(value) + '">' + d.getFullYear() + '-' + mm + '-' + dd + ' ' + hh + ':' + mi + '</span>';
 }
 function messageText(m) {
   const raw = m.body || m.preview || '';
