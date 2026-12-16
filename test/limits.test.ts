@@ -62,11 +62,11 @@ test('하루 예산: 넘으면 새 run을 시작하지 않는다', () => {
   assert.equal(canStartRun(999, null), true);
 });
 
-test('자동 재개는 최대 3회', () => {
-  assert.equal(MAX_AUTO_RESUME_PROBES, 3);
+test('자동 재개는 최대 12회', () => {
+  assert.equal(MAX_AUTO_RESUME_PROBES, 12);
   assert.equal(canAutoResume(0), true);
   assert.equal(canAutoResume(2), true);
-  assert.equal(canAutoResume(3), false);
+  assert.equal(canAutoResume(12), false);
 });
 
 test('프로브 대기: resetsAt이 없으면 30분, 있으면 그때까지', () => {

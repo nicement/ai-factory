@@ -233,6 +233,7 @@ const REPORT_ONLY_PATTERNS: readonly RegExp[] = [
   /(?:코드|소스)\s*(?:를|을)?\s*(?:수정하지\s*마|변경하지\s*마|고치지\s*마|수정\s*없이|변경\s*없이)/,
   /\b(?:do\s+not|don't|no)\s+(?:create\s+)?(?:a\s+)?(?:pr|pull\s+request)\b/i,
   /\b(?:plan|report|analysis|audit)\s+only\b/i,
+  /(?:계획서|보고서|보강계획서)\s*(?:를|을)?\s*(?:작성|만들|정리)/,
 ];
 
 export function goalRequiresReportDeliverable(goalText: string): boolean {
