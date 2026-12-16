@@ -29,9 +29,10 @@ Each provider implements the same factory interface in its own file.
 - MCP: Gemini CLI supports MCP servers in settings; register factory tools the same way.
 - Cost: token-based estimate, same table.
 
-### Antigravity
+### Antigravity (`app/daemon/providers/antigravity.ts`)
 
-No public SDK or headless CLI. Not planned. Revisit if Google ships one.
+- Spawn `agy -p <prompt> --output-format stream-json --sandbox`, parse `step_update` and terminal `result` events.
+- Login state detection is not yet verified on a real install.
 
 ## Settings
 
