@@ -141,7 +141,7 @@ test('한도 프로브: resetsAt이 지나고 프로브가 통과하면 limited�
   }
 });
 
-test('한도 프로브: resetsAt 전에는 건드리지 않고 3회를 넘기면 멈춘다', async () => {
+test('한도 프로브: resetsAt 전에는 건드리지 않고 12회를 넘기면 멈춘다', async () => {
   const { db, dir } = setup();
   try {
     db.prepare(
@@ -156,7 +156,7 @@ test('한도 프로브: resetsAt 전에는 건드리지 않고 3회를 넘기면
     db.prepare(
       `UPDATE claude_accounts SET limited_until = '2020-01-01 00:00:00' WHERE id = 1`,
     ).run();
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 12; i++) {
       db.prepare(
         `INSERT INTO events (actor_type, claude_account_id, goal_id, kind, message) VALUES ('daemon', 1, 1, 'limit_probe', 'probe')`,
       ).run();

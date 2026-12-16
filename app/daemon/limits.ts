@@ -46,7 +46,7 @@ export function canStartRun(spentTodayUsd: number, dailyBudgetUsd: number | null
   return spentTodayUsd < dailyBudgetUsd;
 }
 
-export const MAX_AUTO_RESUME_PROBES = 3;
+export const MAX_AUTO_RESUME_PROBES = 12;
 
 export function canAutoResume(probeCount: number): boolean {
   return probeCount < MAX_AUTO_RESUME_PROBES;
