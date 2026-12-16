@@ -496,11 +496,12 @@ function accountsHtml(accounts) {
 }
 function kanbanHtml(data) {
   const cols = data.columns.map(c => {
-    const cards = c.goals.map(g =>
-      '<div class="kanban-card"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><br>' +
+    const shown = c.goals.slice(0, 20);
+    const cards = shown.map(g =>
+      '<div class="kanban-card"><a href="#/goals/' + g.id + '">#' + esc(g.id) + ' ' + esc(g.title) + '</a><br>' +
       '<span class="muted">' + esc(statusLabel(g.status)) + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · ' + fmtMoney(g.cost_usd) + '</span>' +
       (g.status === 'ready_to_merge' ? ' <span class="merge-badge">병합 준비</span>' : '') + '</div>').join('');
-    return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + c.goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + '</div>';
+    return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + c.goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + (c.goals.length > shown.length ? '<p class="muted">최근 20개만 표시 · 전체 ' + c.goals.length + '개</p>' : '') + '</div>';
   }).join('');
   return '<section><h1>칸반</h1><div class="kanban">' + cols + '</div></section>';
 }
