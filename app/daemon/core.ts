@@ -215,7 +215,7 @@ export function buildSessionPrompt(
     );
   }
   if (globalRules) lines.push('', 'Global rules set by the owner. Follow them:', globalRules);
-  if (role === 'Plan' && modelStrengths) lines.push('', 'Connected providers and model strengths set by the owner. When a task fits a model strength, note the intended provider and model in the task contract defaults with the reason:', modelStrengths);
+  if (role === 'Plan' && modelStrengths) lines.push('', 'Connected providers and model strengths set by the owner. When a task fits a model strength, put an entry like "provider: codex" in the task contract defaults with the reason; the daemon will run that task on that provider:', modelStrengths);
   if (history) lines.push('', history);
   if (knowledge) lines.push('', knowledge);
   return lines.join('\n');

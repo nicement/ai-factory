@@ -185,7 +185,19 @@ export async function runSession(
   }
   const knownSecrets = deps.knownSecrets ?? [];
   const model = resolveModel(input.role, input.trigger, db);
-  const provider = getSetting(db, 'provider_' + input.role) ?? 'claude';
+  let provider = getSetting(db, 'provider_' + input.role) ?? 'claude';
+  if (input.taskId) {
+    const row = db.prepare(`SELECT contract FROM tasks WHERE id = ?`).get(input.taskId) as { contract: string | null } | undefined;
+    if (row?.contract) {
+      try {
+        const contract = JSON.parse(row.contract) as { defaults?: string[] };
+        for (const entry of contract.defaults ?? []) {
+          const match = entry.match(/provider\s*[:=]\s*(claude|codex|gemini|antigravity)/i);
+          if (match) provider = match[1].toLowerCase();
+        }
+      } catch {}
+    }
+  }
   const runId = insertRun(db, {
     goalId: input.goalId,
     taskId: input.taskId,
