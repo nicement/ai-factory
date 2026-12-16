@@ -33,7 +33,7 @@ function overviewHtml(o) {
     ? activeRuns.map(r =>
          '<div class="agent-row">' + (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + '<b>' + esc(roleLabel[r.role] || r.role) + '</b> ' + esc(livenessLabel(r)) + ' ' +
         '<a href="#/goals/' + r.goal_id + '">' + esc(r.goal_title || ('목표 ' + r.goal_id)) + '</a> ' +
-        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과</span>' +
+        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc((r.provider ? r.provider + '/' : '') + (r.model || '-')) + ' · ' + elapsedText(r.started_at) + ' 경과</span>' +
         (r.last_tool ? '<div class="muted">지금: ' + esc(r.last_tool) + (r.last_preview ? ' — ' + esc(shortText(r.last_preview, 100)) : '') + '</div>' : '<div class="muted">아직 도구 호출이 없습니다.</div>') +
         '</div>').join('')
     : '<p class="muted">지금 수행 중인 에이전트가 없습니다.</p>';
@@ -73,7 +73,7 @@ function overviewHtml(o) {
       const pct = g.tasks_total ? Math.round((g.tasks_done / g.tasks_total) * 100) : 0;
       return '<a class="fleet-card" data-goal-select="' + g.id + '" href="#/goals/' + g.id + '">' +
         '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
-        (run ? '<div class="agent-row">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[run.role] || run.role) + ' ' + esc(livenessLabel(run)) + ' · ' + esc(run.model || '-') + '</div>' : '') +
+        (run ? '<div class="agent-row">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[run.role] || run.role) + ' ' + esc(livenessLabel(run)) + ' · ' + esc((run.provider ? run.provider + '/' : '') + (run.model || '-')) + '</div>' : '') +
         '<span class="bar-track"><span class="bar-fill status-bg-' + esc(g.status) + '" style="width:' + pct + '%"></span></span>' +
         '<div class="muted">단계: 계획 → 승인 → 실행 → 리뷰 → 완료 · 현재 ' + esc(statusLabel(g.status)) + '</div>' +
         '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
@@ -147,7 +147,7 @@ function parseJsonSafe(text) {
 }
 function goalDetailHtml(d) {
   const activeHtml = (d.active_runs && d.active_runs.length)
-    ? '<div class="agent-row">' + d.active_runs.map(r => (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[r.role] || r.role) + ' ' + esc(livenessLabel(r)) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
+    ? '<div class="agent-row">' + d.active_runs.map(r => (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[r.role] || r.role) + ' ' + esc(livenessLabel(r)) + ' · ' + esc((r.provider ? r.provider + '/' : '') + (r.model || '-')) + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
     : '';
   const g = d.goal;
   const latestPlan = d.plans[0];
@@ -618,6 +618,13 @@ const SETTING_LABELS = {
   rule_report_no_pr: { label: '보고서 PR 금지', unit: '', desc: '보고서·계획서 목표는 PR 없이 보고서로 끝냅니다.', toggle: true },
   rule_max_fix_rounds: { label: '리뷰 수정 상한', unit: '회', desc: '리뷰 지적을 자동으로 고치는 최대 횟수입니다.' },
   rule_agent_add_steps: { label: '에이전트 단계 추가', unit: '', desc: '필요하면 검증·보안 단계를 에이전트가 판단해 추가합니다.', toggle: true },
+  provider_planner: { label: '계획 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_implement: { label: '구현 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_fix: { label: '수정 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_review: { label: '리뷰 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_verify: { label: '검증 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  provider_master: { label: '마스터 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
+  model_strengths: { label: '모델 강점', unit: '', desc: '모델별 강점을 한 줄에 하나씩 적으세요. 마스터가 작업에 맞는 모델을 고를 때 참고합니다.', textarea: true },
   rule_gate_mode: { label: '게이트 모드', unit: '', desc: '승인 게이트 동작 방식입니다.', options: [['enforce', '강제'], ['observe', '관찰'], ['off', '끔']] },
 };
 function settingsHtml(settings, rules, repos, operators) {
