@@ -1,5 +1,5 @@
 const roleLabel = { planner: '마스터(계획)', implement: '구현', fix: '수정', review: '리뷰', verify: '검증' };
-const REQUEST_KIND_LABELS = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: 'merge 준비', account_mismatch: '계정' };
+const REQUEST_KIND_LABELS = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: '병합 준비', account_mismatch: '계정' };
 const REQUEST_STATUS_LABELS = { open: '열림', answered: '답변됨', cancelled: '취소' };
 function promptHtml(text) {
   const full = String(text ?? '');
@@ -61,8 +61,8 @@ function overviewHtml(o) {
     '<div class="card"><div class="num">' + esc(activeRuns.length) + '</div><div><a href="#/kanban">수행 중 에이전트</a></div>' +
     '<div class="muted">동시 실행 상한 ' + esc(o.account.max_concurrency) + ' · 공장 2 ' + (o.account.factory2_enabled ? '켜짐' : '꺼짐') + '</div></div>' +
     '<div class="card"><div class="num">' + esc(a.total) + '</div><div><a href="#/inbox">처리할 일</a></div>' +
-    '<div class="muted"><a href="#/inbox?kind=plan_approval">계획 승인 ' + esc(a.plan_approval) + '</a> · <a href="#/inbox?kind=question">질문 ' + esc(a.question) + '</a> · <a href="#/inbox?kind=block">막힘 ' + esc(a.block) + '</a> · <a href="#/inbox?kind=merge_ready">merge 준비 ' + esc(a.merge_ready) + '</a> · 댓글 대기 ' + esc(o.pending_comments || 0) + '</div></div>' +
-    '<div class="card"><div class="num">' + fmtMoney(o.today_cost_usd || 0) + '</div><div><a href="#/usage">오늘 비용</a></div>' +
+    '<div class="muted"><a href="#/inbox?kind=plan_approval">계획 승인 ' + esc(a.plan_approval) + '</a> · <a href="#/inbox?kind=question">질문 ' + esc(a.question) + '</a> · <a href="#/inbox?kind=block">막힘 ' + esc(a.block) + '</a> · <a href="#/inbox?kind=merge_ready">병합 준비 ' + esc(a.merge_ready) + '</a> · 댓글 대기 ' + esc(o.pending_comments || 0) + '</div></div>' +
+    '<div class="card"><div class="num">' + fmtMoney(o.today_cost_usd || 0) + '</div><div><a href="#/usage">오늘 비용</a></div><div class="muted">현지 날짜 기준</div>' +
     '<div class="muted">오늘 run ' + esc(o.today_runs || 0) + '개</div></div>' +
     '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div><a href="#/inbox">가장 오래 기다린 요청</a></div></div></div>' +
     '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section>' +
@@ -95,13 +95,13 @@ function goalsHtml(goals, query) {
     '<option value="clone">+ 기존 레포 가져오기</option>';
   const emptyRow = goals.length ? '' : '<tr><td colspan="9" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
   return '<section><details><summary><h1 style="display:inline">+ 새 목표 등록</h1></summary>' +
-    '<label>제목 <input id="g-title" aria-label="목표 제목" placeholder="제목" size="40"></label> ' +
+    '<label>제목 * <input id="g-title" aria-label="목표 제목" placeholder="예: 로그인 오류 수정" size="40"></label> ' +
     '<label>레포 <select id="g-repo" aria-label="레포">' + repos + '</select></label> ' +
     '<span id="g-repo-new" hidden><label>레포 이름 <input id="g-repo-name" aria-label="새 레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
     '<label>공개 범위 <select id="g-repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label></span> ' +
     '<label>우선순위 <input id="g-priority" aria-label="우선순위" type="number" value="0" style="width:70px"></label> ' +
-    '<label>예산($) <input id="g-budget" aria-label="예산 달러" type="number" step="0.01" placeholder="예산($)"></label> ' +
-    '<br><label>본문 <textarea id="g-body" aria-label="목표 본문" rows="3" cols="80" placeholder="본문"></textarea></label><br>' +
+    '<label>예산($) <input id="g-budget" aria-label="예산 달러" type="number" step="0.01" placeholder="비우면 제한 없음"></label> ' +
+    '<br><label>본문 * <textarea id="g-body" aria-label="목표 본문" rows="3" cols="80" placeholder="무엇을, 왜, 어디까지 할지 적으세요. 보고서만 원하면 PR 만들지 말라고 적으세요."></textarea></label><br>' +
     '<button class="primary" id="g-create">등록</button> <span id="g-msg" class="muted" aria-live="polite"></span> ' +
     '<button id="g-example">예시 채우기</button>' +
     (loggedIn ? '' : '<p class="muted">등록하려면 먼저 로그인하세요.</p>') + '</details></section>' +
@@ -499,7 +499,7 @@ function kanbanHtml(data) {
     const cards = c.goals.map(g =>
       '<div class="kanban-card"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><br>' +
       '<span class="muted">' + esc(statusLabel(g.status)) + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · ' + fmtMoney(g.cost_usd) + '</span>' +
-      (g.status === 'ready_to_merge' ? ' <span class="merge-badge">merge 준비</span>' : '') + '</div>').join('');
+      (g.status === 'ready_to_merge' ? ' <span class="merge-badge">병합 준비</span>' : '') + '</div>').join('');
     return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + c.goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + '</div>';
   }).join('');
   return '<section><h1>칸반</h1><div class="kanban">' + cols + '</div></section>';
@@ -731,7 +731,7 @@ async function render() {
         const pr = await prPromise;
         const prEl = document.getElementById('pr-card');
         if (prEl) {
-          prEl.innerHTML = (pr.merge_ready ? '<span class="merge-badge">merge 준비</span> ' : '') +
+          prEl.innerHTML = (pr.merge_ready ? '<span class="merge-badge">병합 준비</span> ' : '') +
             (pr.pr ? '<a href="' + esc(pr.pr.ref) + '" target="_blank" rel="noreferrer">' + esc(pr.pr.ref) + '</a> ' : '<span class="muted">PR 없음</span>') +
             (pr.branch ? '<span class="muted">브랜치 ' + esc(pr.branch.ref) + '</span> ' : '') +
             (pr.commit ? '<span class="muted">커밋 ' + esc(pr.commit.ref) + '</span> ' : '') +
