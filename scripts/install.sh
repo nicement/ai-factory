@@ -246,6 +246,20 @@ else
   fi
 fi
 
+step 'Optional provider CLIs'
+if command -v codex >/dev/null 2>&1; then
+  skip_msg "Codex CLI is already installed: $(codex --version 2>/dev/null || true)"
+else
+  say 'Codex CLI is optional. To enable the Codex provider, run: npm install -g @openai/codex'
+  MANUAL_STEPS+=('Optional: install Codex CLI (npm install -g @openai/codex) and run: codex login')
+fi
+if command -v gemini >/dev/null 2>&1; then
+  skip_msg "Gemini CLI is already installed: $(gemini --version 2>/dev/null || true)"
+else
+  say 'Gemini CLI is optional. To enable the Gemini provider, run: npm install -g @google/gemini-cli'
+  MANUAL_STEPS+=('Optional: install Gemini CLI (npm install -g @google/gemini-cli) and run: gemini')
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -f "$SCRIPT_DIR/package.json" ] && [ -f "$SCRIPT_DIR/app/daemon/main.ts" ]; then
   REPO_DIR="$SCRIPT_DIR"
