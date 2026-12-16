@@ -170,3 +170,24 @@ function defaultDirtyCheck(dir: string): boolean {
     return true;
   }
 }
+
+export function deleteSafeCleanupCandidates(
+  db: DatabaseSync,
+  workRoot: string,
+): { deleted: string[]; skipped: string[] } {
+  const candidates = scanCleanupCandidates(db, workRoot);
+  const deleted: string[] = [];
+  const skipped: string[] = [];
+  for (const candidate of candidates) {
+    if (!candidate.safe || candidate.goal_status !== 'done') {
+      skipped.push(candidate.path);
+      continue;
+    }
+    fs.rmSync(candidate.path, { recursive: true, force: false });
+    if (candidate.task_id !== null) {
+      db.prepare(`UPDATE tasks SET worktree_path = NULL WHERE id = ?`).run(candidate.task_id);
+    }
+    deleted.push(candidate.path);
+  }
+  return { deleted, skipped };
+}

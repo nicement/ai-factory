@@ -21,7 +21,7 @@ import {
 import type { ApiResult } from './helpers.ts';
 import { ok, fail, asRecord, reqString, optNumber, optInt, humanEvent } from './helpers.ts';
 import { createGoal } from './goals.ts';
-import { scanCleanupCandidates } from '../daemon/cleanup.ts';
+import { scanCleanupCandidates, deleteSafeCleanupCandidates } from '../daemon/cleanup.ts';
 
 export function getOps(
   db: DatabaseSync,
@@ -327,4 +327,11 @@ export function purgeTranscriptsRoute(
     message: `transcripts before ${before} purged: ${result.purged} runs`,
   });
   return ok({ control_id: controlId, ...result });
+}
+
+export function opsCleanup(db: DatabaseSync): ApiResult {
+  const workRoot =
+    process.env['FACTORY_WORK_ROOT'] ?? path.join(process.cwd(), 'data', 'worktrees');
+  const result = deleteSafeCleanupCandidates(db, workRoot);
+  return ok({ deleted: result.deleted.length, skipped: result.skipped.length });
 }
