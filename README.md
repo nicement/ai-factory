@@ -322,6 +322,13 @@ All five: https://www.agensi.io/creators/nicement
 
 This is a personal project with no contribution process set up. The development rules above apply to any change.
 
+## Acknowledgements
+
+State separation, first-answer-wins gates, and worktree safety ideas were
+informed by [Orca](https://github.com/stablyai/orca) (MIT License,
+Copyright (c) Stably AI). No Orca code is copied; the implementation here
+is original.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
