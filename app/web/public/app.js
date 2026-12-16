@@ -1202,6 +1202,14 @@ async function render() {
     } else if (parts[0] === 'ops') {
       const data = await api('/api/ops');
       app.innerHTML = opsHtml(data);
+      const cleanupBtn = document.getElementById('ops-cleanup');
+      if (cleanupBtn) cleanupBtn.onclick = async () => {
+        try {
+          const r = await api('/api/ops/cleanup', { method: 'POST', body: JSON.stringify({}) });
+          document.getElementById('cleanup-msg').textContent = '삭제 완료: ' + r.deleted + '건, 보류 ' + r.skipped + '건';
+          render();
+        } catch (e) { document.getElementById('cleanup-msg').textContent = e.message; }
+      };
       document.getElementById('ops-archive').onclick = async () => {
         try {
           const r = await api('/api/ops/archive', { method: 'POST', body: JSON.stringify({}) });
