@@ -12,6 +12,8 @@ import {
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
 import { detectLimitSignal, canStartRun, canAutoResume, probeDelayMs, MAX_AUTO_RESUME_PROBES } from './limits.ts';
 import { resolveModel } from './models.ts';
+import { getSetting } from '../shared/settings.ts';
+import { createCodexQueryFactory } from './providers/codex.ts';
 import { storeRunMessage, markRunHot, mergeToolResultFile } from './run_messages.ts';
 import { redact } from './redact.ts';
 import { archiveEligibleRuns, transcriptQuota } from './archive.ts';
@@ -195,7 +197,9 @@ export async function runSession(
   const guard = buildSdkToolGuard(input.cwd ?? deps.workRoot);
   let handle: ReturnType<SdkQueryFactory['query']>;
   try {
-    handle = deps.sdk.query({
+    const provider = getSetting(db, 'provider_' + input.role) ?? 'claude';
+    const factory = provider === 'codex' ? createCodexQueryFactory() : deps.sdk;
+    handle = factory.query({
       prompt: input.prompt,
       sessionId: input.sessionId,
       model,
@@ -204,10 +208,10 @@ export async function runSession(
       canUseTool: guard.canUseTool,
     });
     const info = await handle.accountInfo();
-    const account = checkRunAccount(info, {
+    const account = provider === 'claude' ? checkRunAccount(info, {
       email: deps.expectedAccount.email,
       orgName: deps.expectedAccount.orgName,
-    });
+    }) : { ok: true, reason: 'provider' };
     if (!account.ok) {
       const cost = computeRunCost(null, null);
       finishRun(db, runId, {
