@@ -22,6 +22,7 @@ It is a personal system built for the owner's own use, not a product for other p
 - [Status and roadmap](#status-and-roadmap)
 - [Documentation](#documentation)
 - [Development](#development)
+- [Agent workflow skills](#agent-workflow-skills)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -300,6 +301,21 @@ npm run typecheck  # tsc --noEmit — type checking only, no build
 - Do not leave comments in code files. The detailed execution guide is [agent.md](agent.md), and per-topic details live in [docs/agent/](docs/agent/).
 - Do not put any statement that AI wrote it in commit messages or PR bodies.
 - Do not push directly to `main` or a deployment branch.
+
+## Agent workflow skills
+
+The approval, decision-memory, report-only, and verification rules behind
+this project are also packaged as standalone skills for other agent setups:
+
+- [Approval Gate](https://www.agensi.io/skills/approval-gate) — nothing runs without owner approval
+- [Never Ask Twice](https://www.agensi.io/skills/never-ask-twice) — record decisions once, stop re-asking
+- [Report, Don't Fix](https://www.agensi.io/skills/report-don-t-fix) — investigations end in a report, not a PR
+- [Prove It's Done](https://www.agensi.io/skills/prove-it-s-done) — completion claims need evidence
+- [Redact Secrets](https://www.agensi.io/skills/redact-secrets) — free; keep secrets out of agent output
+
+The four paid skills are also available together as the
+[AI Agent Safety Pack](https://www.agensi.io/bundles/ai-agent-safety-pack).
+All five: https://www.agensi.io/creators/nicement
 
 ## Contributing
 
