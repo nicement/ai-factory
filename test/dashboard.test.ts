@@ -219,7 +219,7 @@ test('대시보드 메인 페이지가 200을 주고 CSRF 쿠키를 심는다', 
     const text = await res.text();
     assert.match(text, /AI factory/);
     assert.match(text, /개입함/);
-    assert.ok(text.indexOf('id="fab-back"') < text.indexOf('<script src="/app.js">'));
+    assert.ok(!text.includes('fab-nav'));
     const cookies = res.headers.getSetCookie().join('; ');
     assert.match(cookies, /factory_csrf=/);
   } finally {
