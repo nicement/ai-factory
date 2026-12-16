@@ -54,7 +54,7 @@ export function canAutoResume(probeCount: number): boolean {
 
 export function probeDelayMs(resetsAtIso: string | null, nowMs: number = Date.now()): number {
   const defaultDelayMs = 30 * 60 * 1000;
-  if (!resetsAtIso) return defaultDelayMs;
+  if (!resetsAtIso) return 0;
   const target = Date.parse(resetsAtIso);
   if (!Number.isFinite(target)) return defaultDelayMs;
   return Math.max(0, target - nowMs);

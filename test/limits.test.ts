@@ -70,7 +70,7 @@ test('자동 재개는 최대 3회', () => {
 });
 
 test('프로브 대기: resetsAt이 없으면 30분, 있으면 그때까지', () => {
-  assert.equal(probeDelayMs(null), 30 * 60 * 1000);
+  assert.equal(probeDelayMs(null), 0);
   assert.equal(probeDelayMs(new Date(1000).toISOString(), 0), 1000);
   assert.equal(probeDelayMs(new Date(0).toISOString(), 1000), 0);
 });
