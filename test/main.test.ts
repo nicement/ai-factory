@@ -88,8 +88,9 @@ test('스키마 버전이 맞으면 ok, 다르면 시작 거부 판정', () => {
     assert.deepEqual(checkSchemaVersion(db), { ok: false, version: 9 });
     applyMigration(db, 10, MIGRATION10);
     applyMigration(db, 11, fs.readFileSync(new URL('../app/shared/schema/migrations/011_init.sql', import.meta.url), 'utf-8'));
-    assert.deepEqual(checkSchemaVersion(db), { ok: true, version: 11 });
-    assert.deepEqual(checkSchemaVersion(db, 1), { ok: false, version: 11 });
+    applyMigration(db, 12, fs.readFileSync(new URL('../app/shared/schema/migrations/012_init.sql', import.meta.url), 'utf-8'));
+    assert.deepEqual(checkSchemaVersion(db), { ok: true, version: 12 });
+    assert.deepEqual(checkSchemaVersion(db, 1), { ok: false, version: 12 });
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -125,7 +125,7 @@ async function makeServer(): Promise<TestServer> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-m5-test-'));
   const dbPath = path.join(dir, 'test.db');
   const db = openDatabase(dbPath);
-  applyPendingMigrations(db, 11);
+  applyPendingMigrations(db, 12);
   seedBase(db);
   const transcriptsDir = path.join(dir, 'transcripts');
   const attachmentsDir = path.join(dir, 'attachments');
