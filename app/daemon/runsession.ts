@@ -14,6 +14,7 @@ import { detectLimitSignal, canStartRun, canAutoResume, probeDelayMs, MAX_AUTO_R
 import { resolveModel } from './models.ts';
 import { getSetting } from '../shared/settings.ts';
 import { createCodexQueryFactory } from './providers/codex.ts';
+import { createGeminiQueryFactory } from './providers/gemini.ts';
 import { storeRunMessage, markRunHot, mergeToolResultFile } from './run_messages.ts';
 import { redact } from './redact.ts';
 import { archiveEligibleRuns, transcriptQuota } from './archive.ts';
@@ -183,6 +184,7 @@ export async function runSession(
   }
   const knownSecrets = deps.knownSecrets ?? [];
   const model = resolveModel(input.role, input.trigger, db);
+  const provider = getSetting(db, 'provider_' + input.role) ?? 'claude';
   const runId = insertRun(db, {
     goalId: input.goalId,
     taskId: input.taskId,
@@ -191,14 +193,14 @@ export async function runSession(
     trigger: input.trigger,
     sessionId: input.sessionId ?? null,
     model,
+    provider,
     sdkVersion: CURRENT_SDK_VERSION,
     prompt: redact(input.prompt, knownSecrets).text,
   });
   const guard = buildSdkToolGuard(input.cwd ?? deps.workRoot);
   let handle: ReturnType<SdkQueryFactory['query']>;
   try {
-    const provider = getSetting(db, 'provider_' + input.role) ?? 'claude';
-    const factory = provider === 'codex' ? createCodexQueryFactory() : deps.sdk;
+    const factory = provider === 'codex' ? createCodexQueryFactory() : provider === 'gemini' ? createGeminiQueryFactory() : deps.sdk;
     handle = factory.query({
       prompt: input.prompt,
       sessionId: input.sessionId,

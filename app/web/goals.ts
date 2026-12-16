@@ -181,7 +181,7 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     .get(goalId) as { cost_usd: number; runs: number };
   const activeRuns = db
     .prepare(
-      `SELECT id, role, model, factory_id, started_at, (SELECT MAX(m.ts) FROM run_messages m WHERE m.run_id = runs.id) AS last_at FROM runs WHERE goal_id = ? AND ended_at IS NULL ORDER BY id`,
+      `SELECT id, role, model, provider, factory_id, started_at, (SELECT MAX(m.ts) FROM run_messages m WHERE m.run_id = runs.id) AS last_at FROM runs WHERE goal_id = ? AND ended_at IS NULL ORDER BY id`,
     )
     .all(goalId);
   const pendingControls = db
