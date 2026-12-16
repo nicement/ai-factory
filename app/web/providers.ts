@@ -4,15 +4,16 @@ export interface ProviderStatus {
   id: string;
   label: string;
   installed: boolean;
+  logged_in: boolean | null;
   version: string | null;
   install_command: string;
   login_command: string;
 }
 
 const PROVIDERS = [
-  { id: 'claude', label: 'Claude', bin: 'claude', install: 'curl -fsSL https://claude.ai/install.sh | bash', login: 'claude' },
-  { id: 'codex', label: 'Codex', bin: 'codex', install: 'npm install -g @openai/codex', login: 'codex login' },
-  { id: 'gemini', label: 'Gemini', bin: 'gemini', install: 'npm install -g @google/gemini-cli', login: 'gemini' },
+  { id: 'claude', label: 'Claude', bin: 'claude', install: 'curl -fsSL https://claude.ai/install.sh | bash', login: 'claude', authArgs: ['auth', 'status'] },
+  { id: 'codex', label: 'Codex', bin: 'codex', install: 'npm install -g @openai/codex', login: 'codex login', authArgs: ['login', 'status'] },
+  { id: 'gemini', label: 'Gemini', bin: 'gemini', install: 'npm install -g @google/gemini-cli', login: 'gemini', authArgs: null },
 ];
 
 let cache: { at: number; value: ProviderStatus[] } = { at: 0, value: [] };
@@ -26,10 +27,20 @@ export function providerStatuses(): ProviderStatus[] {
     } catch {
       version = null;
     }
+    let loggedIn: boolean | null = null;
+    if (version !== null && p.authArgs) {
+      try {
+        const out = execFileSync(p.bin, p.authArgs, { encoding: 'utf-8', timeout: 5000 });
+        loggedIn = !/not logged|logged out|no account/i.test(out);
+      } catch {
+        loggedIn = false;
+      }
+    }
     return {
       id: p.id,
       label: p.label,
       installed: version !== null,
+      logged_in: loggedIn,
       version,
       install_command: p.install,
       login_command: p.login,

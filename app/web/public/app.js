@@ -671,9 +671,9 @@ function settingsHtml(settings, rules, repos, operators) {
     '<textarea data-setting-key="global_rules" aria-label="글로벌 규칙" rows="8" cols="80" style="width:100%">' + esc(settings.settings.global_rules || '') + '</textarea>' +
     '<p><button class="primary" data-setting-save="global_rules">규칙 저장</button> <span class="muted">저장하면 다음 계획부터 적용됩니다.</span></p>';
   const providerRows = (settings.providers || []).map((p) =>
-    '<tr><td><strong>' + esc(p.label) + '</strong></td><td>' + (p.installed ? '설치됨 · ' + esc(p.version || '') : '설치 안 됨') + '</td>' +
-    '<td>' + (p.installed
-      ? '<span class="muted">로그인 확인: 터미널에서 <code>' + esc(p.login_command) + '</code></span>'
+    '<tr><td><strong>' + esc(p.label) + '</strong></td><td>' + (p.installed ? '설치됨 · ' + esc(p.version || '') + (p.logged_in === true ? ' · 로그인됨' : p.logged_in === false ? ' · 로그인 안 됨' : ' · 로그인 확인 불가') : '설치 안 됨') + '</td>' +
+    '<td>' + (p.installed && p.logged_in === true
+      ? '<span class="muted">사용 가능</span>'
       : '<button data-provider-login="' + esc(p.id) + '">로그인</button> <span class="muted" data-provider-msg="' + esc(p.id) + '"></span>') + '</td></tr>').join('');
   const providerSection = '<h2>AI 제공자</h2><p class="muted">연결된 제공자 중에서 마스터가 작업 목적에 맞게 판단해 사용합니다. 아래 지침으로 기준을 정할 수 있습니다.</p>' +
     '<table><tr><th>제공자</th><th>상태</th><th></th></tr>' + providerRows + '</table>' +
@@ -1121,7 +1121,7 @@ async function render() {
           const provider = (settings.providers || []).find((p) => p.id === id);
           const msg = app.querySelector('[data-provider-msg="' + id + '"]');
           if (provider && msg) {
-            msg.innerHTML = '먼저 터미널에서 설치하세요: <code>' + esc(provider.install_command) + '</code> 그다음 로그인: <code>' + esc(provider.login_command) + '</code> 완료 후 새로고침하면 상태가 바뀝니다.';
+            msg.innerHTML = (provider.installed ? '' : '먼저 터미널에서 설치하세요: <code>' + esc(provider.install_command) + '</code> ') + '터미널에서 로그인하세요: <code>' + esc(provider.login_command) + '</code> 완료 후 새로고침하면 상태가 바뀝니다.';
           }
         };
       });
