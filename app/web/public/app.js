@@ -33,7 +33,7 @@ function overviewHtml(o) {
     ? activeRuns.map(r =>
          '<div class="agent-row">' + (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + '<b>' + esc(roleLabel[r.role] || r.role) + '</b> ' + esc(livenessLabel(r)) + ' ' +
         '<a href="#/goals/' + r.goal_id + '">' + esc(r.goal_title || ('목표 ' + r.goal_id)) + '</a> ' +
-        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과</span>' +
+        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc((r.provider ? r.provider + '/' : '') + (r.model || '-')) + ' · ' + elapsedText(r.started_at) + ' 경과</span>' +
         (r.last_tool ? '<div class="muted">지금: ' + esc(r.last_tool) + (r.last_preview ? ' — ' + esc(shortText(r.last_preview, 100)) : '') + '</div>' : '<div class="muted">아직 도구 호출이 없습니다.</div>') +
         '</div>').join('')
     : '<p class="muted">지금 수행 중인 에이전트가 없습니다.</p>';
@@ -73,7 +73,7 @@ function overviewHtml(o) {
       const pct = g.tasks_total ? Math.round((g.tasks_done / g.tasks_total) * 100) : 0;
       return '<a class="fleet-card" data-goal-select="' + g.id + '" href="#/goals/' + g.id + '">' +
         '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
-        (run ? '<div class="agent-row">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[run.role] || run.role) + ' ' + esc(livenessLabel(run)) + ' · ' + esc(run.model || '-') + '</div>' : '') +
+        (run ? '<div class="agent-row">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[run.role] || run.role) + ' ' + esc(livenessLabel(run)) + ' · ' + esc((run.provider ? run.provider + '/' : '') + (run.model || '-')) + '</div>' : '') +
         '<span class="bar-track"><span class="bar-fill status-bg-' + esc(g.status) + '" style="width:' + pct + '%"></span></span>' +
         '<div class="muted">단계: 계획 → 승인 → 실행 → 리뷰 → 완료 · 현재 ' + esc(statusLabel(g.status)) + '</div>' +
         '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
@@ -147,7 +147,7 @@ function parseJsonSafe(text) {
 }
 function goalDetailHtml(d) {
   const activeHtml = (d.active_runs && d.active_runs.length)
-    ? '<div class="agent-row">' + d.active_runs.map(r => (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[r.role] || r.role) + ' ' + esc(livenessLabel(r)) + ' · ' + esc(r.model || '-') + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
+    ? '<div class="agent-row">' + d.active_runs.map(r => (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[r.role] || r.role) + ' ' + esc(livenessLabel(r)) + ' · ' + esc((r.provider ? r.provider + '/' : '') + (r.model || '-')) + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
     : '';
   const g = d.goal;
   const latestPlan = d.plans[0];
