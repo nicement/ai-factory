@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db.ts';
 import { validateSettingValue, SETTING_REGISTRY } from '../shared/settings.ts';
+import { providerStatuses } from './providers.ts';
 import { matchStoredProfile, MODEL_PROFILE_DEFAULTS } from '../daemon/models.ts';
 import { ensureModuleBoundary } from '../daemon/git.ts';
 import { newOperatorToken, setOperatorToken, OPERATOR_TOKEN_VALID_DAYS } from './auth.ts';
@@ -384,7 +385,7 @@ export function getSettings(db: DatabaseSync): ApiResult {
     settings[row.key] = row.value;
     storedKeys.push(row.key);
   }
-  return ok({ settings, stored_keys: storedKeys, model_profile: matchStoredProfile(db), model_presets: MODEL_PROFILE_DEFAULTS });
+  return ok({ settings, stored_keys: storedKeys, model_profile: matchStoredProfile(db), model_presets: MODEL_PROFILE_DEFAULTS, providers: providerStatuses() });
 }
 
 export function patchSettings(

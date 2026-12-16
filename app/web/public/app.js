@@ -637,7 +637,7 @@ function settingsHtml(settings, rules, repos, operators) {
     '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(opRoleLabels[o.role] || o.role) + '</td><td>' + (o.disabled_at ? shortTs(o.disabled_at) : '<span class="muted">-</span>') + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
   const storedKeys = new Set(settings.stored_keys || []);
   const modelKeys = new Set(MODEL_ROLES.map((r) => r.key));
-  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k) && k !== 'global_rules').map(([k, v]) => {
+  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k) && k !== 'global_rules' && k !== 'model_strengths' && !k.startsWith('provider_')).map(([k, v]) => {
     const meta = SETTING_LABELS[k] || { label: k, unit: '', desc: '' };
     const secondsHint = k === 'daemon_poll_ms' && Number.isFinite(Number(v))
       ? ' <span class="muted">약 ' + esc(Math.round(Number(v) / 100) / 10) + '초</span>' : '';
@@ -670,7 +670,17 @@ function settingsHtml(settings, rules, repos, operators) {
   const globalRulesSection = '<h2>글로벌 규칙</h2><p class="muted">모든 목표에 적용됩니다. 한 줄에 하나씩 적으세요. 계획과 리뷰 판단에 들어갑니다.</p>' +
     '<textarea data-setting-key="global_rules" aria-label="글로벌 규칙" rows="8" cols="80" style="width:100%">' + esc(settings.settings.global_rules || '') + '</textarea>' +
     '<p><button class="primary" data-setting-save="global_rules">규칙 저장</button> <span class="muted">저장하면 다음 계획부터 적용됩니다.</span></p>';
-  return '<section><h1>설정</h1>' + globalRulesSection + modelSection +
+  const providerRows = (settings.providers || []).map((p) =>
+    '<tr><td><strong>' + esc(p.label) + '</strong></td><td>' + (p.installed ? '설치됨 · ' + esc(p.version || '') : '설치 안 됨') + '</td>' +
+    '<td>' + (p.installed
+      ? '<span class="muted">로그인 확인: 터미널에서 <code>' + esc(p.login_command) + '</code></span>'
+      : '<button data-provider-login="' + esc(p.id) + '">로그인</button> <span class="muted" data-provider-msg="' + esc(p.id) + '"></span>') + '</td></tr>').join('');
+  const providerSection = '<h2>AI 제공자</h2><p class="muted">연결된 제공자 중에서 마스터가 작업 목적에 맞게 판단해 사용합니다. 아래 지침으로 기준을 정할 수 있습니다.</p>' +
+    '<table><tr><th>제공자</th><th>상태</th><th></th></tr>' + providerRows + '</table>' +
+    '<p class="muted">제공자 사용 지침 (한 줄에 하나씩)</p>' +
+    '<textarea data-setting-key="model_strengths" aria-label="제공자 사용 지침" rows="5" cols="80" style="width:100%" placeholder="예: 큰 코드베이스 리뷰는 Gemini, 빠른 수정은 Codex">' + esc(settings.settings.model_strengths || '') + '</textarea>' +
+    '<p><button class="primary" data-setting-save="model_strengths">지침 저장</button></p>';
+  return '<section><h1>설정</h1>' + providerSection + globalRulesSection + modelSection +
     '<h2>기타 설정</h2><table><tr><th>설정</th><th>값</th><th></th><th></th></tr>' + (settingRows || '<tr><td colspan="4" class="muted">설정이 없습니다.</td></tr>') + '</table>' +
     '<h2>규칙 (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + (ruleRows || '<tr><td colspan="4" class="muted">규칙이 없습니다. 규칙 화면에서 만들 수 있습니다.</td></tr>') + '</table>' +
     '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + (repoRows || '<tr><td colspan="5" class="muted">레포가 없습니다. 아래에서 만들거나 가져오세요.</td></tr>') + '</table>' +
@@ -1105,6 +1115,16 @@ async function render() {
       };
       document.getElementById('repo-create').onclick = () => addRepo('create');
       document.getElementById('repo-clone').onclick = () => addRepo('clone');
+      app.querySelectorAll('[data-provider-login]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute('data-provider-login');
+          const provider = (settings.providers || []).find((p) => p.id === id);
+          const msg = app.querySelector('[data-provider-msg="' + id + '"]');
+          if (provider && msg) {
+            msg.innerHTML = '먼저 터미널에서 설치하세요: <code>' + esc(provider.install_command) + '</code> 그다음 로그인: <code>' + esc(provider.login_command) + '</code> 완료 후 새로고침하면 상태가 바뀝니다.';
+          }
+        };
+      });
       app.querySelectorAll('[data-setting-save]').forEach(btn => {
         btn.onclick = async () => {
           const key = btn.getAttribute('data-setting-save');
