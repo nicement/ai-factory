@@ -313,6 +313,7 @@ export interface NewRunInput {
   trigger: RunTrigger;
   sessionId?: string | null;
   model?: string;
+  provider?: string;
   sdkVersion?: string;
   cliVersion?: string;
   prompt?: string;
@@ -331,8 +332,8 @@ export function insertRun(db: DatabaseSync, input: NewRunInput): number {
     : undefined;
   const row = db
     .prepare(
-      `INSERT INTO runs (session_id, goal_id, task_id, role, factory_id, trigger, model, sdk_version, cli_version, prompt, retry_of_run_id, attempt_no)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO runs (session_id, goal_id, task_id, role, factory_id, trigger, model, provider, sdk_version, cli_version, prompt, retry_of_run_id, attempt_no)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.sessionId ?? null,
@@ -342,6 +343,7 @@ export function insertRun(db: DatabaseSync, input: NewRunInput): number {
       input.factoryId,
       input.trigger,
       input.model ?? null,
+      input.provider ?? 'claude',
       input.sdkVersion ?? null,
       input.cliVersion ?? null,
       input.prompt ?? null,

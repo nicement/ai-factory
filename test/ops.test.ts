@@ -25,7 +25,7 @@ test('백업: VACUUM INTO로 날짜 파일을 만들고 14일이 지난 파일�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-backup-test-'));
   try {
     const db = openDatabase(path.join(dir, 'test.db'));
-    applyPendingMigrations(db, 10);
+    applyPendingMigrations(db, 11);
     const backupsDir = path.join(dir, 'backups');
     const made = backupDatabase(db, backupsDir, new Date('2026-12-10T03:00:00Z'));
     assert.equal(made.ok, true);
@@ -36,7 +36,7 @@ test('백업: VACUUM INTO로 날짜 파일을 만들고 14일이 지난 파일�
       const version = restored
         .prepare(`SELECT MAX(version) AS v FROM schema_migrations`)
         .get() as { v: number };
-      assert.equal(version.v, 10);
+      assert.equal(version.v, 11);
     } finally {
       restored.close();
     }
@@ -86,7 +86,7 @@ test('backup dir and DB file are created with 0700/0600 permissions', () => {
     const dbPath = path.join(dir, 'test.db');
     const db = openDatabase(dbPath);
     try {
-      applyPendingMigrations(db, 10);
+      applyPendingMigrations(db, 11);
       assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
       const backupsDir = path.join(dir, 'backups');
       backupDatabase(db, backupsDir, new Date('2026-12-10T03:00:00Z'));
@@ -107,7 +107,7 @@ test('path escape: a DB transcript_path outside the dir is neither read nor dele
   fs.writeFileSync(outside, 'do not touch');
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 10);
+    applyPendingMigrations(db, 11);
     db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
     db.prepare(`INSERT INTO claude_accounts (id, account_key, display_name) VALUES (1, 'k', 'hk')`).run();
     db.prepare(`INSERT INTO factories (id, label, expected_account_id) VALUES ('f1', 'f1', 1)`).run();
