@@ -28,6 +28,7 @@ export const SETTING_REGISTRY: readonly SettingDefinition[] = [
   { key: 'rule_max_fix_rounds', type: 'number', default: '2', min: 0, max: 10 },
   { key: 'rule_agent_add_steps', type: 'boolean', default: '1' },
   { key: 'rule_gate_mode', type: 'string', default: 'enforce', allowed: ['off', 'observe', 'enforce'] },
+  { key: 'rule_auto_approve_low_risk', type: 'boolean', default: '1' },
   { key: 'global_rules', type: 'string', default: '보고서·계획서 작성 목표는 PR을 만들지 않는다. 결과는 대시보드 보고서로 끝낸다.\n사람에게 묻기 전에 결정 기록을 확인한다. 같은 질문을 반복하지 않는다.\n개입 카드 첫 줄은 비전문가도 이해할 수 있는 한 문장 요약으로 쓴다. 기술 상세는 뒤에 둔다.' },
 ];
 
