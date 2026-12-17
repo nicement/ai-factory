@@ -500,25 +500,39 @@ function kanbanHtml(data, opts) {
   const repos = [...new Set(data.columns.flatMap(c => c.goals.map(g => g.repo_name)).filter(Boolean))].sort();
   const matches = g => (o.showArchived || !g.archived) && (!o.repo || g.repo_name === o.repo) &&
     (!q || ('#' + g.id + ' ' + g.title + ' ' + g.repo_name + ' ' + statusLabel(g.status)).toLowerCase().includes(q));
-  const cols = data.columns.map(c => {
-    const goals = c.goals.filter(matches);
+  const visible = data.columns.map(c => ({ col: c, goals: c.goals.filter(matches) }));
+  const total = visible.reduce((n, v) => n + v.goals.length, 0);
+  const active = visible.filter(v => v.col.key !== 'closed').reduce((n, v) => n + v.goals.length, 0);
+  const approval = (visible.find(v => v.col.key === 'approval') || { goals: [] }).goals.length;
+  const cols = visible.map(({ col: c, goals }) => {
     const isDone = c.key === 'closed';
     const limit = isDone && !o.showDone ? 5 : 20;
     const shown = goals.slice(0, limit);
-    const cards = shown.map(g =>
-      '<div class="kanban-card"><a href="#/goals/' + g.id + '">#' + esc(g.id) + ' ' + esc(g.title) + '</a><br>' +
-      '<span class="muted">' + esc(statusLabel(g.status)) + (g.archived ? ' · 보관됨' : '') + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · ' + fmtMoney(g.cost_usd) + '</span>' +
-      (g.status === 'ready_to_merge' ? ' <span class="merge-badge">병합 준비</span>' : '') +
-      (g.archived ? ' <button class="unarchive-goal" data-goal="' + g.id + '">복원</button>' :
-        (['done','cancelled','failed'].includes(g.status) ? ' <button class="archive-goal" data-goal="' + g.id + '">보관</button>' : '')) + '</div>').join('');
-    return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + (goals.length > shown.length ? '<p class="muted">최근 ' + shown.length + '개만 표시 · 전체 ' + goals.length + '개</p>' : '') + '</div>';
+    const cards = shown.map(g => {
+      const action = g.archived ? '<button class="unarchive-goal" data-goal="' + g.id + '">복원</button>' :
+        (['done','cancelled','failed'].includes(g.status) ? '<button class="archive-goal" data-goal="' + g.id + '">보관</button>' : '');
+      const foot = (g.status === 'ready_to_merge' || action) ?
+        '<div class="kanban-foot">' + (g.status === 'ready_to_merge' ? '<span class="merge-badge">병합 준비</span>' : '') + action + '</div>' : '';
+      return '<div class="kanban-card">' +
+        '<div class="kanban-card-top"><span class="kanban-id">#' + esc(g.id) + '</span>' +
+        '<span class="kanban-chip status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + (g.archived ? ' · 보관됨' : '') + '</span></div>' +
+        '<a class="kanban-title" href="#/goals/' + g.id + '">' + esc(g.title) + '</a>' +
+        '<span class="kanban-repo">' + esc(g.repo_name) + '</span>' +
+        '<div class="kanban-meta"><span>' + esc(g.factory_id || '-') + '</span><span>우선순위 ' + esc(g.priority) + '</span><span>' + fmtMoney(g.cost_usd) + '</span></div>' +
+        foot + '</div>';
+    }).join('');
+    return '<div class="kanban-col" data-col="' + esc(c.key) + '"><h3><span class="dot"></span>' + esc(c.label) +
+      '<span class="count">' + goals.length + '</span></h3>' +
+      (cards || '<p class="kanban-empty">없음</p>') +
+      (goals.length > shown.length ? '<p class="kanban-more">최근 ' + shown.length + '개만 표시 · 전체 ' + goals.length + '개</p>' : '') + '</div>';
   }).join('');
   const repoOptions = '<option value="">모든 레포</option>' + repos.map(r => '<option value="' + esc(r) + '"' + (o.repo === r ? ' selected' : '') + '>' + esc(r) + '</option>').join('');
-  return '<section><h1>칸반</h1><p>' +
-    '<label>검색 <input id="kanban-q" aria-label="목표 검색" placeholder="제목·번호·레포" value="' + esc(o.q || '') + '"></label> ' +
-    '<label>레포 <select id="kanban-repo" aria-label="레포 필터">' + repoOptions + '</select></label> ' +
-    '<label><input type="checkbox" aria-label="종료된 목표 전체 보기" id="kanban-show-done"' + (o.showDone ? ' checked' : '') + '> 종료된 목표 전체 보기</label> ' +
-    '<label><input type="checkbox" aria-label="보관된 목표 보기" id="kanban-show-archived"' + (o.showArchived ? ' checked' : '') + '> 보관된 목표 보기 (' + esc(data.archived_count || 0) + ')</label></p>' +
+  return '<section><h1>칸반</h1><div class="kanban-filters">' +
+    '<label>검색 <input id="kanban-q" aria-label="목표 검색" placeholder="제목·번호·레포" value="' + esc(o.q || '') + '"></label>' +
+    '<label>레포 <select id="kanban-repo" aria-label="레포 필터">' + repoOptions + '</select></label>' +
+    '<label><input type="checkbox" aria-label="종료된 목표 전체 보기" id="kanban-show-done"' + (o.showDone ? ' checked' : '') + '> 종료 전체</label>' +
+    '<label><input type="checkbox" aria-label="보관된 목표 보기" id="kanban-show-archived"' + (o.showArchived ? ' checked' : '') + '> 보관됨 (' + esc(data.archived_count || 0) + ')</label>' +
+    '<span class="kanban-summary">전체 <b>' + total + '</b> · 진행 중 <b>' + active + '</b> · 승인 대기 <b>' + approval + '</b></span></div>' +
     '<div class="kanban">' + cols + '</div></section>';
 }
 function usageHtml(u) {
