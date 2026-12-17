@@ -36,7 +36,7 @@ export function createAntigravityQueryFactory(): SdkQueryFactory {
     query(request: QueryRequest): QueryHandle {
       const args = ['-p', request.prompt, '--output-format', 'stream-json', '--sandbox'];
       if (request.sessionId) args.push('--conversation', request.sessionId);
-      const child = spawn('agy', args, { cwd: request.cwd ?? process.cwd() });
+      const child = spawn('agy', args, { cwd: request.cwd ?? process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] });
       return {
         accountInfo: async () => ({ email: '', orgName: 'antigravity' }),
         async *[Symbol.asyncIterator](): AsyncIterator<unknown> {

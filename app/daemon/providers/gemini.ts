@@ -32,7 +32,7 @@ export function createGeminiQueryFactory(): SdkQueryFactory {
       const args = ['--output-format', 'stream-json', '--approval-mode', 'auto_edit'];
       if (request.model && !['opus', 'sonnet', 'haiku'].includes(request.model)) args.push('--model', request.model);
       args.push('-p', request.prompt);
-      const child = spawn('gemini', args, { cwd: request.cwd ?? process.cwd() });
+      const child = spawn('gemini', args, { cwd: request.cwd ?? process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] });
       return {
         accountInfo: async () => ({ email: '', orgName: 'gemini' }),
         async *[Symbol.asyncIterator](): AsyncIterator<unknown> {
