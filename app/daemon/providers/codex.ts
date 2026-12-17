@@ -36,6 +36,10 @@ export function createCodexQueryFactory(): SdkQueryFactory {
       return {
         accountInfo: async () => ({ email: '', orgName: 'codex' }),
         async *[Symbol.asyncIterator](): AsyncIterator<unknown> {
+          child.stderr.on('data', (chunk: Buffer) => {
+            const text = String(chunk).trim();
+            if (text) process.stderr.write(text + '\n');
+          });
           let buffer = '';
           for await (const chunk of child.stdout) {
             buffer += String(chunk);
