@@ -6,8 +6,11 @@ export function updateAvailable(): number {
   if (Date.now() - updateCache.at < 300000) return updateCache.behind;
   let behind = 0;
   try {
-    execFileSync('git', ['fetch', '--quiet', 'origin', 'main'], { timeout: 15000 });
-    behind = Number(execFileSync('git', ['rev-list', '--count', 'HEAD..origin/main'], { encoding: 'utf-8', timeout: 5000 }).trim()) || 0;
+    execFileSync('git', ['fetch', '--quiet', '--tags', 'origin'], { timeout: 15000 });
+    const latest = execFileSync('git', ['tag', '--list', 'v*', '--sort=-v:refname'], { encoding: 'utf-8', timeout: 5000 }).trim().split('\n')[0];
+    if (latest) {
+      behind = Number(execFileSync('git', ['rev-list', '--count', `HEAD..${latest}`], { encoding: 'utf-8', timeout: 5000 }).trim()) || 0;
+    }
   } catch {
     behind = 0;
   }
