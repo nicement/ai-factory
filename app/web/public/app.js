@@ -494,18 +494,32 @@ function accountsHtml(accounts) {
     '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.email) + '</td><td>' + esc(a.org_name) + '</td><td>' + esc(a.subscription_type) + '</td><td>' + esc(a.limit_status) + '</td><td>' + expiryCell(a.login_expires_at, a.login_expires_in_days) + '</td><td>' + esc(a.runs) + '</td><td>' + fmtMoney(a.cost_usd) + '</td></tr>').join('');
   return '<section><h1>계정</h1><table><tr><th>이름</th><th>이메일</th><th>조직</th><th>구독</th><th>한도</th><th>로그인 만료</th><th>run</th><th>비용</th></tr>' + rows + '</table></section>';
 }
-function kanbanHtml(data, showDone) {
+function kanbanHtml(data, opts) {
+  const o = opts || {};
+  const q = (o.q || '').trim().toLowerCase();
+  const repos = [...new Set(data.columns.flatMap(c => c.goals.map(g => g.repo_name)).filter(Boolean))].sort();
+  const matches = g => (o.showArchived || !g.archived) && (!o.repo || g.repo_name === o.repo) &&
+    (!q || ('#' + g.id + ' ' + g.title + ' ' + g.repo_name + ' ' + statusLabel(g.status)).toLowerCase().includes(q));
   const cols = data.columns.map(c => {
-    const isDone = c.label === '종료' || c.key === 'done';
-    const limit = isDone && !showDone ? 5 : 20;
-    const shown = c.goals.slice(0, limit);
+    const goals = c.goals.filter(matches);
+    const isDone = c.key === 'closed';
+    const limit = isDone && !o.showDone ? 5 : 20;
+    const shown = goals.slice(0, limit);
     const cards = shown.map(g =>
       '<div class="kanban-card"><a href="#/goals/' + g.id + '">#' + esc(g.id) + ' ' + esc(g.title) + '</a><br>' +
-      '<span class="muted">' + esc(statusLabel(g.status)) + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · ' + fmtMoney(g.cost_usd) + '</span>' +
-      (g.status === 'ready_to_merge' ? ' <span class="merge-badge">병합 준비</span>' : '') + (['done','cancelled','failed'].includes(g.status) ? ' <button class="archive-goal" data-goal="' + g.id + '">보관</button>' : '') + '</div>').join('');
-    return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + c.goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + (c.goals.length > shown.length ? '<p class="muted">최근 20개만 표시 · 전체 ' + c.goals.length + '개</p>' : '') + '</div>';
+      '<span class="muted">' + esc(statusLabel(g.status)) + (g.archived ? ' · 보관됨' : '') + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · ' + fmtMoney(g.cost_usd) + '</span>' +
+      (g.status === 'ready_to_merge' ? ' <span class="merge-badge">병합 준비</span>' : '') +
+      (g.archived ? ' <button class="unarchive-goal" data-goal="' + g.id + '">복원</button>' :
+        (['done','cancelled','failed'].includes(g.status) ? ' <button class="archive-goal" data-goal="' + g.id + '">보관</button>' : '')) + '</div>').join('');
+    return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + (goals.length > shown.length ? '<p class="muted">최근 ' + shown.length + '개만 표시 · 전체 ' + goals.length + '개</p>' : '') + '</div>';
   }).join('');
-  return '<section><h1>칸반</h1><p><label><input type="checkbox" aria-label="종료된 목표 전체 보기" id="kanban-show-done"' + (showDone ? ' checked' : '') + '> 종료된 목표 전체 보기</label></p><div class="kanban">' + cols + '</div></section>';
+  const repoOptions = '<option value="">모든 레포</option>' + repos.map(r => '<option value="' + esc(r) + '"' + (o.repo === r ? ' selected' : '') + '>' + esc(r) + '</option>').join('');
+  return '<section><h1>칸반</h1><p>' +
+    '<label>검색 <input id="kanban-q" aria-label="목표 검색" placeholder="제목·번호·레포" value="' + esc(o.q || '') + '"></label> ' +
+    '<label>레포 <select id="kanban-repo" aria-label="레포 필터">' + repoOptions + '</select></label> ' +
+    '<label><input type="checkbox" aria-label="종료된 목표 전체 보기" id="kanban-show-done"' + (o.showDone ? ' checked' : '') + '> 종료된 목표 전체 보기</label> ' +
+    '<label><input type="checkbox" aria-label="보관된 목표 보기" id="kanban-show-archived"' + (o.showArchived ? ' checked' : '') + '> 보관된 목표 보기 (' + esc(data.archived_count || 0) + ')</label></p>' +
+    '<div class="kanban">' + cols + '</div></section>';
 }
 function usageHtml(u) {
   const dailyRows = u.daily.map(d =>
@@ -1180,11 +1194,25 @@ async function render() {
       });
     } else if (parts[0] === 'kanban') {
       const data = await api('/api/kanban');
-      const showDone = location.hash.includes('done=1');
-      app.innerHTML = kanbanHtml(data, showDone);
-      document.querySelectorAll('.archive-goal').forEach(btn => { btn.onclick = async () => { await api('/api/goals/' + btn.dataset.goal, { method: 'PATCH', body: JSON.stringify({ archived: true }) }); render(); }; });
-      const toggle = document.getElementById('kanban-show-done');
-      if (toggle) toggle.onchange = () => { location.hash = toggle.checked ? '#/kanban?done=1' : '#/kanban'; };
+      const params = new URLSearchParams(location.hash.split('?')[1] || '');
+      const opts = { q: params.get('q') || '', repo: params.get('repo') || '', showDone: params.get('done') === '1', showArchived: params.get('archived') === '1' };
+      app.innerHTML = kanbanHtml(data, opts);
+      const applyFilter = () => {
+        const next = new URLSearchParams();
+        const q = document.getElementById('kanban-q').value.trim();
+        const repo = document.getElementById('kanban-repo').value;
+        if (q) next.set('q', q);
+        if (repo) next.set('repo', repo);
+        if (document.getElementById('kanban-show-done').checked) next.set('done', '1');
+        if (document.getElementById('kanban-show-archived').checked) next.set('archived', '1');
+        const hash = '#/kanban' + (next.toString() ? '?' + next.toString() : '');
+        if (location.hash === hash) render(); else location.hash = hash;
+      };
+      document.querySelectorAll('.archive-goal, .unarchive-goal').forEach(btn => { btn.onclick = async () => { btn.disabled = true; await api('/api/goals/' + btn.dataset.goal, { method: 'PATCH', body: JSON.stringify({ archived: btn.classList.contains('archive-goal') }) }); render(); }; });
+      for (const id of ['kanban-q', 'kanban-repo', 'kanban-show-done', 'kanban-show-archived']) {
+        const el = document.getElementById(id);
+        if (el) el.onchange = applyFilter;
+      }
     } else if (parts[0] === 'usage') {
       const data = await api('/api/usage');
       app.innerHTML = usageHtml(data);
