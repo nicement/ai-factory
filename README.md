@@ -309,15 +309,18 @@ npm run typecheck  # tsc --noEmit — type checking only, no build
 The approval, decision-memory, report-only, and verification rules behind
 this project are also packaged as standalone skills for other agent setups:
 
-- [Approval Gate](https://www.agensi.io/skills/approval-gate) — nothing runs without owner approval
-- [Never Ask Twice](https://www.agensi.io/skills/never-ask-twice) — record decisions once, stop re-asking
-- [Report, Don't Fix](https://www.agensi.io/skills/report-don-t-fix) — investigations end in a report, not a PR
-- [Prove It's Done](https://www.agensi.io/skills/prove-it-s-done) — completion claims need evidence
-- [Redact Secrets](https://www.agensi.io/skills/redact-secrets) — free; keep secrets out of agent output
+- [Approval Gate](https://www.agensi.io/skills/approval-gate-stop-ai-agents-before-destructive-commands) — nothing runs without owner approval
+- [Never Ask Twice](https://www.agensi.io/skills/never-ask-twice-decision-cache-for-ai-agents) — record decisions once, stop re-asking
+- [Report, Don't Fix](https://www.agensi.io/skills/report-don-t-fix-read-only-investigation-report) — investigations end in a report, not a PR
+- [Prove It's Done](https://www.agensi.io/skills/prove-it-s-done-verify-ai-agent-work-before-you-merge) — completion claims need evidence
+- [Redact Secrets](https://www.agensi.io/skills/redact-secrets-mask-api-keys-tokens-before-sharing-logs) — free; keep secrets out of agent output
+- [Docker Compose Doctor](https://www.agensi.io/skills/docker-compose-doctor) — free; diagnose why a Compose stack won't start
+- [PR Risk Reviewer](https://www.agensi.io/skills/pr-risk-reviewer-database-api-auth-safety) — database, API, and auth risks in a pull request
+- [MCP Server Audit](https://www.agensi.io/skills/mcp-server-audit-for-claude-code-codex) — audit MCP server permissions and secrets for Claude Code & Codex
 
-The four paid skills are also available together as the
+The four paid workflow skills are also available together as the
 [AI Agent Safety Pack](https://www.agensi.io/bundles/ai-agent-safety-pack).
-All five: https://www.agensi.io/creators/nicement
+All skills: https://www.agensi.io/creators/nicement
 
 ## Contributing
 
