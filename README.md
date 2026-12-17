@@ -37,6 +37,7 @@ It is a personal system built for the owner's own use, not a product for other p
 - **History-based judgment**: decisions, messages, and comments stored in SQLite are injected into plan, task, and review prompts, so agents discuss and resolve blocks among themselves.
 - **Rule settings**: master auto-resolution, report no-PR, fix-round cap, agent-added steps, and gate mode are owner settings, not code changes. Global rules are edited as plain text, one per line, and injected into plan and review prompts.
 - **Minimal intervention**: low-risk plans (one task, one file) auto-approve, routine failures self-recover, and usage-limit waits probe and resume automatically.
+- **Multiple providers**: Claude, Codex, Gemini, and Antigravity CLIs can be connected from settings, which shows install and login state for each. The master session picks a provider per task from the owner's guidance text, and each run records the provider that executed it. The daemon commits changes a sandboxed worker could not commit itself.
 - **Safety internals**: state-transition CAS, first-answer-wins gates, worktree removal without force, idempotent worktree creation, dependency cycle checks, stale/unverifiable agent states, lazy diff loading, and cleanup candidate scanning.
 - Goal registration, plan drafting and approval, implementation, review, and retrospectives.
 - Work branch pushes and PR creation; merging stays with the owner on GitHub.
