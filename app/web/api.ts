@@ -1,21 +1,35 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { execFileSync } from 'node:child_process';
 
-let updateCache: { behind: number; at: number } = { behind: 0, at: 0 };
-export function updateAvailable(): number {
-  if (Date.now() - updateCache.at < 300000) return updateCache.behind;
-  let behind = 0;
+export interface UpdateInfo {
+  behind: number;
+  latest_tag: string | null;
+  current_tag: string | null;
+}
+let updateCache: { info: UpdateInfo; at: number } = {
+  info: { behind: 0, latest_tag: null, current_tag: null },
+  at: 0,
+};
+export function updateInfo(): UpdateInfo {
+  if (Date.now() - updateCache.at < 60000) return updateCache.info;
+  const info: UpdateInfo = { behind: 0, latest_tag: null, current_tag: null };
   try {
     execFileSync('git', ['fetch', '--quiet', '--tags', 'origin'], { timeout: 15000 });
     const latest = execFileSync('git', ['tag', '--list', 'v*', '--sort=-v:refname'], { encoding: 'utf-8', timeout: 5000 }).trim().split('\n')[0];
+    info.latest_tag = latest || null;
+    try {
+      info.current_tag = execFileSync('git', ['describe', '--tags', '--abbrev=0'], { encoding: 'utf-8', timeout: 5000 }).trim() || null;
+    } catch {
+      info.current_tag = null;
+    }
     if (latest) {
-      behind = Number(execFileSync('git', ['rev-list', '--count', `HEAD..${latest}`], { encoding: 'utf-8', timeout: 5000 }).trim()) || 0;
+      info.behind = Number(execFileSync('git', ['rev-list', '--count', `HEAD..${latest}`], { encoding: 'utf-8', timeout: 5000 }).trim()) || 0;
     }
   } catch {
-    behind = 0;
+    info.behind = 0;
   }
-  updateCache = { behind, at: Date.now() };
-  return behind;
+  updateCache = { info, at: Date.now() };
+  return info;
 }
 let githubAccountCache: { login: string | null; at: number } = { login: null, at: 0 };
 export function githubAccount(): string | null {
@@ -177,7 +191,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
   }
   return ok({
     github_account: githubAccount(),
-    update_available: updateAvailable(),
+    update_info: updateInfo(),
     fleet,
     active_runs: withRunLiveness(activeRuns as Array<Record<string, unknown>>),
     today_cost_usd: todayCost.c,

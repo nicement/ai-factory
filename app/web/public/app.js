@@ -66,7 +66,7 @@ function overviewHtml(o) {
     '<div class="muted">오늘 run ' + esc(o.today_runs || 0) + '개</div></div>' +
     '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div><a href="#/inbox">가장 오래 기다린 요청</a></div></div></div>' +
     '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section>' +
-    (o.update_available ? '<section><p class="gate-closed">새 버전 ' + esc(o.update_available) + '개 커밋이 있습니다. <button id="update-btn" class="primary">업데이트</button> <span id="update-msg" class="muted"></span></p></section>' : '') +
+    (o.update_info && o.update_info.behind ? '<section><p class="gate-closed">새 버전 ' + esc(o.update_info.latest_tag || '') + '이 있습니다.' + (o.update_info.current_tag ? ' 현재 ' + esc(o.update_info.current_tag) + ' ·' : '') + ' ' + esc(o.update_info.behind) + '개 커밋 뒤입니다. <button id="update-btn" class="primary">업데이트</button> <span id="update-msg" class="muted"></span></p></section>' : (o.update_info && o.update_info.current_tag ? '<section><p class="muted">현재 버전 ' + esc(o.update_info.current_tag) + (o.update_info.latest_tag && o.update_info.latest_tag !== o.update_info.current_tag ? ' · 최신 릴리즈 ' + esc(o.update_info.latest_tag) : ' · 최신입니다') + '</p></section>' : '')) +
     '</div><div><section><h2>함대</h2>' + (o.github_account ? '<p class="muted">GitHub 계정: ' + esc(o.github_account) + ' (레포와 PR은 이 계정으로 만들어집니다)</p>' : '') + '<div class="fleet">' +
     ((o.fleet || []).map(g => {
       const run = activeRuns.find(r => r.goal_id === g.id);
