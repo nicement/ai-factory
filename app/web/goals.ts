@@ -219,6 +219,9 @@ export function patchGoal(
   const title = reqString(record, 'title');
   const goalBody = reqString(record, 'body');
   const factoryId = reqString(record, 'factory_id');
+  if (record['archived'] !== undefined) {
+    db.prepare(`UPDATE goals SET archived = ? WHERE id = ?`).run(record['archived'] ? 1 : 0, goalId);
+  }
   if (priority !== null) {
     db.prepare(`UPDATE goals SET priority = ? WHERE id = ?`).run(priority, goalId);
   }

@@ -76,7 +76,7 @@ test('저장된 프로파일 일치는 저장된 값이 없으면 balanced, 하�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-models-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 12);
+    applyPendingMigrations(db, 13);
     assert.equal(matchStoredProfile(db), 'balanced');
     assert.deepEqual(effectiveModels(db), profileModels('balanced'));
     db.prepare(`INSERT INTO settings (key, value) VALUES ('model_planner', 'opus')`).run();
@@ -103,7 +103,7 @@ test('설정 덮어쓰기가 기본 정책과 회고보다 먼저 적용된다',
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-models-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 12);
+    applyPendingMigrations(db, 13);
     db.prepare(`INSERT INTO settings (key, value) VALUES ('model_fix', 'opus')`).run();
     assert.equal(resolveModel('fix', 'start', db), 'opus');
     db.prepare(`INSERT INTO settings (key, value) VALUES ('model_planner', 'opus')`).run();
@@ -118,7 +118,7 @@ test('저장된 설정값이 잘못되면 기본값으로 돌아가고 던지지
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-models-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 12);
+    applyPendingMigrations(db, 13);
     db.prepare(`INSERT INTO settings (key, value) VALUES ('model_fix', 'gpt-5')`).run();
     assert.equal(resolveModel('fix', 'start', db), 'haiku');
     db.prepare(`INSERT INTO settings (key, value) VALUES ('model_verify', '')`).run();
@@ -179,7 +179,7 @@ test('runSession은 역할별 모델을 SDK에 넘기고 runs.model에 기록한
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-models-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 12);
+    applyPendingMigrations(db, 13);
     seedDb(db);
     const seen: QueryRequest[] = [];
     const deps = {
@@ -225,7 +225,7 @@ test('계정 확인에 실패해도 결정된 모델은 runs.model에 남는다'
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-models-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 12);
+    applyPendingMigrations(db, 13);
     seedDb(db);
     const sdk: SdkQueryFactory = {
       query(): QueryHandle {
@@ -266,7 +266,7 @@ test('사용량 API는 모델별로 비용을 나눠 보여주고 오래된 run�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-models-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 12);
+    applyPendingMigrations(db, 13);
     seedDb(db);
     const insert = db.prepare(
       `INSERT INTO runs (goal_id, role, factory_id, claude_account_id, trigger, model, cost_usd, input_tokens, output_tokens, started_at)
