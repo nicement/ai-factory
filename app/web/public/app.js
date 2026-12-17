@@ -502,7 +502,7 @@ function kanbanHtml(data, showDone) {
     const cards = shown.map(g =>
       '<div class="kanban-card"><a href="#/goals/' + g.id + '">#' + esc(g.id) + ' ' + esc(g.title) + '</a><br>' +
       '<span class="muted">' + esc(statusLabel(g.status)) + ' · ' + esc(g.factory_id || '-') + ' · ' + esc(g.repo_name) + ' · 우선순위 ' + esc(g.priority) + ' · ' + fmtMoney(g.cost_usd) + '</span>' +
-      (g.status === 'ready_to_merge' ? ' <span class="merge-badge">병합 준비</span>' : '') + '</div>').join('');
+      (g.status === 'ready_to_merge' ? ' <span class="merge-badge">병합 준비</span>' : '') + (['done','cancelled','failed'].includes(g.status) ? ' <button class="archive-goal" data-goal="' + g.id + '">보관</button>' : '') + '</div>').join('');
     return '<div class="kanban-col"><h3>' + esc(c.label) + ' (' + c.goals.length + ')</h3>' + (cards || '<p class="muted">없음</p>') + (c.goals.length > shown.length ? '<p class="muted">최근 20개만 표시 · 전체 ' + c.goals.length + '개</p>' : '') + '</div>';
   }).join('');
   return '<section><h1>칸반</h1><p><label><input type="checkbox" aria-label="종료된 목표 전체 보기" id="kanban-show-done"' + (showDone ? ' checked' : '') + '> 종료된 목표 전체 보기</label></p><div class="kanban">' + cols + '</div></section>';
@@ -1182,6 +1182,7 @@ async function render() {
       const data = await api('/api/kanban');
       const showDone = location.hash.includes('done=1');
       app.innerHTML = kanbanHtml(data, showDone);
+      document.querySelectorAll('.archive-goal').forEach(btn => { btn.onclick = async () => { await api('/api/goals/' + btn.dataset.goal, { method: 'PATCH', body: JSON.stringify({ archived: true }) }); render(); }; });
       const toggle = document.getElementById('kanban-show-done');
       if (toggle) toggle.onchange = () => { location.hash = toggle.checked ? '#/kanban?done=1' : '#/kanban'; };
     } else if (parts[0] === 'usage') {

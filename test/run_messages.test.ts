@@ -19,7 +19,7 @@ const MIGRATION = fs.readFileSync(
 function setup(): { db: ReturnType<typeof openDatabase>; dir: string; runId: number } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-msg-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 12);
+  applyPendingMigrations(db, 13);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name) VALUES (1, 'k', 'hk')`,
