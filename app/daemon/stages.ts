@@ -1098,6 +1098,23 @@ export async function runTaskStage(
         uncommitted = '';
         ahead = -1;
       }
+      if (uncommitted) {
+        try {
+          executeGit(['git', '-C', worktreeAbs, 'add', '-A']);
+          executeGit(['git', '-C', worktreeAbs, 'commit', '-m', task.title]);
+          uncommitted = '';
+          ahead = Number(
+            gitOutput([
+              'git',
+              '-C',
+              worktreeAbs,
+              'rev-list',
+              '--count',
+              `origin/${repo.default_branch}..HEAD`,
+            ]).trim(),
+          );
+        } catch {}
+      }
       if (uncommitted || ahead === 0) {
         const reason = uncommitted
           ? '구현 세션이 커밋하지 않은 변경을 남겼습니다. 개입함에서 다시 시작하면 같은 worktree에서 커밋부터 마무리합니다.'

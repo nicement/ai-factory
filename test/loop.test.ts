@@ -581,7 +581,7 @@ test('리뷰 changes면 수정 태스크가 같은 worktree에서 돌고 브랜�
   }
 });
 
-test('구현 세션이 커밋하지 않으면 PR을 만들지 않고 사람 대기가 된다', async () => {
+test('구현 세션이 커밋하지 않으면 데몬이 대신 커밋한다', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-loop-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
@@ -604,12 +604,7 @@ test('구현 세션이 커밋하지 않으면 PR을 만들지 않고 사람 대�
     const ghCalls: string[][] = [];
     const deps = makeDeps(repoRoot, workRoot, sdk, () => true, ghCalls);
     await runLoop(db, deps);
-    assert.equal(goalStatus(db), 'waiting_human');
-    assert.equal(ghCalls.length, 0);
-    const request = db
-      .prepare(`SELECT prompt FROM human_requests WHERE goal_id = 1 AND status = 'open' ORDER BY id DESC LIMIT 1`)
-      .get() as { prompt: string } | undefined;
-    assert.match(request?.prompt ?? '', /커밋하지 않은 변경/);
+    assert.notEqual(goalStatus(db), 'waiting_human');
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
