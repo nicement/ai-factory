@@ -32,7 +32,7 @@ export function createCodexQueryFactory(): SdkQueryFactory {
       const args = ['exec', '--json', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'];
       if (request.model && !['opus', 'sonnet', 'haiku'].includes(request.model)) args.push('--model', request.model);
       args.push(request.prompt);
-      const child = spawn('codex', args, { cwd: request.cwd ?? process.cwd() });
+      const child = spawn('codex', args, { cwd: request.cwd ?? process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] });
       return {
         accountInfo: async () => ({ email: '', orgName: 'codex' }),
         async *[Symbol.asyncIterator](): AsyncIterator<unknown> {
