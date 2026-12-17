@@ -68,7 +68,13 @@ h2 { font-size: 15px; margin: 0 0 8px; letter-spacing: -0.01em; }
 a { color: var(--link); }
 table { border-collapse: collapse; width: 100%; }
 th { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
-th, td { border-bottom: 1px solid var(--border-soft); padding: 6px 8px; text-align: left; font-size: 14px; vertical-align: top; }
+th, td { border-bottom: 1px solid var(--border-soft); padding: 8px; text-align: left; font-size: 14px; vertical-align: top; }
+th { position: sticky; top: 42px; z-index: 5; background: var(--surface); }
+details { margin: 8px 0; }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.ops-actions { margin: 12px 0 4px; }
+.ops-danger { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 input, select, textarea, button { font-size: 14px; padding: 6px 10px; margin: 2px 4px 2px 0; font-family: inherit; }
 input, select, textarea { background: var(--surface-muted); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
 button { cursor: pointer; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
