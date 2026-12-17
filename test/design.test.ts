@@ -107,7 +107,7 @@ test('업데이트 스크립트가 풀·백업·검증·재시작을 포함한�
   const updateSh = fs.readFileSync(new URL('../scripts/update.sh', import.meta.url), 'utf-8');
   const refreshSh = fs.readFileSync(new URL('../scripts/refresh.sh', import.meta.url), 'utf-8');
   assert.ok(updateSh.includes('refresh.sh'));
-  assert.ok(refreshSh.includes('git pull --ff-only'));
+  assert.ok(refreshSh.includes('git merge --ff-only'));
   assert.ok(refreshSh.includes('backups/factory-'));
   assert.ok(refreshSh.includes('git reset --hard'));
   assert.ok(refreshSh.includes('blue-green'));
