@@ -113,8 +113,10 @@ if [ "$NO_PULL" -eq 0 ]; then
   fi
 
   step 'Fetch'
-  git fetch origin
-  INCOMING="$(git log --oneline "HEAD..origin/$BRANCH" || true)"
+  git fetch --tags origin
+  LATEST_TAG="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+  TARGET="${LATEST_TAG:-origin/$BRANCH}"
+  INCOMING="$(git log --oneline "HEAD..$TARGET" || true)"
   if [ -z "$INCOMING" ]; then
     ok_msg "Already up to date at $(git rev-parse --short HEAD). Restarting services only."
     NO_PULL=1
@@ -127,7 +129,7 @@ if [ "$NO_PULL" -eq 0 ]; then
     fi
 
     step 'Pull'
-    git pull --ff-only origin "$BRANCH"
+    git merge --ff-only "$TARGET"
     NEW_HEAD="$(git rev-parse HEAD)"
     ok_msg "Updated $(git rev-parse --short "$OLD_HEAD") -> $(git rev-parse --short "$NEW_HEAD")"
 
