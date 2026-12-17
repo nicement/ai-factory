@@ -522,27 +522,38 @@ function kanbanHtml(data, opts) {
     '<div class="kanban">' + cols + '</div></section>';
 }
 function usageHtml(u) {
+  const totals = u.daily.reduce((a, d) => ({
+    runs: a.runs + Number(d.runs || 0),
+    cost: a.cost + Number(d.cost_usd || 0),
+    tokens: a.tokens + Number(d.input_tokens || 0) + Number(d.output_tokens || 0),
+  }), { runs: 0, cost: 0, tokens: 0 });
+  const todayCost = u.budgets.reduce((a, b) => a + Number(b.today_cost_usd || 0), 0);
   const dailyRows = u.daily.map(d =>
-    '<tr><td>' + esc(d.day) + '</td><td>' + esc(d.runs) + '</td><td>' + fmtMoney(d.cost_usd) + '</td><td>' + esc(d.input_tokens) + '</td><td>' + esc(d.output_tokens) + '</td></tr>').join('');
+    '<tr><td>' + esc(d.day) + '</td><td class="num">' + fmtNum(d.runs) + '</td><td class="num">' + fmtMoney(d.cost_usd) + '</td><td class="num">' + fmtNum(d.input_tokens) + '</td><td class="num">' + fmtNum(d.output_tokens) + '</td></tr>').join('');
   const factoryRows = u.by_factory.map(d =>
-    '<tr><td>' + esc(d.factory_id) + '</td><td>' + esc(d.runs) + '</td><td>' + fmtMoney(d.cost_usd) + '</td></tr>').join('');
+    '<tr><td>' + esc(d.factory_id) + '</td><td class="num">' + fmtNum(d.runs) + '</td><td class="num">' + fmtMoney(d.cost_usd) + '</td></tr>').join('');
   const roleRows = u.by_role.map(d =>
-    '<tr><td>' + esc(d.role) + '</td><td>' + esc(d.runs) + '</td><td>' + fmtMoney(d.cost_usd) + '</td></tr>').join('');
+    '<tr><td>' + esc(d.role) + '</td><td class="num">' + fmtNum(d.runs) + '</td><td class="num">' + fmtMoney(d.cost_usd) + '</td></tr>').join('');
   const modelRows = (u.by_model || []).map(d =>
-    '<tr><td>' + esc(d.model) + '</td><td>' + esc(d.runs) + '</td><td>' + fmtMoney(d.cost_usd) + '</td><td>' + esc(d.input_tokens) + '</td><td>' + esc(d.output_tokens) + '</td></tr>').join('');
+    '<tr><td>' + esc(d.model) + '</td><td class="num">' + fmtNum(d.runs) + '</td><td class="num">' + fmtMoney(d.cost_usd) + '</td><td class="num">' + fmtNum(d.input_tokens) + '</td><td class="num">' + fmtNum(d.output_tokens) + '</td></tr>').join('');
   const accountRows = u.accounts.map(a =>
-    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + esc(a.rate_limit_type) + '</td><td>' + esc(a.rate_limit_utilization) + '</td><td>' + esc(a.rate_limit_seen_at) + '</td></tr>').join('');
+    '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + esc(a.rate_limit_type) + '</td><td class="num">' + esc(a.rate_limit_utilization) + '</td><td>' + esc(a.rate_limit_seen_at) + '</td></tr>').join('');
   const limitRows = u.limit_events.map(e =>
     '<tr><td>' + esc(e.ts) + '</td><td>' + esc(e.kind) + '</td><td>' + esc(e.message) + '</td></tr>').join('');
   const budgetRows = u.budgets.map(b =>
-    '<tr><td>' + esc(b.id) + '</td><td>' + fmtMoney(b.today_cost_usd) + ' / ' + fmtMoney(b.daily_budget_usd) + '</td><td>' + esc(b.active_goals) + '</td></tr>').join('');
-  return '<section><h1>사용량·한도</h1><h2>일별 사용량</h2><table><tr><th>날짜</th><th>run</th><th>비용</th><th>입력 토큰</th><th>출력 토큰</th></tr>' + dailyRows + '</table>' +
-    '<h2>공장별</h2><table><tr><th>공장</th><th>run</th><th>비용</th></tr>' + factoryRows + '</table>' +
-    '<h2>역할별</h2><table><tr><th>역할</th><th>run</th><th>비용</th></tr>' + roleRows + '</table>' +
-    '<h2>모델별</h2><table><tr><th>모델</th><th>run</th><th>비용</th><th>입력 토큰</th><th>출력 토큰</th></tr>' + (modelRows || '<tr><td colspan="5" class="muted">없음</td></tr>') + '</table>' +
-    '<h2>계정 한도</h2><table><tr><th>계정</th><th>상태</th><th>제한 해제</th><th>한도 종류</th><th>사용률</th><th>감지 시각</th></tr>' + accountRows + '</table>' +
+    '<tr><td>' + esc(b.id) + '</td><td class="num">' + fmtMoney(b.today_cost_usd) + ' / ' + fmtMoney(b.daily_budget_usd) + '</td><td class="num">' + fmtNum(b.active_goals) + '</td></tr>').join('');
+  return '<section><h1>사용량·한도</h1><div class="cards">' +
+    '<div class="card"><div class="num">' + fmtMoney(todayCost) + '</div><div>오늘 비용</div><div class="muted">현지 날짜 기준</div></div>' +
+    '<div class="card"><div class="num">' + fmtMoney(totals.cost) + '</div><div>전체 비용</div></div>' +
+    '<div class="card"><div class="num">' + fmtNum(totals.runs) + '</div><div>전체 run</div></div>' +
+    '<div class="card"><div class="num">' + fmtNum(totals.tokens) + '</div><div>전체 토큰</div><div class="muted">입력+출력</div></div></div>' +
+    '<h2>일별 사용량</h2><table><tr><th>날짜</th><th class="num">run</th><th class="num">비용</th><th class="num">입력 토큰</th><th class="num">출력 토큰</th></tr>' + dailyRows + '</table>' +
+    '<h2>공장별</h2><table><tr><th>공장</th><th class="num">run</th><th class="num">비용</th></tr>' + factoryRows + '</table>' +
+    '<h2>역할별</h2><table><tr><th>역할</th><th class="num">run</th><th class="num">비용</th></tr>' + roleRows + '</table>' +
+    '<h2>모델별</h2><table><tr><th>모델</th><th class="num">run</th><th class="num">비용</th><th class="num">입력 토큰</th><th class="num">출력 토큰</th></tr>' + (modelRows || '<tr><td colspan="5" class="muted">없음</td></tr>') + '</table>' +
+    '<h2>계정 한도</h2><table><tr><th>계정</th><th>상태</th><th>제한 해제</th><th>한도 종류</th><th class="num">사용률</th><th>감지 시각</th></tr>' + accountRows + '</table>' +
     '<h2>한도 이력</h2><table><tr><th>시각</th><th>종류</th><th>내용</th></tr>' + (limitRows || '<tr><td colspan="3" class="muted">없음</td></tr>') + '</table>' +
-    '<h2>공장 예산</h2><table><tr><th>공장</th><th>오늘 비용 / 일일 예산</th><th>실행 중 목표</th></tr>' + budgetRows + '</table></section>';
+    '<h2>공장 예산</h2><table><tr><th>공장</th><th class="num">오늘 비용 / 일일 예산</th><th class="num">실행 중 목표</th></tr>' + budgetRows + '</table></section>';
 }
 function activityHtml(data) {
   const rows = data.events.map(e =>
@@ -555,28 +566,38 @@ function activityHtml(data) {
 function opsHtml(o) {
   const q = o.transcript_quota;
   const factoryRows = o.factories.map(f =>
-    '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.status) + '</td><td>' + esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>' + esc(f.heartbeat_at) + '</td></tr>').join('');
+    '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.status) + '</td><td class="num">' + esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>' + esc(f.heartbeat_at) + '</td></tr>').join('');
   const accountRows = o.accounts.map(a =>
     '<tr><td>' + esc(a.display_name) + '</td><td>' + esc(a.limit_status) + '</td><td>' + esc(a.limited_until) + '</td><td>' + expiryCell(a.login_expires_at) + '</td></tr>').join('');
-  const cleanupRows = (o.cleanup_candidates || []).map(c =>
-    '<tr><td>' + esc(c.kind === 'orphan_dir' ? '기록 없는 폴더' : '목표 ' + c.goal_id + ' 작업 ' + c.task_id) + '</td><td>' + esc(c.goal_status || '-') + '</td><td>' + esc(shortPath(c.path)) + '</td><td>' +
-    (c.safe ? '정리 가능' : '보류: ' + esc((c.blockers || []).join(', '))) + '</td></tr>').join('');
+  const candidates = o.cleanup_candidates || [];
+  const safeCandidates = candidates.filter(c => c.safe);
+  const heldCandidates = candidates.filter(c => !c.safe);
+  const cleanupRow = c =>
+    '<tr><td>' + esc(c.kind === 'orphan_dir' ? '기록 없는 폴더' : '목표 ' + c.goal_id + ' 작업 ' + c.task_id) + '</td><td>' + esc(c.goal_status ? statusLabel(c.goal_status) : '-') + '</td><td>' + esc(shortPath(c.path)) + '</td><td>' +
+    (c.safe ? '정리 가능' : '보류: ' + esc((c.blockers || []).join(', '))) + '</td></tr>';
+  const cleanupHead = '<table><tr><th>대상</th><th>목표 상태</th><th>경로</th><th>판정</th></tr>';
+  const safeRows = safeCandidates.map(cleanupRow).join('');
+  const heldRows = heldCandidates.map(cleanupRow).join('');
   const backupRows = o.backups.map(b =>
-    '<tr><td>' + esc(b.name) + '</td><td>' + esc(formatBytes(b.size_bytes)) + '</td><td>' + shortTs(b.mtime) + '</td></tr>').join('');
+    '<tr><td>' + esc(b.name) + '</td><td class="num">' + esc(formatBytes(b.size_bytes)) + '</td><td>' + shortTs(b.mtime) + '</td></tr>').join('');
   return '<section><h1>운영</h1><p class="muted"><a href="#/accounts">계정</a> · <a href="#/usage">사용량</a> · <a href="#/activity">활동</a> · <a href="#/templates">템플릿</a> · <a href="#/rules">규칙·지식</a> · <a href="#/kanban">칸반</a></p><div class="cards">' +
     '<div class="card"><div class="num">' + esc(o.node_version) + '</div><div>Node 버전</div></div>' +
     '<div class="card"><div class="num">' + esc(formatBytes(o.db_size_bytes)) + '</div><div>DB 크기</div></div>' +
     '<div class="card"><div class="num">' + (q ? Math.round(q.ratio * 100) + '%' : '-') + '</div><div>원문 용량 (' + (q ? esc(formatBytes(q.usedBytes)) + ' / ' + esc(formatBytes(q.quotaBytes)) : '-') + ') · ' + (q ? esc(q.level) : '-') + '</div></div>' +
     '<div class="card"><div class="num">' + esc(o.next_backup_name) + '</div><div>다음 백업 파일명 · ' + esc(o.backup_keep_days) + '일 보관</div></div></div>' +
-    '<h2>공장</h2><table><tr><th>id</th><th>상태</th><th>실행 중/상한</th><th>하트비트</th></tr>' + factoryRows + '</table>' +
-    '<h2>계정</h2><table><tr><th>이름</th><th>한도</th><th>제한 해제</th><th>로그인 만료</th></tr>' + accountRows + '</table>' +
-    '<h2>백업</h2><table><tr><th>파일</th><th>크기</th><th>수정</th></tr>' + (backupRows || '<tr><td colspan="3" class="muted">없음</td></tr>') + '</table>' +
-    '<h2>worktree 정리 후보 (읽기 전용)</h2><p class="muted">삭제는 아직 하지 않습니다. 보류 사유가 있는 후보는 손대지 마세요.</p><table><tr><th>대상</th><th>목표 상태</th><th>경로</th><th>판정</th></tr>' + (cleanupRows || '<tr><td colspan="4" class="muted">후보 없음</td></tr>') + '</table>' +
-    '<h2>운영 버튼</h2>' +
-    '<button id="ops-archive">보관 대상 원문 지금 보관</button> ' +
+    '<div class="ops-actions"><button id="ops-archive">보관 대상 원문 지금 보관</button> ' +
     '<button id="ops-backup">DB 백업 지금 실행</button> ' +
-    '<label>정리 기준 <input id="purge-before" aria-label="정리 기준 날짜" placeholder="정리 기준 (예: 2026-01-01)"></label> <button id="ops-purge" class="danger">기준 이전 보관 원문 정리</button> ' +
-    '<span id="ops-msg" class="muted" aria-live="polite"></span></section>';
+    '<span id="ops-msg" class="muted" aria-live="polite"></span>' +
+    '<div class="ops-danger"><label>정리 기준 <input id="purge-before" aria-label="정리 기준 날짜" placeholder="정리 기준 (예: 2026-01-01)"></label> <button id="ops-purge" class="danger">기준 이전 보관 원문 정리</button></div></div>' +
+    '<h2>공장</h2><table><tr><th>id</th><th>상태</th><th class="num">실행 중/상한</th><th>하트비트</th></tr>' + factoryRows + '</table>' +
+    '<h2>계정</h2><table><tr><th>이름</th><th>한도</th><th>제한 해제</th><th>로그인 만료</th></tr>' + accountRows + '</table>' +
+    '<h2>백업</h2><table><tr><th>파일</th><th class="num">크기</th><th>수정</th></tr>' + (backupRows || '<tr><td colspan="3" class="muted">없음</td></tr>') + '</table>' +
+    '<h2>worktree 정리 후보</h2><p class="muted">정리 가능 ' + safeCandidates.length + '개 · 보류 ' + heldCandidates.length + '개. 완료된 목표의 깨끗한 worktree만 삭제합니다.</p>' +
+    '<p><button id="ops-cleanup"' + (safeCandidates.length ? '' : ' disabled') + '>정리 가능 항목 삭제 (' + safeCandidates.length + ')</button> ' +
+    '<span id="cleanup-msg" class="muted" aria-live="polite"></span></p>' +
+    (safeRows ? cleanupHead + safeRows + '</table>' : '<p class="muted">정리 가능한 후보가 없습니다.</p>') +
+    (heldRows ? '<details><summary>보류 ' + heldCandidates.length + '개 보기</summary>' + cleanupHead + heldRows + '</table></details>' : '') +
+    '</section>';
 }
 function templatesHtml(data, repos) {
   const rows = data.templates.map(tp =>

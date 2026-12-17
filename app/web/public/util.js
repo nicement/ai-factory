@@ -58,6 +58,10 @@ const STATUS_LABELS = {
   done: '완료', paused: '일시정지', limited: '한도', failed: '실패', cancelled: '취소',
   proposed: '제안됨', approved: '승인됨', rejected: '반려됨', superseded: '대체됨',
 };
+function fmtNum(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString('ko-KR') : '-';
+}
 function fmtMoney(v) {
   const n = Number(v);
   return '$' + (Number.isFinite(n) ? n.toFixed(2) : '0.00');
