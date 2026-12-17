@@ -48,16 +48,16 @@ export function getKanban(db: DatabaseSync): ApiResult {
     const archivedRows = db.prepare(`SELECT id FROM goals WHERE archived = 1`).all() as Array<{ id: number }>;
     archivedIds = new Set(archivedRows.map((r) => r.id));
   } catch {}
-  const visibleRows = rows.filter((g) => !archivedIds.has(g['id'] as number));
+  for (const row of rows) row['archived'] = archivedIds.has(row['id'] as number);
   const columns: Array<{ key: string; label: string; goals: Array<Record<string, unknown>> }> = [];
   for (const column of KANBAN_COLUMNS) {
     columns.push({
       key: column.key,
       label: column.label,
-      goals: visibleRows.filter((g) => column.statuses.includes(g['status'] as string)),
+      goals: rows.filter((g) => column.statuses.includes(g['status'] as string)),
     });
   }
-  return ok({ columns });
+  return ok({ columns, archived_count: archivedIds.size });
 }
 
 export function getGoalPr(db: DatabaseSync, goalId: number): ApiResult {

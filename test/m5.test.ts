@@ -215,6 +215,21 @@ test('칸반: 목표가 6개 열로 나뉜다', async (t) => {
   assert.deepEqual(byKey.get('closed'), [3]);
 });
 
+test('칸반: 보관된 목표는 archived 표시와 개수로 돌아와 복원할 수 있다', async (t) => {
+  const s = await makeServer();
+  t.after(() => s.close());
+  s.db.prepare(`UPDATE goals SET archived = 1 WHERE id = 3`).run();
+  const res = await authed(s, '/api/kanban', 'GET');
+  assert.equal(res.status, 200);
+  const data = res.data as {
+    archived_count: number;
+    columns: Array<{ key: string; goals: Array<{ id: number; archived: boolean }> }>;
+  };
+  assert.equal(data.archived_count, 1);
+  const closed = data.columns.find((c) => c.key === 'closed');
+  assert.deepEqual(closed?.goals.map((g) => [g.id, g.archived]), [[3, true]]);
+});
+
 test('PR 카드: PR 링크와 merge 준비 배지, CI는 추적하지 않는다', async (t) => {
   const s = await makeServer();
   t.after(() => s.close());
