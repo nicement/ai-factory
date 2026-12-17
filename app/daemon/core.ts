@@ -214,6 +214,9 @@ export function buildSessionPrompt(
       'You are the reviewer. This review is pinned to the current HEAD commit; record it with git rev-parse HEAD and judge only that commit. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "changes", findings: [{summary}], assumptions: [] }.',
     );
   }
+  if (role === 'implement' || role === 'fix') {
+    lines.push('', 'Implement the task in the current directory. When done, commit your changes with git add and git commit. Do not leave uncommitted changes.');
+  }
   if (globalRules) lines.push('', 'Global rules set by the owner. Follow them:', globalRules);
   if (role === 'Plan' && modelStrengths) lines.push('', 'Connected providers and model strengths set by the owner. When a task fits a model strength, put an entry like "provider: codex" in the task contract defaults with the reason; the daemon will run that task on that provider:', modelStrengths);
   if (history) lines.push('', history);
