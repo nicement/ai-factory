@@ -7,6 +7,7 @@ export const CSRF_HEADER = 'x-csrf-token';
 export const OPERATOR_TOKEN_MIN_LENGTH = 32;
 export const OPERATOR_TOKEN_VALID_DAYS = 30;
 export const OPERATOR_COOKIE_MAX_AGE_SECONDS = OPERATOR_TOKEN_VALID_DAYS * 24 * 60 * 60;
+const TOKEN_ACTIVE_SQL = `(token_set_at IS NULL OR datetime(token_set_at) > datetime('now', '-${OPERATOR_TOKEN_VALID_DAYS} days'))`;
 export const LOGIN_ATTEMPT_LIMIT = 5;
 export const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 
@@ -63,7 +64,7 @@ export function findOperatorByToken(
   const rows = db
     .prepare(
       `SELECT id, login, role, token_hash, token_salt FROM operators
-        WHERE token_hash IS NOT NULL AND token_salt IS NOT NULL AND disabled_at IS NULL`,
+        WHERE token_hash IS NOT NULL AND token_salt IS NOT NULL AND disabled_at IS NULL AND ${TOKEN_ACTIVE_SQL}`,
     )
     .all() as Array<{ id: number; login: string; role: string; token_hash: string; token_salt: string }>;
   for (const row of rows) {
@@ -86,7 +87,11 @@ export function findOperatorByLogin(db: DatabaseSync, login: string): OperatorRo
 }
 
 export function verifyOperatorToken(db: DatabaseSync, login: string, token: string): boolean {
-  const operator = findOperatorByLogin(db, login);
+  const operator = db
+    .prepare(
+      `SELECT token_hash, token_salt FROM operators WHERE login = ? AND disabled_at IS NULL AND ${TOKEN_ACTIVE_SQL}`,
+    )
+    .get(login) as Pick<OperatorRow, 'token_hash' | 'token_salt'> | undefined;
   if (!operator || !operator.token_hash || !operator.token_salt) return false;
   const expected = Buffer.from(operator.token_hash, 'hex');
   const actual = Buffer.from(hashOperatorToken(token, operator.token_salt), 'hex');
@@ -127,14 +132,13 @@ export function validCsrfPair(
 export function checkWriteAuth(
   db: DatabaseSync,
   headers: Record<string, string | string[] | undefined>,
-  requireOwner = false,
 ): { ok: true; operatorId: number; role: string } | { ok: false; status: number; message: string } {
   const operator = operatorFromRequest(db, headers);
   if (!operator) return { ok: false, status: 401, message: 'operator login required' };
   if (!validCsrfPair(headers)) {
     return { ok: false, status: 403, message: 'csrf token required' };
   }
-  if (requireOwner && operator.role !== 'owner') {
+  if (operator.role !== 'owner') {
     return { ok: false, status: 403, message: 'owner role required' };
   }
   return { ok: true, operatorId: operator.id, role: operator.role };

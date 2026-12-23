@@ -210,7 +210,8 @@ export async function runSession(
     sdkVersion: CURRENT_SDK_VERSION,
     prompt: redact(input.prompt, knownSecrets).text,
   });
-  const guard = buildSdkToolGuard(input.cwd ?? deps.workRoot);
+  const cwd = input.cwd ?? deps.repoRoot;
+  const guard = buildSdkToolGuard(cwd);
   let handle: ReturnType<SdkQueryFactory['query']>;
   try {
     const factory = provider === 'codex' ? createCodexQueryFactory() : provider === 'gemini' ? createGeminiQueryFactory() : provider === 'antigravity' ? createAntigravityQueryFactory() : deps.sdk;
@@ -218,7 +219,7 @@ export async function runSession(
       prompt: input.prompt,
       sessionId: input.sessionId,
       model,
-      cwd: input.cwd,
+      cwd,
       allowedTools: guard.allowedTools,
       canUseTool: guard.canUseTool,
     });

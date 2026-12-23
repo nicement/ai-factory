@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { createCliHandle } from './cli.ts';
 import type { QueryHandle, QueryRequest, SdkQueryFactory } from '../sessions.ts';
 
 export function parseGeminiEvent(line: string): unknown | null {
@@ -32,28 +32,7 @@ export function createGeminiQueryFactory(): SdkQueryFactory {
       const args = ['--output-format', 'stream-json', '--approval-mode', 'auto_edit'];
       if (request.model && !['opus', 'sonnet', 'haiku'].includes(request.model)) args.push('--model', request.model);
       args.push('-p', request.prompt);
-      const child = spawn('gemini', args, { cwd: request.cwd ?? process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] });
-      return {
-        accountInfo: async () => ({ email: '', orgName: 'gemini' }),
-        async *[Symbol.asyncIterator](): AsyncIterator<unknown> {
-          child.stderr.on('data', (chunk: Buffer) => {
-            const text = String(chunk).trim();
-            if (text) process.stderr.write(text + '\n');
-          });
-          let buffer = '';
-          for await (const chunk of child.stdout) {
-            buffer += String(chunk);
-            const lines = buffer.split('\n');
-            buffer = lines.pop() ?? '';
-            for (const line of lines) {
-              const event = parseGeminiEvent(line);
-              if (event) yield event;
-            }
-          }
-          const last = parseGeminiEvent(buffer);
-          if (last) yield last;
-        },
-      };
+      return createCliHandle({ bin: 'gemini', args, cwd: request.cwd ?? process.cwd(), parse: parseGeminiEvent });
     },
   };
 }

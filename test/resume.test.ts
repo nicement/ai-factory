@@ -9,6 +9,7 @@ import { insertRun, finishRun, computeRunCost } from '../app/daemon/sessions.ts'
 import {
   resumeInterrupted,
   probeLimitedGoals,
+  setGoalStatus,
   drainBlocks,
   getGoal,
 } from '../app/daemon/main.ts';
@@ -135,6 +136,31 @@ test('한도 프로브: resetsAt이 지나고 프로브가 통과하면 limited�
       kind: string;
     };
     assert.equal(probeEvent.kind, 'limit_probe');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('한도 프로브: 같은 계정의 목표를 모두 멈추기 전 단계로 되돌린다', async () => {
+  const { db, dir } = setup();
+  try {
+    const add = db.prepare(
+      `INSERT INTO goals (id, repo_id, title, body, created_by, status, factory_id) VALUES (?, 1, 't', 'b', 1, ?, 'f1')`,
+    );
+    const from = ['fixing', 'reviewing', 'running', 'planning'] as const;
+    from.forEach((status, index) => {
+      add.run(index + 1, status);
+      const goal = getGoal(db, index + 1);
+      assert.ok(goal);
+      assert.equal(setGoalStatus(db, goal, 'limit').ok, true);
+    });
+    db.prepare(
+      `UPDATE claude_accounts SET limit_status = 'limited', limited_until = '2020-01-01 00:00:00' WHERE id = 1`,
+    ).run();
+    const result = await probeLimitedGoals(db, makeDeps([]), Date.parse('2026-12-10T00:00:00Z'));
+    assert.deepEqual(result, { probed: 1, recovered: 4 });
+    assert.deepEqual(from.map((_, index) => getGoal(db, index + 1)?.status), [...from]);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -298,17 +298,7 @@ async function handleRequest(
     return;
   }
   if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
-    const ownerOnly =
-      segments[1] === 'settings' ||
-      segments[1] === 'repos' ||
-      segments[1] === 'operators' ||
-      segments[1] === 'transcripts' ||
-      (segments[1] === 'ops' && segments[2] === 'backup');
-    const auth = checkWriteAuth(
-      db,
-      req.headers as Record<string, string | string[] | undefined>,
-      ownerOnly,
-    );
+    const auth = checkWriteAuth(db, req.headers as Record<string, string | string[] | undefined>);
     if (!auth.ok) {
       sendJson(res, { status: auth.status, body: { error: auth.message } });
       return;

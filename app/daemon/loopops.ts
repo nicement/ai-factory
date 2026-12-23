@@ -11,6 +11,7 @@ import {
   buildSdkToolGuard,
 } from './sessions.ts';
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
+import type { GoalRow } from './core.ts';
 import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand } from './git.ts';
 import { detectLimitSignal, canStartRun, canAutoResume, probeDelayMs, MAX_AUTO_RESUME_PROBES } from './limits.ts';
 import { storeRunMessage, markRunHot, mergeToolResultFile } from './run_messages.ts';
@@ -47,7 +48,7 @@ import {
   checkSchemaVersion,
   collectDaemonKnownSecrets,
 } from './core.ts';
-import { runSession } from './runsession.ts';
+import { runSession, isDeferredOutcome } from './runsession.ts';
 import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
 
 export async function resumeInterrupted(
@@ -144,6 +145,19 @@ export async function resumeInterrupted(
   return { resumed: goals.length, goals };
 }
 
+const LIMITED_FROM: readonly GoalStatus[] = ['planning', 'plan_review', 'running', 'reviewing', 'fixing'];
+
+export function limitResumeTarget(db: DatabaseSync, goal: GoalRow): GoalStatus {
+  const row = db
+    .prepare(
+      `SELECT message FROM events WHERE goal_id = ? AND kind = 'state' AND message LIKE '% -> limited (limit)'
+        ORDER BY id DESC LIMIT 1`,
+    )
+    .get(goal.id) as { message: string } | undefined;
+  const from = row?.message.split(' -> ')[0];
+  return LIMITED_FROM.find((status) => status === from) ?? 'queued';
+}
+
 export async function probeLimitedGoals(
   db: DatabaseSync,
   deps: LoopDeps,
@@ -164,46 +178,41 @@ export async function probeLimitedGoals(
       .get(goal.factory_id) as
       | { id: number; limit_status: string; limited_until: string | null }
       | undefined;
-    if (!account || account.limit_status !== 'limited') continue;
-    if (probeDelayMs(account.limited_until, nowMs) > 0) continue;
-    const probes = db
-      .prepare(
-        `SELECT COUNT(*) AS c FROM events
-          WHERE kind = 'limit_probe' AND claude_account_id = ? AND date(ts, 'localtime') = date('now', 'localtime')`,
-      )
-      .get(account.id) as { c: number };
-    if (!canAutoResume(probes.c)) continue;
-    probed += 1;
-    insertEvent(db, {
-      actorType: 'daemon',
-      claudeAccountId: account.id,
-      factoryId: goal.factory_id,
-      goalId: goal.id,
-      kind: 'limit_probe',
-      message: `limit probe ${probes.c + 1} of ${MAX_AUTO_RESUME_PROBES}`,
-    });
-    const outcome = await runSession(db, deps, {
-      goalId: goal.id,
-      taskId: null,
-      role: 'verify',
-      factoryId: goal.factory_id ?? '',
-      trigger: 'start',
-      prompt: 'limit probe: reply with ok',
-    });
-    if (outcome.limited || !outcome.accountOk) continue;
-    db.prepare(
-      `UPDATE claude_accounts SET limit_status = 'ok', limited_until = NULL, rate_limit_type = NULL WHERE id = ?`,
-    ).run(account.id);
-    const hasTasks = db
-      .prepare(`SELECT COUNT(*) AS c FROM tasks WHERE goal_id = ?`)
-      .get(goal.id) as { c: number };
-    const hasPlans = db
-      .prepare(`SELECT COUNT(*) AS c FROM plans WHERE goal_id = ?`)
-      .get(goal.id) as { c: number };
-    const resumeTo: GoalStatus = hasTasks.c > 0 ? 'running' : hasPlans.c > 0 ? 'planning' : 'queued';
+    if (!account) continue;
+    if (account.limit_status === 'limited') {
+      if (probeDelayMs(account.limited_until, nowMs) > 0) continue;
+      const probes = db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM events
+            WHERE kind = 'limit_probe' AND claude_account_id = ? AND date(ts, 'localtime') = date('now', 'localtime')`,
+        )
+        .get(account.id) as { c: number };
+      if (!canAutoResume(probes.c)) continue;
+      probed += 1;
+      insertEvent(db, {
+        actorType: 'daemon',
+        claudeAccountId: account.id,
+        factoryId: goal.factory_id,
+        goalId: goal.id,
+        kind: 'limit_probe',
+        message: `limit probe ${probes.c + 1} of ${MAX_AUTO_RESUME_PROBES}`,
+      });
+      const outcome = await runSession(db, deps, {
+        goalId: goal.id,
+        taskId: null,
+        role: 'verify',
+        factoryId: goal.factory_id ?? '',
+        trigger: 'start',
+        prompt: 'limit probe: reply with ok',
+      });
+      if (outcome.limited || !outcome.accountOk || isDeferredOutcome(outcome)) continue;
+      db.prepare(
+        `UPDATE claude_accounts SET limit_status = 'ok', limited_until = NULL, rate_limit_type = NULL WHERE id = ?`,
+      ).run(account.id);
+    }
     const current = getGoal(db, goal.id);
     if (current) {
-      const result = setGoalStatus(db, current, 'limit_recovered', { resumeTo });
+      const result = setGoalStatus(db, current, 'limit_recovered', { resumeTo: limitResumeTarget(db, current) });
       if (result.ok) recovered += 1;
     }
   }
