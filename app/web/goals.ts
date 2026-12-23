@@ -225,7 +225,8 @@ export function patchGoal(
   if (priority !== null) {
     db.prepare(`UPDATE goals SET priority = ? WHERE id = ?`).run(priority, goalId);
   }
-  if (budget !== null) {
+  if (budget !== null && budget < 0) return fail(400, 'budget_usd must be 0 or more');
+  if (budget !== null || record['budget_usd'] === null) {
     db.prepare(`UPDATE goals SET budget_usd = ? WHERE id = ?`).run(budget, goalId);
   }
   if (title !== null) db.prepare(`UPDATE goals SET title = ? WHERE id = ?`).run(title, goalId);

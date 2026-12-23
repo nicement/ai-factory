@@ -132,6 +132,9 @@ test('diff 코멘트는 수정 작업을 만들어 PR 브랜치에 반영하고 
        VALUES (1, 1, 'impl', 'implement', '구현', ?, '[]', 'done', 'factory/f1/g1-goal', 'f1-g1-t1')`,
     ).run(contract);
     db.prepare(
+      `INSERT INTO artifacts (goal_id, kind, ref, note) VALUES (1, 'pr', 'https://github.com/practice/repo/pull/1', 't')`,
+    ).run();
+    db.prepare(
       `INSERT INTO human_requests (goal_id, kind, prompt) VALUES (1, 'merge_ready', 'merge하세요')`,
     ).run();
     db.prepare(

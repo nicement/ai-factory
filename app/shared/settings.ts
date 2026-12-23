@@ -29,6 +29,8 @@ export const SETTING_REGISTRY: readonly SettingDefinition[] = [
   { key: 'rule_agent_add_steps', type: 'boolean', default: '1' },
   { key: 'rule_gate_mode', type: 'string', default: 'enforce', allowed: ['off', 'observe', 'enforce'] },
   { key: 'rule_auto_approve_low_risk', type: 'boolean', default: '1' },
+  { key: 'other_input_usd_per_mtok', type: 'number', default: '3', min: 0, max: 1000 },
+  { key: 'other_output_usd_per_mtok', type: 'number', default: '15', min: 0, max: 1000 },
   { key: 'provider_planner', type: 'string', default: 'claude', allowed: ['claude', 'codex', 'gemini'] },
   { key: 'provider_implement', type: 'string', default: 'claude', allowed: ['claude', 'codex', 'gemini'] },
   { key: 'provider_fix', type: 'string', default: 'claude', allowed: ['claude', 'codex', 'gemini'] },

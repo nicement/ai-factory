@@ -32,7 +32,7 @@ export function createGeminiQueryFactory(): SdkQueryFactory {
       const args = ['--output-format', 'stream-json', '--approval-mode', 'auto_edit'];
       if (request.model && !['opus', 'sonnet', 'haiku'].includes(request.model)) args.push('--model', request.model);
       args.push('-p', request.prompt);
-      return createCliHandle({ bin: 'gemini', args, cwd: request.cwd ?? process.cwd(), parse: parseGeminiEvent });
+      return createCliHandle({ bin: 'gemini', args, cwd: request.cwd ?? process.cwd(), signal: request.signal, parse: parseGeminiEvent });
     },
   };
 }

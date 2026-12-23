@@ -20,6 +20,7 @@ export function createCliHandle(input: {
   bin: string;
   args: string[];
   cwd: string;
+  signal?: AbortSignal;
   parse: (line: string) => unknown | null;
 }): QueryHandle {
   const child = spawn(input.bin, input.args, {
@@ -27,6 +28,12 @@ export function createCliHandle(input: {
     env: cliEnv(),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const stop = (): void => {
+    child.kill('SIGTERM');
+    setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+  };
+  if (input.signal?.aborted) stop();
+  input.signal?.addEventListener('abort', stop, { once: true });
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => {
     const text = String(chunk);

@@ -43,7 +43,7 @@ import {
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
 import { runGoalStep, runTaskStage, buildPrPayload } from './stages.ts';
-import { runSession, isDeferredOutcome } from './runsession.ts';
+import { runSession, isDeferredOutcome, GOAL_BUDGET_REASON } from './runsession.ts';
 import type { TaskStageResult } from './stages.ts';
 import { resumeInterrupted, probeLimitedGoals, drainBlocks, checkMergeReadyGoals } from './loopops.ts';
 
@@ -55,6 +55,95 @@ export interface LoopSummary {
   waitingHuman: number;
   limited: number;
   failed: number;
+}
+
+export const GOAL_ADMIT_MS = 5000;
+export const GOAL_REVISIT_MS = 30000;
+export const GOAL_ADMIT_WINDOW_MS = 30 * 60 * 1000;
+
+function applyIdleControls(db: DatabaseSync, summary: LoopSummary, busy: ReadonlyMap<number, unknown>): void {
+  const controlled = db
+    .prepare(`SELECT DISTINCT goal_id AS id FROM controls WHERE applied_at IS NULL AND goal_id IS NOT NULL`)
+    .all() as Array<{ id: number }>;
+  for (const row of controlled) {
+    if (busy.has(row.id)) continue;
+    const goal = getGoal(db, row.id);
+    if (goal && ACTIVE_GOAL_STATUSES.includes(goal.status)) continue;
+    const controls = applyPendingControls(db, row.id);
+    if (controls.paused) summary.waitingHuman += 1;
+    if (controls.cancelled) summary.failed += 1;
+  }
+}
+
+async function advanceGoal(db: DatabaseSync, deps: LoopDeps, goalId: number, summary: LoopSummary): Promise<void> {
+  try {
+    const before = applyPendingControls(db, goalId);
+    if (before.cancelled || before.paused) {
+      if (before.cancelled) summary.failed += 1;
+      else summary.waitingHuman += 1;
+      return;
+    }
+    const result = await runGoalStep(db, deps, goalId);
+    summary.advanced += 1;
+    applyPendingFactoryControls(db);
+    const after = applyPendingControls(db, goalId);
+    if (after.cancelled || after.paused) {
+      if (after.cancelled) summary.failed += 1;
+      else summary.waitingHuman += 1;
+      return;
+    }
+    if (result.status === 'ready_to_merge') summary.readyToMerge += 1;
+    else if (result.status === 'waiting_human' || result.status === 'paused') summary.waitingHuman += 1;
+    else if (result.status === 'limited') summary.limited += 1;
+    else if (result.status === 'failed') summary.failed += 1;
+    await drainBlocks(db, deps, goalId);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'loop step failed';
+    const current = getGoal(db, goalId);
+    if (current) setGoalStatus(db, current, 'retry_exceeded');
+    insertEvent(db, {
+      actorType: 'daemon',
+      goalId,
+      kind: 'error',
+      message: `loop step failed: ${message}`,
+    });
+    summary.failed += 1;
+  }
+}
+
+async function runGoals(db: DatabaseSync, deps: LoopDeps, summary: LoopSummary): Promise<void> {
+  const openedAt = Date.now();
+  const running = new Map<number, Promise<void>>();
+  const startedAt = new Map<number, number>();
+  const admit = (): void => {
+    applyPendingFactoryControls(db);
+    applyIdleControls(db, summary, running);
+    const dispatched = dispatchQueuedGoals(db);
+    summary.dispatched += dispatched.dispatched;
+    summary.skipped += dispatched.skipped;
+    const active = db
+      .prepare(
+        `SELECT id FROM goals WHERE status IN (${ACTIVE_GOAL_STATUS_SQL}) OR (status = 'queued' AND factory_id IS NOT NULL) ORDER BY priority DESC, id ASC`,
+      )
+      .all() as Array<{ id: number }>;
+    for (const { id } of active) {
+      if (running.has(id)) continue;
+      const last = startedAt.get(id);
+      if (last !== undefined && Date.now() - last < GOAL_REVISIT_MS) continue;
+      startedAt.set(id, Date.now());
+      running.set(id, advanceGoal(db, deps, id, summary).finally(() => running.delete(id)));
+    }
+  };
+  admit();
+  while (running.size > 0) {
+    let timer: NodeJS.Timeout | undefined;
+    const tick = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, GOAL_ADMIT_MS);
+    });
+    await Promise.race([...running.values(), tick]);
+    clearTimeout(timer);
+    if (running.size > 0 && Date.now() - openedAt < GOAL_ADMIT_WINDOW_MS) admit();
+  }
 }
 
 export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSummary> {
@@ -125,6 +214,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       goalId: comment.goal_id,
       taskId: null,
       role: 'planner',
+      master: true,
       factoryId: comment.factory_id,
       trigger: 'resume_answer',
       prompt: [
@@ -144,6 +234,15 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       cwd: comment.local_path ?? deps.repoRoot,
       sessionId: comment.master_session_id ?? undefined,
     });
+    if (outcome.blockedUnit === 'goal_budget') {
+      withTransaction(db, () => {
+        db.prepare(
+          `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, NULL, datetime('now'))`,
+        ).run(comment.goal_id, `${GOAL_BUDGET_REASON}. 예산을 올린 뒤 코멘트를 다시 남겨주세요. 이번 코멘트는 처리하지 못했습니다.`);
+        db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
+      });
+      continue;
+    }
     if (isDeferredOutcome(outcome) || outcome.limited) continue;
     const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
       | { action?: string; instruction?: string }
@@ -233,6 +332,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       goalId: block.goal_id,
       taskId: null,
       role: 'planner',
+      master: true,
       factoryId: block.factory_id,
       trigger: 'resume_answer',
       prompt: [
@@ -296,6 +396,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
           AND g.factory_id IS NOT NULL
           AND hr.prompt NOT LIKE '%리뷰 수정 라운드 상한에 닿았습니다%'
           AND hr.prompt NOT LIKE '%merge 없이 닫혔다%'
+          AND hr.prompt NOT LIKE '%${GOAL_BUDGET_REASON}%'
           AND (SELECT COUNT(*) FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage'
                 AND e.message LIKE 'request %: retry' AND e.ts > datetime('now', '-1 hour')) < 3
           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage' AND e.message LIKE 'request ' || hr.id || ':%')
@@ -316,6 +417,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       goalId: request.goal_id,
       taskId: null,
       role: 'planner',
+      master: true,
       factoryId: request.factory_id,
       trigger: 'resume_answer',
       prompt: [
@@ -368,59 +470,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       );
     }
   }
-  applyPendingFactoryControls(db);
-  const controlled = db
-    .prepare(
-      `SELECT DISTINCT goal_id AS id FROM controls WHERE applied_at IS NULL AND goal_id IS NOT NULL`,
-    )
-    .all() as Array<{ id: number }>;
-  for (const row of controlled) {
-    const goal = getGoal(db, row.id);
-    if (goal && ACTIVE_GOAL_STATUSES.includes(goal.status)) continue;
-    const controls = applyPendingControls(db, row.id);
-    if (controls.paused) summary.waitingHuman += 1;
-    if (controls.cancelled) summary.failed += 1;
-  }
-  const dispatchResult = dispatchQueuedGoals(db);
-  summary.dispatched = dispatchResult.dispatched;
-  summary.skipped = dispatchResult.skipped;
-  const active = db
-    .prepare(
-      `SELECT id FROM goals WHERE status IN (${ACTIVE_GOAL_STATUS_SQL}) OR (status = 'queued' AND factory_id IS NOT NULL) ORDER BY priority DESC, id ASC`,
-    )
-    .all() as Array<{ id: number }>;
-  for (const row of active) {
-    const controls = applyPendingControls(db, row.id);
-    if (controls.cancelled) {
-      summary.failed += 1;
-      continue;
-    }
-    if (controls.paused) {
-      summary.waitingHuman += 1;
-      continue;
-    }
-    try {
-      const result = await runGoalStep(db, deps, row.id);
-      summary.advanced += 1;
-      if (result.status === 'ready_to_merge') summary.readyToMerge += 1;
-      else if (result.status === 'waiting_human' || result.status === 'paused')
-        summary.waitingHuman += 1;
-      else if (result.status === 'limited') summary.limited += 1;
-      else if (result.status === 'failed') summary.failed += 1;
-      await drainBlocks(db, deps, row.id);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'loop step failed';
-      const current = getGoal(db, row.id);
-      if (current) setGoalStatus(db, current, 'retry_exceeded');
-      insertEvent(db, {
-        actorType: 'daemon',
-        goalId: row.id,
-        kind: 'error',
-        message: `loop step failed: ${message}`,
-      });
-      summary.failed += 1;
-    }
-  }
+  await runGoals(db, deps, summary);
   if (deps.transcriptsDir) {
     archiveEligibleRuns(db, deps.transcriptsDir);
   }

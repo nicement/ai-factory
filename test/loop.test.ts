@@ -727,7 +727,7 @@ test('리뷰 수정 상한: 카드에 지적이 남고 마스터가 자동 재�
     applyPendingMigrations(db, 13);
     seedDb(db);
     db.prepare(
-      `UPDATE goals SET status = 'reviewing', factory_id = 'f1', fix_rounds = 1 WHERE id = 1`,
+      `UPDATE goals SET status = 'reviewing', factory_id = 'f1', fix_rounds = 2 WHERE id = 1`,
     ).run();
     db.prepare(
       `INSERT INTO runs (id, goal_id, role, factory_id, trigger, ended_at) VALUES (1, 1, 'planner', 'f1', 'start', datetime('now'))`,

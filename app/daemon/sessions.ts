@@ -53,7 +53,7 @@ export interface SdkToolGuard {
   canUseTool: CanUseTool;
 }
 
-function globToRegExp(glob: string): RegExp {
+export function globToRegExp(glob: string): RegExp {
   let out = '';
   for (let i = 0; i < glob.length; i++) {
     const ch = glob[i] as string;
@@ -203,6 +203,8 @@ export interface ResultLike {
   total_cost_usd?: number;
   modelUsage?: ModelUsageLike;
 
+  usage_is_cumulative?: boolean;
+
   model_usage_since_last_result?: ModelUsageLike;
   terminal_reason?: string;
   result?: string;
@@ -284,10 +286,19 @@ export interface QueryHandle {
   [Symbol.asyncIterator](): AsyncIterator<unknown>;
 }
 
+export interface FactoryContext {
+  dbPath: string;
+  goalId: number;
+}
+
 export interface QueryRequest {
   prompt: string;
   sessionId?: string;
   maxBudgetUsd?: number;
+  lookupDecisions?: (topic?: string) => string;
+  factoryContext?: FactoryContext;
+  readOnly?: boolean;
+  signal?: AbortSignal;
   model?: string;
   cwd?: string;
   allowedTools?: readonly string[];
@@ -308,7 +319,7 @@ export interface LoopDeps {
   approvePlan?: (goalId: number, planId: number) => boolean;
   executeGit?: (argv: string[]) => void;
   gitOutput?: (argv: string[]) => string;
-  verify?: (cmd: string, cwd: string) => boolean;
+  verify?: (cmd: string, cwd: string, signal?: AbortSignal) => boolean | Promise<boolean>;
   knownSecrets?: ReadonlyArray<{ name: string; value: string }>;
 }
 
@@ -324,15 +335,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+async function* untilAborted(handle: QueryHandle, signal?: AbortSignal): AsyncGenerator<unknown> {
+  const iterator = handle[Symbol.asyncIterator]();
+  if (!signal) {
+    yield* { [Symbol.asyncIterator]: () => iterator };
+    return;
+  }
+  let onAbort = (): void => {};
+  const aborted = new Promise<null>((resolve) => {
+    onAbort = () => resolve(null);
+    if (signal.aborted) resolve(null);
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    for (;;) {
+      const pending = iterator.next();
+      pending.catch(() => {});
+      const next = await Promise.race([pending, aborted]);
+      if (next === null || next.done) return;
+      yield next.value;
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 export async function drainQuery(
   handle: QueryHandle,
   onMessage?: (message: unknown) => void,
+  signal?: AbortSignal,
 ): Promise<RunOutcome> {
   const messages: unknown[] = [];
   let sessionId: string | null = null;
   let result: ResultLike | null = null;
   try {
-    for await (const message of handle) {
+    for await (const message of untilAborted(handle, signal)) {
       messages.push(message);
       if (onMessage) onMessage(message);
       if (!isRecord(message)) continue;

