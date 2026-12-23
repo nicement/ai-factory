@@ -95,6 +95,7 @@ function setup(onFix: (cwd: string) => void): Scenario {
     },
     repoRoot: repo,
     workRoot: dir,
+    previewsDir: path.join(dir, 'previews'),
     expectedAccount: { claudeAccountId: 1, email: 'owner@example.com', orgName: 'Owner Org' },
     executeGit: (argv: string[]) => {
       execFileSync(argv[0] as string, argv.slice(1), { env: ENV, stdio: 'pipe' });

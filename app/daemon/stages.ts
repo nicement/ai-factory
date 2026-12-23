@@ -67,6 +67,7 @@ import {
   collectDaemonKnownSecrets,
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
+import { capturePreview, PREVIEW_TIMEOUT_MS } from './preview.ts';
 import { runSession, isDeferredOutcome, stopRequested, STOP_POLL_MS } from './runsession.ts';
 import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
 
@@ -892,6 +893,13 @@ export async function runGoalStep(
         return { goalId, status: 'done', prBranch: null };
       }
       if (review.verdict === 'pass') {
+        const previewStopper = new AbortController();
+        const previewTimer = setInterval(() => {
+          if (stopRequested(db, goalId, 'reviewing')) previewStopper.abort();
+        }, STOP_POLL_MS);
+        await capturePreview(db, deps, goal, reviewCwd, AbortSignal.any([previewStopper.signal, AbortSignal.timeout(PREVIEW_TIMEOUT_MS)])).finally(() =>
+          clearInterval(previewTimer),
+        );
         const current = getGoal(db, goalId);
         if (current) setGoalStatus(db, current, 'review_pass');
         const prArtifact = db

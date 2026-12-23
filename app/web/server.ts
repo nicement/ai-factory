@@ -27,6 +27,7 @@ import {
 } from './auth.ts';
 import { handleStream } from './sse.ts';
 import * as api from './api.ts';
+import { resolveContainedPath } from '../daemon/archive.ts';
 import { getGoalTimeline } from './timeline.ts';
 import { createPushSubscription, deletePushSubscription, getPush, startPushNotifier, testPush } from './push.ts';
 
@@ -347,7 +348,33 @@ async function handleRequest(
     sendJson(res, id === null ? { status: 400, body: { error: 'invalid repo id' } } : await api.listRepoIssues(db, id));
     return;
   }
+  if (method === 'GET' && segments[1] === 'goals' && segments[3] === 'previews' && segments.length === 6) {
+    const image = previewImage(db, dirs, parseId(segments[2]), parseId(segments[4]), segments[5] as string);
+    if (!image) {
+      sendJson(res, { status: 404, body: { error: 'preview not found' } });
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'image/webp',
+      'Content-Length': String(image.length),
+      'Cache-Control': 'private, max-age=86400, immutable',
+      ...SECURITY_HEADERS,
+    });
+    res.end(image);
+    return;
+  }
   sendJson(res, routeRead(db, method, segments, query, dirs));
+}
+
+function previewImage(db: DatabaseSync, dirs: WebDirs, goalId: number | null, previewId: number | null, side: string): Buffer | null {
+  if (goalId === null || previewId === null || !dirs.dbPath || (side !== 'before' && side !== 'after')) return null;
+  const row = db.prepare(`SELECT before_file, after_file FROM goal_previews WHERE id = ? AND goal_id = ?`).get(previewId, goalId) as
+    | { before_file: string | null; after_file: string }
+    | undefined;
+  const name = side === 'before' ? row?.before_file : row?.after_file;
+  if (!name) return null;
+  const file = resolveContainedPath(path.join(path.dirname(dirs.dbPath), 'previews', String(goalId)), name);
+  return file && fs.existsSync(file) ? fs.readFileSync(file) : null;
 }
 
 function routeRead(

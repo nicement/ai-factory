@@ -32,7 +32,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 15;
+export const LATEST_SCHEMA_VERSION = 16;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 export const MAX_GOAL_STEPS = 12;

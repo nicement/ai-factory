@@ -438,6 +438,35 @@ function taskStatusLabel(s) {
 function parseJsonSafe(text) {
   try { return JSON.parse(text); } catch { return null; }
 }
+const DEVICE_LABELS = { phone: '폰', desktop: 'PC' };
+let previewItems = [];
+function previewsHtml(goalId, previews) {
+  if (!previews || !previews.length) return '';
+  previewItems = previews.map(p => ({ ...p, goalId }));
+  const changed = previews.filter(p => p.changed);
+  const shown = changed.length ? changed : previews;
+  return '<section class="previews"><h2>결과 화면</h2>' + (changed.length ? '' : '<p class="muted">찍은 화면에서는 달라진 곳이 없습니다.</p>') +
+    '<div class="preview-list">' + shown.map(p => '<button class="preview" data-preview="' + p.id + '"><span class="preview-pair ' + esc(p.device) + '">' +
+      (p.has_before ? '<span><small>전</small><img alt="바꾸기 전" loading="lazy" src="' + previewUrl(goalId, p.id, 'before') + '"></span>' : '') +
+      '<span><small>' + (p.has_before ? '후' : p.changed ? '새 화면' : '그대로') + '</small><img alt="바꾼 뒤" loading="lazy" src="' + previewUrl(goalId, p.id, 'after') + '"></span></span>' +
+      '<span>' + esc(p.path) + ' <span class="muted">' + esc(DEVICE_LABELS[p.device] || p.device) + '</span></span></button>').join('') + '</div></section>';
+}
+function previewUrl(goalId, id, side) {
+  return '/api/goals/' + Number(goalId) + '/previews/' + Number(id) + '/' + side;
+}
+function openPreview(id) {
+  const item = previewItems.find(p => p.id === id);
+  if (!item) return;
+  const box = document.getElementById('preview-box');
+  const show = side => {
+    box.innerHTML = '<div class="preview-bar"><b>' + esc(item.path) + ' · ' + esc(DEVICE_LABELS[item.device] || item.device) + '</b><span>' +
+      (item.has_before ? '<button data-side="before"' + (side === 'before' ? ' class="primary"' : '') + '>전</button> <button data-side="after"' + (side === 'after' ? ' class="primary"' : '') + '>후</button> ' : '') +
+      '<button data-side="">닫기</button></span></div><div class="preview-full"><img class="' + esc(item.device) + '" alt="' + (side === 'before' ? '바꾸기 전 화면' : '바꾼 뒤 화면') + '" src="' + previewUrl(item.goalId, id, side) + '"></div>';
+    box.querySelectorAll('[data-side]').forEach(btn => { btn.onclick = () => { if (btn.dataset.side) show(btn.dataset.side); else box.close(); }; });
+  };
+  show('after');
+  if (!box.open) box.showModal();
+}
 function goalDetailHtml(d, todo) {
   const activeHtml = (d.active_runs && d.active_runs.length)
     ? '<div class="agent-row">' + d.active_runs.map(r => (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[r.role] || r.role) + ' ' + esc(livenessLabel(r)) + ' · ' + esc((r.provider ? r.provider + '/' : '') + (r.model || '-')) + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
@@ -508,6 +537,7 @@ function goalDetailHtml(d, todo) {
     '<div id="goal-files" class="file-list"></div>' +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     (todo && todo.length ? '<section class="todo"><h2>지금 할 일</h2>' + todo.map(item => inboxCardHtml(item, false)).join('') + '</section>' : '') +
+    previewsHtml(g.id, d.previews) +
     '<div class="tabs" role="tablist">' +
     [['대화', (d.messages || []).filter(m => m.kind !== 'report').length + (d.comments || []).length], ['작업', d.tasks.length], ['계획', d.plans.length], ['기록', d.artifacts.length]].map(([label, count], i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + ' ' + count + '</button>').join('') +
     '</div>' +
@@ -668,6 +698,7 @@ function inboxCardHtml(item, batch) {
     (item.goal_id ? '<a href="#/goals/' + item.goal_id + '"><b>' + esc(item.title) + '</b></a>' : '<b>' + esc(item.title) + '</b>') +
     ' <span class="muted">' + ageMinutes(item.created_at) + '분 전</span></div>' +
     promptHtml(item.prompt) +
+    (item.preview_id && !location.hash.startsWith('#/goals/') ? '<a class="card-preview" href="#/goals/' + item.goal_id + '"><img alt="결과 화면" loading="lazy" src="' + previewUrl(item.goal_id, item.preview_id, 'after') + '"><span>결과 화면 보기</span></a>' : '') +
     '<div class="inbox-actions">' + action + '</div><div class="muted" data-card-msg aria-live="polite"></div></div>';
 }
 function wireInboxActions() {
@@ -1167,6 +1198,12 @@ function settingsHtml(settings, rules, repos, operators) {
   return pushSectionHtml() + '<section><h1>설정</h1>' + providerSection + globalRulesSection + modelSection +
     '<h2>기타 설정</h2><table class="settings-table"><tr><th>설정</th><th>값</th><th></th><th></th></tr>' + (settingRows || '<tr><td colspan="4" class="muted">설정이 없습니다.</td></tr>') + '</table>' +
     '<h2>규칙 (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + (ruleRows || '<tr><td colspan="4" class="muted">규칙이 없습니다. 규칙 화면에서 만들 수 있습니다.</td></tr>') + '</table>' +
+    '<h2>결과 화면</h2><p class="muted">화면이 바뀐 목표가 리뷰를 통과하면 전후 화면을 찍습니다. 명령을 비우면 레포에 index.html이 있을 때만 찍습니다. 명령은 공장 컴퓨터에서 그대로 실행되고, {port}는 빈 포트 번호로 바뀝니다.</p>' +
+    repos.map(r => '<details data-keep="preview-repo:' + r.id + '"><summary>' + esc(r.name) + ' <span class="muted">' + (!r.preview_enabled ? '꺼짐' : r.preview_command ? esc(shortText(r.preview_command, 40)) : 'index.html') + '</span></summary><div class="composer-more">' +
+      '<label>실행 명령 <input data-preview-command="' + r.id + '" data-draft="preview-command:' + r.id + '" aria-label="미리보기 실행 명령" placeholder="npm run dev -- --port {port}" value="' + esc(r.preview_command) + '"></label>' +
+      '<label>찍을 주소 (한 줄에 하나, 5개까지) <textarea data-preview-paths="' + r.id + '" data-draft="preview-paths:' + r.id + '" aria-label="찍을 주소" rows="2">' + esc(r.preview_paths) + '</textarea></label></div>' +
+      '<label><input type="checkbox" aria-label="결과 화면 찍기" data-preview-enabled="' + r.id + '" data-draft="preview-enabled:' + r.id + '"' + (r.preview_enabled ? ' checked' : '') + '> 결과 화면 찍기</label> ' +
+      '<button data-preview-save="' + r.id + '">저장</button> <span class="muted" data-preview-msg="' + r.id + '" aria-live="polite"></span></details>').join('') +
     '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + (repoRows || '<tr><td colspan="5" class="muted">레포가 없습니다. 아래에서 만들거나 가져오세요.</td></tr>') + '</table>' +
     '<p><label>레포 이름 <input id="repo-name" aria-label="레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
     '<label>공개 범위 <select id="repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label> ' +
@@ -1212,6 +1249,7 @@ async function render() {
       app.innerHTML = goalDetailHtml(d, inbox.items.filter(item => item.goal_id === d.goal.id));
       restoreDrafts();
       wireInboxActions();
+      app.querySelectorAll('[data-preview]').forEach(btn => { btn.onclick = () => openPreview(Number(btn.dataset.preview)); });
       const applyTab = (label) => {
         document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== label; });
         document.querySelectorAll('[data-goal-tab]').forEach(el => el.classList.toggle('active', el.dataset.goalTab === label));
@@ -1627,6 +1665,19 @@ async function render() {
           msg.textContent = e.message;
         }
       };
+      restoreDrafts();
+      app.querySelectorAll('[data-preview-save]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.dataset.previewSave;
+          const value = name => app.querySelector('[data-preview-' + name + '="' + id + '"]');
+          const msg = value('msg');
+          try {
+            await api('/api/repos/' + id, { method: 'PATCH', body: JSON.stringify({ preview_command: value('command').value, preview_paths: value('paths').value, preview_enabled: value('enabled').checked }) });
+            for (const name of ['command', 'paths', 'enabled']) drafts.delete('preview-' + name + ':' + id);
+            msg.textContent = '저장했습니다. 다음 리뷰 통과부터 적용됩니다.';
+          } catch (e) { msg.textContent = e.message; }
+        };
+      });
       document.getElementById('repo-create').onclick = () => addRepo('create');
       document.getElementById('repo-clone').onclick = () => addRepo('clone');
       app.querySelectorAll('[data-provider-login]').forEach(btn => {

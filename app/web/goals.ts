@@ -213,6 +213,7 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     .all(goalId);
   return ok({
     goal,
+    previews: db.prepare(`SELECT id, path, device, before_file IS NOT NULL AS has_before, changed, created_at FROM goal_previews WHERE goal_id = ? ORDER BY id`).all(goalId),
     pr_check: prCheck ? { ...prCheck, detail: undefined, checks: checks?.ok ? (checks.value.checks ?? []) : [] } : null,
     pending_controls: pendingControls,
     active_runs: withRunLiveness(activeRuns as Array<Record<string, unknown>>),

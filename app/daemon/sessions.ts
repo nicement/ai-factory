@@ -323,6 +323,7 @@ export interface LoopDeps {
   repoRoot: string;
   workRoot: string;
   transcriptsDir?: string;
+  previewsDir?: string;
   viewPr?: (target: string, repo?: string) => string | Promise<string>;
   checkLog?: (repo: string, jobId: string) => string | Promise<string>;
   expectedAccount: { email: string; orgName: string; claudeAccountId: number };
