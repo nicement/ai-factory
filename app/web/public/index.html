@@ -261,6 +261,10 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
 #palette-list a { display: flex; justify-content: space-between; gap: 12px; padding: 10px; border-radius: 6px; color: var(--text); text-decoration: none; }
 #palette-list a span { color: var(--muted); font-size: 12px; flex: none; }
 #palette-list a[aria-selected="true"], #palette-list a:hover { background: var(--surface-muted); }
+.pr-check { margin: 8px 0; }
+.pr-check div { padding: 4px 0; }
+.pr-passing { color: var(--success); }
+.pr-failing, .pr-conflict { color: var(--danger); }
 @media (max-width: 720px) {
   body { padding-bottom: calc(68px + env(safe-area-inset-bottom)); -webkit-text-size-adjust: 100%; }
   header { padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }

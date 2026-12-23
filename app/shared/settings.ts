@@ -26,6 +26,7 @@ export const SETTING_REGISTRY: readonly SettingDefinition[] = [
   { key: 'rule_master_auto_resolve', type: 'boolean', default: '1' },
   { key: 'rule_report_no_pr', type: 'boolean', default: '1' },
   { key: 'rule_max_fix_rounds', type: 'number', default: '2', min: 0, max: 10 },
+  { key: 'rule_pr_followup', type: 'boolean', default: '1' },
   { key: 'rule_agent_add_steps', type: 'boolean', default: '1' },
   { key: 'rule_gate_mode', type: 'string', default: 'enforce', allowed: ['off', 'observe', 'enforce'] },
   { key: 'rule_auto_approve_low_risk', type: 'boolean', default: '1' },

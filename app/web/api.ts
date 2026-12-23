@@ -186,6 +186,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
                 (SELECT author FROM goal_messages m WHERE m.goal_id = g.id ORDER BY m.id DESC LIMIT 1) AS last_author,
                 (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id AND t.status = 'done') AS tasks_done,
                 (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id) AS tasks_total,
+                (SELECT state FROM pr_checks p WHERE p.goal_id = g.id) AS pr_state,
                 (SELECT COUNT(*) FROM human_requests hr WHERE hr.goal_id = g.id AND hr.kind = 'question') AS human_questions,
                 (SELECT COUNT(*) FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage') AS master_resolved,
                 EXISTS (SELECT 1 FROM plans pl WHERE pl.goal_id = g.id AND pl.status = 'approved') AS plan_approved

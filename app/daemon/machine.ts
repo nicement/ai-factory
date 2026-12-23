@@ -41,6 +41,8 @@ export type GoalEvent =
   | 'account_mismatch'
   | 'merged'
   | 'owner_fix'
+  | 'pr_fix'
+  | 'pr_blocked'
   | 'closed_without_merge';
 
 export interface TransitionOptions {
@@ -194,8 +196,11 @@ export function transition(
         : { ok: false, to: from, reason: 'invalid' };
     case 'ready_to_merge':
       if (event === 'merged') return { ok: true, to: 'done' };
-      if (event === 'closed_without_merge') return { ok: true, to: 'waiting_human' };
+      if (event === 'closed_without_merge' || event === 'pr_blocked') return { ok: true, to: 'waiting_human' };
+      if (event === 'pr_fix') return { ok: true, to: 'fixing' };
       return { ok: false, to: from, reason: 'invalid' };
+    case 'waiting_human':
+      return event === 'merged' ? { ok: true, to: 'done' } : { ok: false, to: from, reason: 'invalid' };
     default:
       return { ok: false, to: from, reason: 'invalid' };
   }

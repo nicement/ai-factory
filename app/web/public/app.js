@@ -35,13 +35,28 @@ function goalStepsHtml(g) {
   return '<div class="steps" role="img" aria-label="' + esc(label) + '">' + GOAL_STEPS.map((_, i) =>
     '<span class="' + (i < step ? 'past' : i === step ? (stopped ? 'stop' : 'status-bg-' + esc(g.status)) : 'next') + '"></span>').join('') + '</div>';
 }
+const PR_STATE_LABELS = { pending: 'GitHub 테스트 중', failing: '테스트 실패', conflict: '충돌', passing: '테스트 통과', none: '자동 테스트 없음', attention: '검사 확인 필요', unknown: '테스트 상태 확인 중' };
+function goalStatusText(g) {
+  return g.status === 'ready_to_merge' && g.pr_state === 'pending' ? PR_STATE_LABELS.pending : statusLabel(g.status);
+}
+function prCheckHtml(check) {
+  if (!check) return '';
+  const marks = { pass: '통과', fail: '실패', pending: '진행 중', attention: '확인 필요' };
+  const checks = check.checks || [];
+  const passed = checks.filter(c => c.result === 'pass').length;
+  return '<details class="pr-check" data-keep="pr-check"><summary>PR 상태: <b class="pr-' + esc(check.state) + '">' + esc(PR_STATE_LABELS[check.state] || check.state) + '</b>' +
+    (checks.length ? ' <span class="muted">' + passed + '/' + checks.length + ' 통과</span>' : '') + (check.fix_rounds ? ' <span class="muted">· 자동 수정 ' + esc(check.fix_rounds) + '회</span>' : '') + '</summary>' +
+    (checks.map(c => '<div><span class="pr-' + (c.result === 'pass' ? 'passing' : c.result === 'fail' ? 'failing' : 'pending') + '">' + marks[c.result] + '</span> ' +
+      (/^https:\/\//.test(c.url || '') ? '<a href="' + esc(c.url) + '" target="_blank" rel="noreferrer">' + esc(c.name) + '</a>' : esc(c.name)) + '</div>').join('') || '<div class="muted">표시할 검사가 없습니다.</div>') +
+    '<div class="muted">마지막 확인 ' + shortTs(check.checked_at) + '</div></details>';
+}
 function goalCardHtml(g, run) {
   const now = run
     ? '<div class="goal-now">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + '<span><b>' + esc(roleLabel[run.role] || run.role) + '</b> ' +
       (run.last_preview ? esc(shortText(plainPreview(run.last_preview), 90)) : esc(livenessLabel(run))) + '</span></div>'
     : g.last_message ? '<div class="goal-now muted">' + esc(shortText(g.last_message, 90)) + '</div>' : '';
   return '<a class="goal-card" href="#/goals/' + g.id + '">' +
-    '<div class="goal-card-head"><b>' + esc(g.title) + '</b><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></div>' +
+    '<div class="goal-card-head"><b>' + esc(g.title) + '</b><span class="kind status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + '</span></div>' +
     goalStepsHtml(g) + now +
     '<div class="muted">' + (g.tasks_total ? '작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · ' : '') + fmtMoney(g.cost_usd) +
     (run ? ' · ' + elapsedText(run.started_at) + '째' : '') + '</div></a>';
@@ -175,7 +190,7 @@ function overviewHtml(o, inbox, repos) {
     (active.slice(0, HOME_ACTIVE_LIMIT).map(g => goalCardHtml(g, activeRuns.find(r => r.goal_id === g.id))).join('') ||
       '<p class="muted">진행 중인 목표가 없습니다.' + (shown.length ? '' : ' 위에 할 일을 적으면 바로 시작합니다.') + '</p>') + '</section>' +
     (finished.length ? '<section><div class="section-head"><h2>최근 끝난 일</h2><a href="#/goals">모두 보기</a></div>' + finished.map(g =>
-      '<div class="done-row"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><span class="status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></div>').join('') + '</section>' : '') +
+      '<div class="done-row"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><span class="status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + '</span></div>').join('') + '</section>' : '') +
     '<div class="stat-line"><span>수행 중 에이전트 <b>' + esc(activeRuns.length) + '/' + esc(o.account.max_concurrency) + '</b></span>' +
     '<span>오늘 비용 <b>' + fmtMoney(o.today_cost_usd || 0) + '</b></span><span>오늘 run <b>' + esc(o.today_runs || 0) + '</b></span>' +
     (o.accounts || []).filter(c => c.limit_status === 'limited').map(c => '<span class="expiry-warn">' + esc(c.display_name) + ' 사용 한도 도달' + (c.limited_until ? ' · 해제 ' + shortTs(c.limited_until) : '') + '</span>').join('') +
@@ -286,7 +301,7 @@ async function wirePush() {
 }
 function goalsHtml(goals) {
   const rows = goals.map(g =>
-    '<tr><td class="muted">#' + g.id + '</td><td class="g-main"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td class="g-status"><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></td>' +
+    '<tr><td class="muted">#' + g.id + '</td><td class="g-main"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td class="g-status"><span class="kind status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + '</span></td>' +
     '<td>' + (g.tasks_total ? esc(g.tasks_done) + '/' + esc(g.tasks_total) : '<span class="muted">-</span>') + '</td><td>' +
     esc(g.factory_id) + '</td><td class="g-repo">' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td class="g-cost">' + fmtMoney(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
   const emptyRow = goals.length ? '' : '<tr class="empty"><td colspan="9" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
@@ -316,7 +331,7 @@ function goalControlsHtml(status, pending) {
     return '<span class="muted">사용량 한도 회복을 기다리는 중입니다.</span> ' + cancel;
   }
   if (status === 'ready_to_merge') {
-    return '<span class="muted">PR merge는 GitHub에서 하세요.</span> ' + cancel;
+    return '<span class="muted">merge는 GitHub에서 하세요.</span> ' + cancel;
   }
   return pause + cancel;
 }
@@ -391,10 +406,11 @@ function goalDetailHtml(d, todo) {
     '<tr><td>' + esc(REQUEST_KIND_LABELS[r.kind] || r.kind) + '</td><td class="pre-wrap">' + promptHtml(r.prompt) + '</td><td>' + esc(REQUEST_STATUS_LABELS[r.status] || r.status) + '</td><td class="pre-wrap">' + esc(shortText(r.answer, 240)) + '</td></tr>').join('');
   const tasksDone = d.tasks.filter(t => t.status === 'done').length;
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' + activeHtml +
-    '<p><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span> <span class="muted">공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
+    '<p><span class="kind status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + '</span> <span class="muted">공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 작업 ' + esc(tasksDone) + '/' + esc(d.tasks.length) + ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</span></p>' +
     goalControlsHtml(g.status, d.pending_controls) +
     (g.status === 'done' || g.status === 'cancelled' ? '' : '<details data-keep="goal-budget"><summary>예산 ' + (g.budget_usd === null ? '제한 없음' : fmtMoney(g.budget_usd)) + '</summary><label>예산($) <input id="goal-budget" aria-label="목표 예산 달러" type="number" min="0" step="0.01" placeholder="제한 없음" value="' + esc(g.budget_usd === null ? '' : g.budget_usd) + '"></label> <button id="goal-budget-save">예산 저장</button></details>') +
+    prCheckHtml(d.pr_check) +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     (todo && todo.length ? '<section class="todo"><h2>지금 할 일</h2>' + todo.map(item => inboxCardHtml(item, false)).join('') + '</section>' : '') +
     '<div class="tabs" role="tablist">' +
@@ -833,7 +849,7 @@ function kanbanHtml(data, opts) {
         '<div class="kanban-foot">' + (g.status === 'ready_to_merge' ? '<span class="merge-badge">병합 준비</span>' : '') + action + '</div>' : '';
       return '<div class="kanban-card">' +
         '<div class="kanban-card-top"><span class="kanban-id">#' + esc(g.id) + '</span>' +
-        '<span class="kanban-chip status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + (g.archived ? ' · 보관됨' : '') + '</span></div>' +
+        '<span class="kanban-chip status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + (g.archived ? ' · 보관됨' : '') + '</span></div>' +
         '<a class="kanban-title" href="#/goals/' + g.id + '">' + esc(g.title) + '</a>' +
         '<span class="kanban-repo">' + esc(g.repo_name) + '</span>' +
         '<div class="kanban-meta"><span>' + esc(g.factory_id || '-') + '</span><span>우선순위 ' + esc(g.priority) + '</span><span>' + fmtMoney(g.cost_usd) + '</span></div>' +
@@ -985,6 +1001,7 @@ const SETTING_LABELS = {
   max_parallel: { label: '동시 실행 상한', unit: '개', desc: '한 번에 동시에 실행하는 작업 수의 상한입니다. (1–8)' },
   global_rules: { label: '글로벌 규칙', unit: '', desc: '모든 목표에 적용되는 규칙입니다. 한 줄에 하나씩 적으세요. 계획과 리뷰 프롬프트에 들어갑니다.', textarea: true },
   rule_master_auto_resolve: { label: '마스터 자동 해결', unit: '', desc: '막힌 일을 사람에게 묻기 전에 마스터가 먼저 판단합니다.', toggle: true },
+  rule_pr_followup: { label: 'PR 자동 마무리', unit: '', desc: 'PR의 GitHub 테스트가 실패하거나 기본 브랜치와 충돌하면 고쳐서 같은 PR에 올립니다. 횟수는 리뷰 수정 상한을 따릅니다.', toggle: true },
   rule_report_no_pr: { label: '보고서 PR 금지', unit: '', desc: '보고서·계획서 목표는 PR 없이 보고서로 끝냅니다.', toggle: true },
   rule_max_fix_rounds: { label: '리뷰 수정 상한', unit: '회', desc: '리뷰 지적을 자동으로 고치는 최대 횟수입니다.' },
   rule_agent_add_steps: { label: '에이전트 단계 추가', unit: '', desc: '필요하면 검증·보안 단계를 에이전트가 판단해 추가합니다.', toggle: true },
@@ -1139,7 +1156,7 @@ async function render() {
             (pr.pr ? '<a href="' + esc(pr.pr.ref) + '" target="_blank" rel="noreferrer">' + esc(pr.pr.ref) + '</a> ' : '<span class="muted">PR 없음</span>') +
             (pr.branch ? '<span class="muted">브랜치 ' + esc(pr.branch.ref) + '</span> ' : '') +
             (pr.commit ? '<span class="muted">커밋 ' + esc(pr.commit.ref) + '</span> ' : '') +
-            '<span class="muted">· CI 상태는 GitHub에서 확인</span>';
+            (d.pr_check ? '<span class="muted">· ' + esc(PR_STATE_LABELS[d.pr_check.state] || d.pr_check.state) + '</span>' : '');
         }
       } catch (e) {
         const prEl = document.getElementById('pr-card');

@@ -15,6 +15,7 @@ import type { GoalRow } from './core.ts';
 import { branchName, worktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand } from './git.ts';
 import { detectLimitSignal, canStartRun, canAutoResume, probeDelayMs, MAX_AUTO_RESUME_PROBES } from './limits.ts';
 import { storeRunMessage, markRunHot, mergeToolResultFile } from './run_messages.ts';
+import { followOpenPr } from './prfollow.ts';
 import { parsePrView, defaultViewPr, prTargetFromArtifactRef } from './merge.ts';
 import {
   recordAssumption,
@@ -271,8 +272,12 @@ export async function checkMergeReadyGoals(
 ): Promise<{ checked: number; merged: number; closed: number; open: number; unknown: number }> {
   const summary = { checked: 0, merged: 0, closed: 0, open: 0, unknown: 0 };
   const goals = db
-    .prepare(`SELECT id, factory_id, repo_id FROM goals WHERE status = 'ready_to_merge'`)
-    .all() as Array<{ id: number; factory_id: string | null; repo_id: number }>;
+    .prepare(
+      `SELECT id, factory_id, repo_id, status FROM goals
+        WHERE status = 'ready_to_merge'
+           OR (status = 'waiting_human' AND EXISTS (SELECT 1 FROM artifacts a WHERE a.goal_id = goals.id AND a.kind = 'pr'))`,
+    )
+    .all() as Array<{ id: number; factory_id: string | null; repo_id: number; status: string }>;
   const viewPr = deps.viewPr ?? defaultViewPr;
   const executeGit = deps.executeGit ?? defaultExecuteGit;
   for (const goal of goals) {
@@ -302,8 +307,10 @@ export async function checkMergeReadyGoals(
       .prepare(`SELECT name FROM repos WHERE id = ?`)
       .get(goal.repo_id) as { name: string } | undefined;
     let view;
+    let viewText = '';
     try {
-      view = parsePrView(viewPr(branch, prRepo?.name));
+      viewText = await viewPr(branch, prRepo?.name);
+      view = parsePrView(viewText);
     } catch {
       summary.unknown += 1;
       continue;
@@ -313,6 +320,7 @@ export async function checkMergeReadyGoals(
       summary.unknown += 1;
       continue;
     }
+    if (goal.status === 'waiting_human' && view.state !== 'merged') continue;
     if (view.state === 'merged') {
       const result = setGoalStatus(db, full, 'merged');
       if (!result.ok) {
@@ -379,6 +387,7 @@ export async function checkMergeReadyGoals(
       summary.closed += 1;
     } else if (view.state === 'open') {
       summary.open += 1;
+      if (full.status === 'ready_to_merge') await followOpenPr(db, deps, goal.id, viewText);
     } else {
       summary.unknown += 1;
     }

@@ -161,6 +161,8 @@ export function pushItems(db: DatabaseSync): PushItem[] {
          FROM human_requests hr LEFT JOIN goals g ON g.id = hr.goal_id
         WHERE hr.status = 'open'
           AND NOT (? = 1 AND hr.kind = 'question' AND g.status = 'waiting_human'
+            AND hr.prompt NOT LIKE '%결정할 것: 고치는 방법을 적고 다시 시작할지%'
+            AND hr.prompt NOT LIKE '%리뷰 수정 라운드 상한에 닿았습니다%'
             AND hr.created_at > datetime('now', ?)
             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.goal_id = hr.goal_id AND e.kind = 'master_triage'
               AND e.message LIKE 'request ' || hr.id || ':%'))

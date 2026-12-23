@@ -71,9 +71,9 @@ import { runSession, isDeferredOutcome, stopRequested, STOP_POLL_MS } from './ru
 import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
 
 
-const LATEST_PLAN_TASKS_SQL = `AND (plan_id = (SELECT MAX(id) FROM plans WHERE plans.goal_id = tasks.goal_id) OR NOT EXISTS (SELECT 1 FROM plans WHERE plans.goal_id = tasks.goal_id))`;
+export const LATEST_PLAN_TASKS_SQL = `AND (plan_id = (SELECT MAX(id) FROM plans WHERE plans.goal_id = tasks.goal_id) OR NOT EXISTS (SELECT 1 FROM plans WHERE plans.goal_id = tasks.goal_id))`;
 
-function nextFixKey(db: DatabaseSync, goalId: number, prefix: string): string {
+export function nextFixKey(db: DatabaseSync, goalId: number, prefix: string): string {
   const rows = db
     .prepare(`SELECT key FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'fix'`)
     .all(goalId) as Array<{ key: string }>;
@@ -154,6 +154,40 @@ function changedOutsideScope(
       .filter(Boolean);
   const inherited = new Set(mergedBranches.flatMap(changed));
   return filesOutsideScope(changed('HEAD'), ownedPaths).filter((file) => !inherited.has(file));
+}
+
+function startBaseMerge(
+  executeGit: (argv: string[]) => void,
+  repoRoot: string,
+  worktree: string,
+  defaultBranch: string,
+): boolean {
+  const merging = (): boolean => {
+    try {
+      executeGit(['git', '-C', worktree, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD']);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (merging()) return true;
+  try {
+    executeGit(buildFetchCommand(repoRoot));
+    executeGit(['git', '-C', worktree, 'merge', '--no-ff', '--no-edit', `origin/${defaultBranch}`]);
+    return true;
+  } catch {
+    return merging();
+  }
+}
+
+function hasConflictMarkers(gitOutput: (argv: string[]) => string, worktree: string): boolean {
+  return gitOutput(['git', '-C', worktree, 'diff', '--name-only', '--diff-filter=U', '-z'])
+    .split('\0')
+    .filter(Boolean)
+    .some((file) => {
+      const absolute = path.join(worktree, file);
+      return fs.existsSync(absolute) && /^(<<<<<<<|>>>>>>>) /m.test(fs.readFileSync(absolute, 'utf-8'));
+    });
 }
 
 function collectReport(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, runId: number): void {
@@ -847,7 +881,7 @@ export async function runGoalStep(
         body: review.verdict === 'pass'
           ? isReport
             ? '리뷰 통과. 보고서를 대시보드에 올리고 목표를 완료합니다. PR은 만들지 않습니다.'
-            : '리뷰 통과. merge 준비 상태로 넘깁니다.'
+            : '리뷰 통과. GitHub 테스트 결과를 확인한 뒤 merge를 요청합니다.'
           : '리뷰 수정 요청:\n' + (review.findings ?? []).map((f) => `- ${f.summary ?? ''}`).join('\n'),
         runId: outcome.runId,
       });
@@ -863,6 +897,7 @@ export async function runGoalStep(
         const prArtifact = db
           .prepare(`SELECT ref FROM artifacts WHERE goal_id = ? AND kind = 'pr' ORDER BY id DESC LIMIT 1`)
           .get(goalId) as { ref: string } | undefined;
+        if (deps.viewPr && prArtifact) return { goalId, status: 'ready_to_merge', prBranch };
         db.prepare(
           `INSERT INTO human_requests (goal_id, kind, prompt, created_run_id) VALUES (?, 'merge_ready', ?, ?)`,
         ).run(
@@ -965,7 +1000,7 @@ export async function runTaskStage(
       });
       return { ok: false };
     }
-    const contractParsed = parseJson<{ verify_cmd: string; owned_paths?: string[] }>(task.contract);
+    const contractParsed = parseJson<{ verify_cmd: string; owned_paths?: string[]; merge_base?: boolean }>(task.contract);
     if (!contractParsed.ok) {
       insertEvent(db, {
         actorType: 'daemon',
@@ -1109,6 +1144,14 @@ export async function runTaskStage(
         }
       }
     }
+    if (contract.merge_base && !startBaseMerge(executeGit, repoRoot, worktreeAbs, repo.default_branch)) {
+      withTransaction(db, () => {
+        db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
+        const current = getGoal(db, goal.id);
+        if (current) setGoalStatus(db, current, 'escalate', { reason: '기본 브랜치를 작업 공간에 합치기 시작하지 못했습니다. 레포 상태를 확인하고 다시 시작하세요.' });
+      });
+      return { ok: false };
+    }
     const knowledge = knowledgePrompt(db, goal.repo_id);
     const outcome = await runSession(db, deps, {
       goalId: goal.id,
@@ -1220,7 +1263,7 @@ export async function runTaskStage(
         uncommitted = '';
         ahead = -1;
       }
-      if (uncommitted) {
+      if (uncommitted && !hasConflictMarkers(gitOutput, worktreeAbs)) {
         try {
           executeGit(['git', '-C', worktreeAbs, 'add', '-A']);
           executeGit(['git', '-C', worktreeAbs, 'commit', '-m', task.title]);

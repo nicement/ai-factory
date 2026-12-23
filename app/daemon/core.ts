@@ -32,7 +32,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 14;
+export const LATEST_SCHEMA_VERSION = 15;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 export const MAX_GOAL_STEPS = 12;
@@ -444,7 +444,7 @@ export function setGoalStatus(
         WHERE goal_id = ? AND kind = 'question' AND status = 'open'`,
     ).run(goal.id);
   }
-  if (event === 'owner_fix') {
+  if (event === 'owner_fix' || event === 'pr_fix') {
     db.prepare(
       `UPDATE human_requests SET status = 'cancelled', answered_at = datetime('now')
         WHERE goal_id = ? AND kind = 'merge_ready' AND status = 'open'`,
@@ -666,6 +666,7 @@ export function applyPendingControls(
             `UPDATE tasks SET status = 'todo', attempts = 0, version = version + 1 WHERE goal_id = ? AND status = 'failed'`,
           ).run(goalId);
           db.prepare(`UPDATE goals SET fix_rounds = 0 WHERE id = ?`).run(goalId);
+          db.prepare(`UPDATE pr_checks SET fix_rounds = 0 WHERE goal_id = ?`).run(goalId);
           setGoalStatus(db, current, 'retry', { resumeTo });
         });
         result = 'retried';

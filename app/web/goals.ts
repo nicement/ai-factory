@@ -67,7 +67,8 @@ export function listGoals(
               (SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE goal_id = g.id) AS cost_usd,
               (SELECT COUNT(*) FROM runs WHERE goal_id = g.id) AS run_count,
               (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id AND t.status = 'done') AS tasks_done,
-              (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id) AS tasks_total
+              (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id) AS tasks_total,
+              (SELECT state FROM pr_checks p WHERE p.goal_id = g.id) AS pr_state
          FROM goals g JOIN repos r ON r.id = g.repo_id
         ${clause}
         ORDER BY g.priority DESC, g.id DESC`,
@@ -139,6 +140,11 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     )
     .get(goalId) as Record<string, unknown> | undefined;
   if (!goal) return fail(404, 'goal not found');
+  const prCheck = db
+    .prepare(`SELECT state, detail, fix_rounds, checked_at FROM pr_checks WHERE goal_id = ?`)
+    .get(goalId) as { state: string; detail: string; fix_rounds: number; checked_at: string } | undefined;
+  goal['pr_state'] = prCheck?.state ?? null;
+  const checks = prCheck ? parseJson<{ checks?: unknown[] }>(prCheck.detail) : null;
   const plans = db
     .prepare(
       `SELECT id, version, summary, body, status, decided_by, decided_note, created_at, decided_at
@@ -201,6 +207,7 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     .all(goalId);
   return ok({
     goal,
+    pr_check: prCheck ? { ...prCheck, detail: undefined, checks: checks?.ok ? (checks.value.checks ?? []) : [] } : null,
     pending_controls: pendingControls,
     active_runs: withRunLiveness(activeRuns as Array<Record<string, unknown>>),
     plans,
