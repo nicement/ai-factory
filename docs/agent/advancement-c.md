@@ -82,7 +82,7 @@ is not interrupted by a refresh.
 
 ## C9 — Navigation and raw-data formatting
 
-At ≤640px the header nav is a horizontally scrollable row
+Replaced on 2026-12-23 by the bottom menu in DESIGN.md "Layout". At ≤640px the header nav was a horizontally scrollable row
 (`overflow-x: auto`, `flex-wrap: nowrap`); verified live at 640px, the header
 measures `scrollWidth == clientWidth == 640` with no page-level horizontal
 overflow and all 11 links fit on one row. The inbox link is bold when

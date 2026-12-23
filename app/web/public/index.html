@@ -2,9 +2,16 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>AI factory</title>
 <link rel="icon" href="data:,">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AI factory">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#101010">
 <style>
 :root {
   --bg: #101010;
@@ -196,21 +203,113 @@ summary { cursor: pointer; } td { white-space: nowrap; } td.pre-wrap { white-spa
 .kanban-foot button { margin: 0 0 0 auto; padding: 3px 10px; font-size: 12px; }
 .kanban-more { color: var(--muted); font-size: 12px; text-align: center; margin: 4px 0 0; }
 .merge-badge { display: inline-block; background: var(--accent); color: var(--on-accent); border-radius: 9999px; padding: 1px 8px; font-size: 12px; font-weight: 700; }
+[hidden] { display: none !important; }
+.nav-bottom, .kanban-jump { display: none; }
+a.btn.plain { background: transparent; color: var(--text); border-color: var(--border); font-weight: 400; }
+.inbox-actions details { flex: 1 1 100%; margin: 0; }
+header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
+.notice { background: var(--flash-bg); border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.section-head h1, .section-head h2 { margin: 0; }
+.composer textarea { display: block; width: 100%; margin: 0 0 8px; padding: 12px; font-size: 16px; line-height: 1.5; resize: vertical; min-height: 76px; }
+.composer-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.composer-row select { flex: 0 1 260px; min-width: 0; margin: 0; }
+.composer-row button { margin: 0; }
+.composer-row .primary { margin-left: auto; padding: 8px 20px; }
+.composer-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; padding: 8px 0; }
+.composer-more label { display: block; color: var(--muted); font-size: 13px; }
+.composer-more input:not([type="checkbox"]), .composer-more select { display: block; width: 100%; margin: 4px 0 0; }
+.issue-list { margin: 10px 0 0; border: 1px solid var(--border-soft); border-radius: var(--radius); max-height: 320px; overflow-y: auto; }
+.issue-list p { padding: 10px 12px; margin: 0; }
+.issue-list button { display: block; width: 100%; margin: 0; text-align: left; border: 0; border-bottom: 1px solid var(--border-soft); border-radius: 0; padding: 10px 12px; }
+.goal-card { display: block; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin: 8px 0; color: var(--text); text-decoration: none; }
+.goal-card:hover { border-color: var(--accent); }
+.goal-card-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.goal-card-head .kind { flex: none; font-size: 13px; font-weight: 600; }
+.goal-now { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.steps { display: flex; gap: 4px; margin: 10px 0 4px; }
+.steps span { flex: 1; height: 4px; border-radius: 2px; }
+.steps span.next { background: var(--border); }
+.steps span.past { background: var(--accent); }
+.steps span.stop { background: var(--danger); }
+.done-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border-soft); }
+.done-row a { min-width: 0; overflow-wrap: anywhere; }
+.stat-line { display: flex; gap: 6px 18px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin: 0 2px 16px; }
+.stat-line b { color: var(--text); font-family: var(--mono); }
+.todo-answer { flex: 1 1 260px; min-width: 0; }
+.more-list a { display: block; padding: 12px 4px; border-bottom: 1px solid var(--border-soft); color: var(--text); text-decoration: none; }
+.more-list a span { display: block; color: var(--muted); font-size: 13px; }
+@media (max-width: 720px) {
+  body { padding-bottom: calc(68px + env(safe-area-inset-bottom)); -webkit-text-size-adjust: 100%; }
+  header { padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }
+  header a { display: none; }
+  #login-state { margin-left: auto; }
+  main { padding: 14px 12px; }
+  section { padding: 14px; margin-bottom: 12px; }
+  input, select, textarea { font-size: 16px; max-width: 100%; }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea, button, a.btn { min-height: 44px; }
+  a.btn { display: inline-flex; align-items: center; }
+  .nav-bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
+  .nav-bottom a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 60px; color: var(--muted); font-size: 12px; text-decoration: none; }
+  .nav-bottom a[aria-current="page"] { color: var(--accent); font-weight: 700; }
+  .nav-bottom svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .nav-bottom .nav-new { color: var(--accent); }
+  .nav-bottom .badge { position: absolute; top: 4px; left: calc(50% + 6px); font-size: 11px; padding: 0 5px; min-width: 18px; }
+  table { display: block; overflow-x: auto; }
+  th { position: static; }
+  .goals-table, .goals-table tbody, .settings-table, .settings-table tbody { display: block; overflow: visible; }
+  .goals-table tr:first-child, .settings-table tr:first-child { display: none; }
+  .goals-table tr:first-child:last-child, .goals-table tr.empty { display: block; }
+  .goals-table tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
+  .goals-table td { display: none; border: 0; padding: 0; white-space: normal; }
+  .goals-table td.g-main, .goals-table td.g-status, .goals-table td.g-repo, .goals-table td.g-cost, .goals-table tr.empty td { display: block; }
+  .goals-table td.g-main a { font-size: 15px; font-weight: 600; text-decoration: none; color: var(--text); }
+  .goals-table td.g-repo, .goals-table td.g-cost { color: var(--muted); font-size: 13px; }
+  .goals-table td.g-cost, .goals-table td.g-status { text-align: right; }
+  .settings-table tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
+  .settings-table td { display: block; border: 0; padding: 2px 0; white-space: normal; }
+  .settings-table input, .settings-table select, .settings-table textarea { width: 100%; }
+  .inbox-actions input, .todo-answer { flex: 1 1 100%; width: 100%; margin: 0; }
+  .inbox-actions button, .inbox-actions .btn { flex: 1 1 auto; justify-content: center; margin: 0; }
+  .tabs { overflow-x: auto; padding-bottom: 4px; }
+  .tabs button { flex: none; white-space: nowrap; margin: 0; }
+  .composer-row select { flex: 1 1 100%; }
+  .composer-row button { flex: 1 1 auto; }
+  .kanban-filters label { flex: 1 1 100%; }
+  .kanban-filters input[type="text"], .kanban-filters input:not([type]), .kanban-filters select { flex: 1; min-width: 0; }
+  .kanban-summary { margin-left: 0; }
+  .kanban-jump { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 10px; }
+  .kanban-jump button { flex: none; margin: 0; padding: 6px 12px; white-space: nowrap; }
+  .kanban-col { flex: 0 0 100%; max-height: none; }
+  .bubble { max-width: 94%; }
+  .wide-only { display: none; }
+  .cards .card { flex: 1 1 calc(50% - 6px); min-width: 0; }
+  .card .num { font-size: 22px; overflow-wrap: anywhere; }
+  .bubble.tool, .bubble.tool-result, .bubble.thinking { max-width: 100%; }
+}
 </style>
 </head>
 <body>
 <header>
 <span class="brand">AI factory</span>
-<a href="#/">개요</a>
-<a href="#/goals">목표</a>
-<a href="#/inbox" id="nav-inbox">개입함 <span class="badge zero" id="inbox-badge" aria-live="polite">0</span></a>
-<a href="#/kanban">칸반</a>
-<a href="#/usage">사용량</a>
-<a href="#/ops">운영</a>
-<a href="#/settings">설정</a>
+<a href="#/" data-nav="">홈</a>
+<a href="#/new" data-nav="new">맡기기</a>
+<a href="#/goals" data-nav="goals">목표</a>
+<a href="#/inbox" id="nav-inbox" data-nav="inbox">개입함 <span class="badge zero" id="inbox-badge" aria-live="polite">0</span></a>
+<a href="#/kanban" data-nav="kanban">칸반</a>
+<a href="#/usage" data-nav="usage">사용량</a>
+<a href="#/ops" data-nav="ops">운영</a>
+<a href="#/settings" data-nav="settings">설정</a>
 <span id="login-state" class="muted"></span>
 </header>
 <main id="app"><p>불러오는 중…</p></main>
+<nav class="nav-bottom" aria-label="주요 메뉴">
+<a href="#/" data-nav=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>홈</a>
+<a href="#/inbox" data-nav="inbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5"/></svg>개입함<span class="badge zero" id="inbox-badge-bottom">0</span></a>
+<a href="#/new" data-nav="new" class="nav-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>맡기기</a>
+<a href="#/goals" data-nav="goals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>목표</a>
+<a href="#/more" data-nav="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>더보기</a>
+</nav>
 
 <script src="/app.js"></script>
 </body>

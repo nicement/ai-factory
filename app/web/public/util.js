@@ -104,6 +104,7 @@ function messageText(m) {
   return raw;
 }
 function inputHasFocus() {
+  if (app.querySelector('.issue-list')) return true;
   const active = document.activeElement;
   return !!active && app.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
 }
@@ -141,19 +142,60 @@ function drawFaviconDot() {
   }
   link.href = canvas.toDataURL();
 }
+function showAttention() {
+  for (const el of [badge, document.getElementById('inbox-badge-bottom')]) {
+    if (!el) continue;
+    el.textContent = String(attention.total);
+    el.classList.toggle('zero', attention.total === 0);
+    el.classList.toggle('hot', attention.total > 0);
+  }
+  const navInbox = document.getElementById('nav-inbox');
+  if (navInbox) navInbox.classList.toggle('attention', attention.total > 0);
+  document.title = attention.total > 0 ? '(' + attention.total + ') AI factory' : 'AI factory';
+  drawFaviconDot();
+}
+const MENU_PAGES = ['', 'new', 'goals', 'inbox', 'kanban', 'usage', 'ops', 'settings', 'more'];
+const MORE_PAGES = ['kanban', 'usage', 'ops', 'settings', 'accounts', 'activity', 'templates', 'rules'];
+function showCurrentMenu(page) {
+  for (const link of document.querySelectorAll('[data-nav]')) {
+    const target = link.dataset.nav;
+    const parent = page === 'plans' ? 'inbox' : page === 'runs' ? 'goals' : MENU_PAGES.includes(page) || MORE_PAGES.includes(page) ? page : '';
+    const inMore = target === 'more' && MORE_PAGES.includes(parent);
+    if (target === parent || inMore) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
+const drafts = new Map();
+const openDetails = new Set();
+app.addEventListener('input', (event) => {
+  const key = event.target.dataset && event.target.dataset.draft;
+  if (key) drafts.set(key, event.target.type === 'checkbox' ? event.target.checked : event.target.value);
+});
+app.addEventListener('toggle', (event) => {
+  const key = event.target.dataset && event.target.dataset.keep;
+  if (!key) return;
+  if (event.target.open) openDetails.add(key);
+  else openDetails.delete(key);
+}, true);
+function restoreDrafts() {
+  for (const el of app.querySelectorAll('[data-draft]')) {
+    if (!drafts.has(el.dataset.draft)) continue;
+    const value = drafts.get(el.dataset.draft);
+    if (el.type === 'checkbox') el.checked = value;
+    else if (el.tagName !== 'SELECT' || [...el.options].some((option) => option.value === value)) el.value = value;
+  }
+  for (const el of app.querySelectorAll('details[data-keep]')) if (openDetails.has(el.dataset.keep)) el.open = true;
+}
+function clearDrafts(prefix) {
+  for (const key of [...drafts.keys()]) if (key.startsWith(prefix)) drafts.delete(key);
+}
 async function refreshAttention() {
   try {
     attention = await api('/api/attention');
   } catch (e) {
     return;
   }
-  badge.textContent = String(attention.total);
-  badge.classList.toggle('zero', attention.total === 0);
-  badge.classList.toggle('hot', attention.total > 0);
-  const navInbox = document.getElementById('nav-inbox');
-  if (navInbox) navInbox.classList.toggle('attention', attention.total > 0);
-  document.title = attention.total > 0 ? '(' + attention.total + ') AI factory' : 'AI factory';
-  drawFaviconDot();
+  showAttention();
 }
 function loginForm() {
   return '<section><h1>로그인</h1><p class="muted">대시보드 모든 화면에 로그인이 필요합니다. 운영자 토큰을 입력하세요.</p>' +
@@ -172,6 +214,8 @@ function wireLogin() {
       const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, token }) });
       loggedIn = true;
       loginState.textContent = '운영자: ' + esc(data.login);
+      refreshAttention();
+      startStream();
       render();
     } catch (e) {
       document.getElementById('login-msg').textContent = e.message;

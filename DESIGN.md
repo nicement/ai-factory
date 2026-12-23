@@ -64,6 +64,21 @@ Light polarity keeps the same roles on a paper-white canvas with
   brand mark, muted links that brighten on hover; the inbox link turns
   pink and bold when attention is needed.
 
+## Layout
+
+- Home order: what needs the owner, the composer, running goals, finished
+  goals, one line of numbers. At most 3 to-do cards and 6 goals; the rest
+  is one link away.
+- One filled green button per card, for the action most likely wanted.
+  Everything else is a hairline button.
+- Below 720px: bottom menu with five entries, one column, 44px touch
+  targets, 16px inputs (smaller ones make iOS zoom). Tables scroll inside
+  their section or turn into lists; the page itself never scrolls sideways.
+- Goal progress is a five-part bar: plan, approval, run, review, done.
+  Green is finished, the status color is current, pink is stopped.
+- Live updates must not lose typed text. Inputs that survive a re-render
+  carry `data-draft`; open sections carry `data-keep`.
+
 ## Rules for agents
 
 - Use the CSS tokens; never hard-code colors in components.

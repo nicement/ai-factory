@@ -1,48 +1,56 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 export interface UpdateInfo {
   behind: number;
   latest_tag: string | null;
   current_tag: string | null;
 }
-let updateCache: { info: UpdateInfo; at: number } = {
-  info: { behind: 0, latest_tag: null, current_tag: null },
-  at: 0,
-};
-export function updateInfo(): UpdateInfo {
-  if (Date.now() - updateCache.at < 60000) return updateCache.info;
-  const info: UpdateInfo = { behind: 0, latest_tag: null, current_tag: null };
-  try {
-    execFileSync('git', ['fetch', '--quiet', '--tags', 'origin'], { timeout: 15000 });
-    const latest = execFileSync('git', ['tag', '--list', 'v*', '--sort=-v:refname'], { encoding: 'utf-8', timeout: 5000 }).trim().split('\n')[0];
-    info.latest_tag = latest || null;
-    try {
-      info.current_tag = execFileSync('git', ['describe', '--tags', '--abbrev=0'], { encoding: 'utf-8', timeout: 5000 }).trim() || null;
-    } catch {
-      info.current_tag = null;
-    }
-    if (latest) {
-      info.behind = Number(execFileSync('git', ['rev-list', '--count', `HEAD..${latest}`], { encoding: 'utf-8', timeout: 5000 }).trim()) || 0;
-    }
-  } catch {
-    info.behind = 0;
-  }
-  updateCache = { info, at: Date.now() };
-  return info;
+const STATUS_CACHE_MS = 60000;
+const execFileAsync = promisify(execFile);
+
+async function commandOutput(command: string, args: string[], timeout: number): Promise<string> {
+  const { stdout } = await execFileAsync(command, args, { timeout });
+  return stdout.trim();
 }
-let githubAccountCache: { login: string | null; at: number } = { login: null, at: 0 };
-export function githubAccount(): string | null {
-  if (Date.now() - githubAccountCache.at < 60000) return githubAccountCache.login;
-  let login: string | null = null;
-  try {
-    login = execFileSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf-8', timeout: 5000 }).trim() || null;
-  } catch {
-    login = null;
-  }
-  githubAccountCache = { login, at: Date.now() };
-  return login;
+
+function backgroundValue<T>(initial: T, load: () => Promise<T>): () => T {
+  let value = initial;
+  let loadedAt = 0;
+  let loading = false;
+  return () => {
+    if (!loading && Date.now() - loadedAt >= STATUS_CACHE_MS) {
+      loading = true;
+      load()
+        .then((next) => {
+          value = next;
+        })
+        .catch(() => {})
+        .finally(() => {
+          loadedAt = Date.now();
+          loading = false;
+        });
+    }
+    return value;
+  };
 }
+
+export const updateInfo = backgroundValue<UpdateInfo>(
+  { behind: 0, latest_tag: null, current_tag: null },
+  async () => {
+    await commandOutput('git', ['fetch', '--quiet', '--tags', 'origin'], 15000).catch(() => '');
+    const latest = (await commandOutput('git', ['tag', '--list', 'v*', '--sort=-v:refname'], 5000)).split('\n')[0] || null;
+    const current = await commandOutput('git', ['describe', '--tags', '--abbrev=0'], 5000).catch(() => '');
+    const behind = latest ? Number(await commandOutput('git', ['rev-list', '--count', `HEAD..${latest}`], 5000)) || 0 : 0;
+    return { behind, latest_tag: latest, current_tag: current || null };
+  },
+);
+
+export const githubAccount = backgroundValue<string | null>(null, async () =>
+  (await commandOutput('gh', ['api', 'user', '--jq', '.login'], 5000)) || null,
+);
+
 import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db.ts';
 import { archiveEligibleRuns, readArchivedRun, transcriptQuota } from '../daemon/archive.ts';
 import {

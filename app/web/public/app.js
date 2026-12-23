@@ -2,7 +2,7 @@ const roleLabel = { planner: '마스터(계획)', implement: '구현', fix: '수
 const REQUEST_KIND_LABELS = { plan_approval: '계획 승인', question: '질문', block: '막힘', merge_ready: '병합 준비', account_mismatch: '계정' };
 const REQUEST_STATUS_LABELS = { open: '열림', answered: '답변됨', cancelled: '취소' };
 function promptHtml(text) {
-  const full = String(text ?? '');
+  const full = String(text ?? '').replace(/\n{2,}/g, '\n').trim();
   if (full.length <= 240) return '<div class="inbox-prompt">' + esc(full) + '</div>';
   const lines = full.split('\n').filter(Boolean);
   const head = lines.slice(0, 2).join('\n');
@@ -26,91 +26,180 @@ function livenessLabel(r) {
   if (r.liveness === 'exited') return '종료됨';
   return '수행 중' + (r.evidence_at ? ' · 마지막 활동' + ageText : '');
 }
-function overviewHtml(o) {
-  const a = o.attention;
-  const activeRuns = o.active_runs || [];
-  const activeHtml = activeRuns.length
-    ? activeRuns.map(r =>
-         '<div class="agent-row">' + (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + '<b>' + esc(roleLabel[r.role] || r.role) + '</b> ' + esc(livenessLabel(r)) + ' ' +
-        '<a href="#/goals/' + r.goal_id + '">' + esc(r.goal_title || ('목표 ' + r.goal_id)) + '</a> ' +
-        '<span class="muted">' + esc(r.factory_id) + ' · ' + esc((r.provider ? r.provider + '/' : '') + (r.model || '-')) + ' · ' + elapsedText(r.started_at) + ' 경과</span>' +
-        (r.last_tool ? '<div class="muted">지금: ' + esc(r.last_tool) + (r.last_preview ? ' — ' + esc(shortText(r.last_preview, 100)) : '') + '</div>' : '<div class="muted">아직 도구 호출이 없습니다.</div>') +
-        '</div>').join('')
-    : '<p class="muted">지금 수행 중인 에이전트가 없습니다.</p>';
-  const statusOrder = ['draft', 'queued', 'planning', 'plan_review', 'running', 'reviewing', 'fixing', 'waiting_human', 'limited', 'paused', 'ready_to_merge', 'done', 'failed', 'cancelled'];
-  const totalGoals = Object.values(o.goals_by_status).reduce((s, c) => s + c, 0) || 1;
-  const statusBars = statusOrder.filter(s => o.goals_by_status[s]).map(s => {
-    const c = o.goals_by_status[s];
-    const pct = Math.round((c / totalGoals) * 100);
-    return '<div class="bar-row"><span class="bar-label"><a href="#/kanban">' + esc(statusLabel(s)) + '</a></span>' +
-      '<span class="bar-track"><span class="bar-fill status-bg-' + esc(s) + '" style="width:' + pct + '%"></span></span>' +
-      '<span class="bar-num">' + esc(c) + '</span></div>';
-  }).join('') || '<p class="muted">목표가 없습니다.</p>';
-  const factoryRows = o.factories.map(f => {
-    const budget = f.daily_budget_usd ? ' / ' + fmtMoney(f.daily_budget_usd) : '';
-    const pct = f.daily_budget_usd ? Math.min(100, Math.round((f.today_cost_usd / f.daily_budget_usd) * 100)) : 0;
-    return '<tr><td>' + esc(f.id) + '</td><td>' + esc(f.label) + '</td><td>' + esc(f.status) + '</td><td>' +
-      esc(f.active_goals) + ' / ' + esc(f.max_concurrency) + '</td><td>' + fmtMoney(f.today_cost_usd) + budget +
-      (f.daily_budget_usd ? '<span class="bar-track small"><span class="bar-fill" style="width:' + pct + '%"></span></span>' : '') +
-      '</td><td>' + esc(f.heartbeat_at) + '</td></tr>';
-  }).join('');
-  const accountRows = o.accounts.map(c =>
-    '<tr><td>' + esc(c.display_name) + '</td><td>' + esc(c.limit_status) + '</td><td>' +
-    expiryCell(c.login_expires_at, c.login_expires_in_days) + '</td><td>' + esc(c.runs_today) + '</td></tr>').join('');
-  return (activeRuns.length ? '<section><h2>수행 중 에이전트 (' + esc(activeRuns.length) + ')</h2>' + activeHtml + '</section>' : '') + '<div class="cockpit"><div>' + '<div class="cards">' +
-    '<div class="card"><div class="num">' + esc(activeRuns.length) + '</div><div><a href="#/kanban">수행 중 에이전트</a></div>' +
-    '<div class="muted">동시 실행 상한 ' + esc(o.account.max_concurrency) + ' · 공장 2 ' + (o.account.factory2_enabled ? '켜짐' : '꺼짐') + '</div></div>' +
-    '<div class="card"><div class="num">' + esc(a.total) + '</div><div><a href="#/inbox">처리할 일</a></div>' +
-    '<div class="muted"><a href="#/inbox?kind=plan_approval">계획 승인 ' + esc(a.plan_approval) + '</a> · <a href="#/inbox?kind=question">질문 ' + esc(a.question) + '</a> · <a href="#/inbox?kind=block">막힘 ' + esc(a.block) + '</a> · <a href="#/inbox?kind=merge_ready">병합 준비 ' + esc(a.merge_ready) + '</a> · 댓글 대기 ' + esc(o.pending_comments || 0) + '</div></div>' +
-    '<div class="card"><div class="num">' + fmtMoney(o.today_cost_usd || 0) + '</div><div><a href="#/usage">오늘 비용</a></div><div class="muted">현지 날짜 기준</div>' +
-    '<div class="muted">오늘 run ' + esc(o.today_runs || 0) + '개</div></div>' +
-    '<div class="card"><div class="num">' + (o.oldest_open_minutes === null ? '-' : esc(o.oldest_open_minutes) + '분') + '</div><div><a href="#/inbox">가장 오래 기다린 요청</a></div></div></div>' +
-    '<section><h2><a href="#/kanban">목표 상태</a></h2>' + statusBars + '</section>' +
-    (o.update_info && o.update_info.behind ? '<section><p class="gate-closed">새 버전 ' + esc(o.update_info.latest_tag || '') + '이 있습니다.' + (o.update_info.current_tag ? ' 현재 ' + esc(o.update_info.current_tag) + ' ·' : '') + ' ' + esc(o.update_info.behind) + '개 커밋 뒤입니다. <button id="update-btn" class="primary">업데이트</button> <span id="update-msg" class="muted"></span></p></section>' : (o.update_info && o.update_info.current_tag ? '<section><p class="muted">현재 버전 ' + esc(o.update_info.current_tag) + (o.update_info.latest_tag && o.update_info.latest_tag !== o.update_info.current_tag ? ' · 최신 릴리즈 ' + esc(o.update_info.latest_tag) : ' · 최신입니다') + '</p></section>' : '')) +
-    '</div><div><section><h2>함대</h2>' + (o.github_account ? '<p class="muted">GitHub 계정: ' + esc(o.github_account) + ' (레포와 PR은 이 계정으로 만들어집니다)</p>' : '') + '<div class="fleet">' +
-    ((o.fleet || []).map(g => {
-      const run = activeRuns.find(r => r.goal_id === g.id);
-      const pct = g.tasks_total ? Math.round((g.tasks_done / g.tasks_total) * 100) : 0;
-      return '<a class="fleet-card" data-goal-select="' + g.id + '" href="#/goals/' + g.id + '">' +
-        '<div class="fleet-head"><b>' + esc(g.title) + '</b><span class="kind">' + esc(statusLabel(g.status)) + '</span></div>' +
-        (run ? '<div class="agent-row">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[run.role] || run.role) + ' ' + esc(livenessLabel(run)) + ' · ' + esc((run.provider ? run.provider + '/' : '') + (run.model || '-')) + '</div>' : '') +
-        '<span class="bar-track"><span class="bar-fill status-bg-' + esc(g.status) + '" style="width:' + pct + '%"></span></span>' +
-        '<div class="muted">단계: 계획 → 승인 → 실행 → 리뷰 → 완료 · 현재 ' + esc(statusLabel(g.status)) + '</div>' +
-        '<div class="muted">작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · 비용 ' + fmtMoney(g.cost_usd) + '</div>' +
-        '<div class="fleet-gate">' + (g.plan_approved ? '<span class="gate-open">승인 게이트 통과</span>' : '<span class="gate-closed">승인 게이트 대기 — 실행 불가</span>') +
-        ' <span class="muted">사람 개입 ' + esc(g.human_questions || 0) + '회 · 마스터 자동 해결 ' + esc(g.master_resolved || 0) + '회</span></div>' +
-        (g.last_message ? '<div class="fleet-msg">' + esc(shortText(g.last_message, 120)) + '</div>' : '') +
-        '</a>';
-    }).join('') || '<p class="muted">진행 중인 목표가 없습니다.</p>') +
-    '</div></section>' +
-    '</div></div>';
+const GOAL_STEPS = ['계획', '승인', '실행', '리뷰', '완료'];
+const STEP_BY_STATUS = { draft: 0, queued: 0, planning: 0, plan_review: 1, running: 2, reviewing: 3, fixing: 3, ready_to_merge: 4, done: 5 };
+function goalStepsHtml(g) {
+  const stopped = !(g.status in STEP_BY_STATUS);
+  const step = stopped ? (g.tasks_done && g.tasks_done === g.tasks_total ? 3 : g.plan_approved ? 2 : 0) : STEP_BY_STATUS[g.status];
+  const label = step >= GOAL_STEPS.length ? '완료' : GOAL_STEPS[step] + ' 단계';
+  return '<div class="steps" role="img" aria-label="' + esc(label) + '">' + GOAL_STEPS.map((_, i) =>
+    '<span class="' + (i < step ? 'past' : i === step ? (stopped ? 'stop' : 'status-bg-' + esc(g.status)) : 'next') + '"></span>').join('') + '</div>';
 }
-function goalsHtml(goals, query) {
+function goalCardHtml(g, run) {
+  const now = run
+    ? '<div class="goal-now">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + '<span><b>' + esc(roleLabel[run.role] || run.role) + '</b> ' +
+      (run.last_preview ? esc(shortText(plainPreview(run.last_preview), 90)) : esc(livenessLabel(run))) + '</span></div>'
+    : g.last_message ? '<div class="goal-now muted">' + esc(shortText(g.last_message, 90)) + '</div>' : '';
+  return '<a class="goal-card" href="#/goals/' + g.id + '">' +
+    '<div class="goal-card-head"><b>' + esc(g.title) + '</b><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></div>' +
+    goalStepsHtml(g) + now +
+    '<div class="muted">' + (g.tasks_total ? '작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · ' : '') + fmtMoney(g.cost_usd) +
+    (run ? ' · ' + elapsedText(run.started_at) + '째' : '') + '</div></a>';
+}
+function plainPreview(text) {
+  const raw = String(text ?? '');
+  const match = raw.match(/"text"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  if (!match) return raw.startsWith('{') ? '작업 중입니다' : raw;
+  try {
+    return JSON.parse('"' + match[1].replace(/\\u?[0-9a-fA-F]{0,3}$/, '') + '"');
+  } catch (e) {
+    return match[1];
+  }
+}
+function composerHtml(repos) {
+  const recent = [...repos].filter(r => r.enabled !== 0).sort((x, y) => String(y.last_goal_at || '').localeCompare(String(x.last_goal_at || '')) || x.id - y.id);
+  const options = recent.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
+    '<option value="clone">+ 기존 레포 가져오기</option><option value="new">+ 새 레포 만들기</option>';
+  return '<div class="composer">' +
+    '<textarea id="g-body" data-draft="new:body" aria-label="맡길 일" rows="2" placeholder="무엇을 맡길까요? 예: 로그인 버튼이 두 번 눌리는 문제를 고쳐줘"></textarea>' +
+    '<div class="composer-row"><select id="g-repo" data-draft="new:repo" aria-label="레포">' + options + '</select>' +
+    '<button id="g-issues">GitHub 이슈</button><button class="primary" id="g-create">맡기기</button></div>' +
+    '<div id="g-repo-new" class="composer-more" hidden><label>레포 이름 <input id="g-repo-name" data-draft="new:repo-name" aria-label="새 레포 이름" placeholder="owner/name 또는 이름"></label>' +
+    '<label>새 레포 공개 범위 <select id="g-repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label></div>' +
+    '<div id="g-msg" class="muted" aria-live="polite"></div><div id="g-issue-list"></div>' +
+    '<details data-keep="new-options"><summary>더 정하기</summary><div class="composer-more">' +
+    '<label>제목 <input id="g-title" data-draft="new:title" aria-label="목표 제목" placeholder="비우면 첫 줄로 정합니다"></label>' +
+    '<label>예산($) <input id="g-budget" data-draft="new:budget" aria-label="예산 달러" type="number" min="0" step="0.01" placeholder="비우면 제한 없음"></label>' +
+    '<label>우선순위 <input id="g-priority" data-draft="new:priority" aria-label="우선순위" type="number" value="0"></label></div>' +
+    '<label><input id="g-report" data-draft="new:report" aria-label="보고서만 받기" type="checkbox"> 코드를 바꾸지 말고 보고서만</label> ' +
+    '<button id="g-example">예시 채우기</button></details></div>';
+}
+function wireComposer(repos) {
+  const field = id => document.getElementById(id);
+  const say = text => { field('g-msg').textContent = text; };
+  const syncRepo = () => {
+    const adding = field('g-repo').value === 'new' || field('g-repo').value === 'clone';
+    field('g-repo-new').hidden = !adding;
+    field('g-issues').disabled = adding;
+  };
+  const fill = (id, value) => {
+    field(id).value = value;
+    drafts.set(field(id).dataset.draft, value);
+  };
+  field('g-repo').onchange = () => { syncRepo(); field('g-issue-list').innerHTML = ''; };
+  syncRepo();
+  field('g-example').onclick = () => {
+    fill('g-title', 'README 한 줄 수정');
+    fill('g-body', 'README.md 마지막 줄에 한 줄을 추가한다');
+  };
+  field('g-issues').onclick = async () => {
+    const box = field('g-issue-list');
+    if (box.innerHTML) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="issue-list"><p class="muted">이슈를 불러오는 중…</p></div>';
+    try {
+      const data = await api('/api/repos/' + field('g-repo').value + '/issues');
+      box.innerHTML = '<div class="issue-list">' + (data.issues.map((issue, i) =>
+        '<button data-issue="' + i + '">#' + esc(issue.number) + ' ' + esc(issue.title) + ' <span class="muted">' + esc(issue.author) + '</span></button>').join('') ||
+        '<p class="muted">열린 이슈가 없습니다.</p>') + '</div>';
+      box.querySelectorAll('[data-issue]').forEach(btn => {
+        btn.onclick = () => {
+          const issue = data.issues[Number(btn.dataset.issue)];
+          fill('g-title', issue.title);
+          fill('g-body', [issue.title, issue.body, 'GitHub 이슈: ' + issue.url].filter(Boolean).join('\n\n'));
+          box.innerHTML = '';
+          say(issue.own ? '이슈 내용을 채웠습니다. 확인하고 맡기세요.' : '다른 사람(' + issue.author + ')이 쓴 이슈입니다. 이상한 지시가 없는지 읽고 맡기세요.');
+          field('g-body').focus();
+        };
+      });
+    } catch (e) {
+      box.innerHTML = '<div class="issue-list"><p class="muted">이슈를 불러오지 못했습니다. ' + esc(e.message) + '</p></div>';
+    }
+  };
+  const submit = async () => {
+    const button = field('g-create');
+    if (button.disabled) return;
+    const text = field('g-body').value.trim();
+    if (!text) { say('맡길 일을 적어주세요.'); field('g-body').focus(); return; }
+    button.disabled = true;
+    try {
+      const choice = field('g-repo').value;
+      let repoId = Number(choice);
+      if (choice === 'new' || choice === 'clone') {
+        say(choice === 'new' ? '레포를 만드는 중…' : '레포를 가져오는 중…');
+        const repo = await api('/api/repos', { method: 'POST', body: JSON.stringify({
+          name: field('g-repo-name').value, mode: choice === 'new' ? 'create' : 'clone', visibility: field('g-repo-visibility').value }) });
+        repoId = repo.repo_id;
+      }
+      const created = await api('/api/goals', { method: 'POST', body: JSON.stringify({
+        title: field('g-title').value,
+        body: field('g-report').checked ? text + '\n\n코드는 수정하지 마. PR 만들지 마. 결과는 보고서로 정리해줘.' : text,
+        repo_id: repoId,
+        priority: Number(field('g-priority').value) || 0,
+        budget_usd: field('g-budget').value ? Number(field('g-budget').value) : null }) });
+      clearDrafts('new:');
+      openDetails.delete('new-options');
+      homeNotice = created;
+      if (document.activeElement) document.activeElement.blur();
+      if (location.hash === '#/' || location.hash === '') render(); else location.hash = '#/';
+    } catch (e) {
+      say(e.message);
+      button.disabled = false;
+    }
+  };
+  field('g-create').onclick = submit;
+  field('g-body').onkeydown = event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit(); };
+}
+const HOME_TODO_LIMIT = 3;
+const HOME_ACTIVE_LIMIT = 6;
+let homeNotice = null;
+function overviewHtml(o, inbox, repos) {
+  const activeRuns = o.active_runs || [];
+  const fleet = o.fleet || [];
+  const running = new Set(activeRuns.map(r => r.goal_id));
+  const active = fleet.filter(g => !['done', 'cancelled', 'failed'].includes(g.status)).sort((x, y) => running.has(y.id) - running.has(x.id));
+  const finished = fleet.filter(g => ['done', 'cancelled', 'failed'].includes(g.status)).slice(0, 5);
+  const items = inbox.items || [];
+  const shown = items.slice(0, HOME_TODO_LIMIT);
+  const update = o.update_info || {};
+  const notice = homeNotice ? '<div class="notice" role="status">맡겼습니다. <a href="#/goals/' + homeNotice.goal_id + '">' + esc(homeNotice.title) + '</a>의 계획이 준비되면 여기에 나타납니다.</div>' : '';
+  homeNotice = null;
+  const todo = shown.length
+    ? '<section><div class="section-head"><h1>지금 할 일 (' + esc(items.length) + ')</h1>' + (items.length > shown.length ? '<a href="#/inbox">' + esc(items.length - shown.length) + '개 더 보기</a>' : '') + '</div>' +
+      shown.map(item => inboxCardHtml(item, false)).join('') + '</section>'
+    : '';
+  return notice +
+    (update.behind ? '<section><p class="gate-closed">새 버전 ' + esc(update.latest_tag || '') + '이 있습니다.' + (update.current_tag ? ' 현재 ' + esc(update.current_tag) + '입니다.' : '') + ' <button id="update-btn" class="primary">업데이트</button> <span id="update-msg" class="muted"></span></p></section>' : '') +
+    todo +
+    '<section><h2>새로 맡기기</h2>' + composerHtml(repos) + '</section>' +
+    '<section><div class="section-head"><h2>진행 중 (' + esc(active.length) + ')</h2><a href="#/kanban">' + (active.length > HOME_ACTIVE_LIMIT ? '모두 보기' : '칸반') + '</a></div>' +
+    (active.slice(0, HOME_ACTIVE_LIMIT).map(g => goalCardHtml(g, activeRuns.find(r => r.goal_id === g.id))).join('') ||
+      '<p class="muted">진행 중인 목표가 없습니다.' + (shown.length ? '' : ' 위에 할 일을 적으면 바로 시작합니다.') + '</p>') + '</section>' +
+    (finished.length ? '<section><div class="section-head"><h2>최근 끝난 일</h2><a href="#/goals">모두 보기</a></div>' + finished.map(g =>
+      '<div class="done-row"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><span class="status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></div>').join('') + '</section>' : '') +
+    '<div class="stat-line"><span>수행 중 에이전트 <b>' + esc(activeRuns.length) + '/' + esc(o.account.max_concurrency) + '</b></span>' +
+    '<span>오늘 비용 <b>' + fmtMoney(o.today_cost_usd || 0) + '</b></span><span>오늘 run <b>' + esc(o.today_runs || 0) + '</b></span>' +
+    (o.accounts || []).filter(c => c.limit_status === 'limited').map(c => '<span class="expiry-warn">' + esc(c.display_name) + ' 사용 한도 도달' + (c.limited_until ? ' · 해제 ' + shortTs(c.limited_until) : '') + '</span>').join('') +
+    (o.github_account ? '<span>GitHub ' + esc(o.github_account) + '</span>' : '') +
+    (update.current_tag ? '<span>버전 ' + esc(update.current_tag) + '</span>' : '') + '</div>';
+}
+function moreHtml() {
+  const pages = [
+    ['kanban', '칸반', '단계별로 목표 보기'], ['usage', '사용량', '비용, 토큰, 계정 한도'], ['templates', '템플릿', '자주 맡기는 일 저장'],
+    ['activity', '활동', '사람과 데몬이 한 일'], ['rules', '규칙·지식', '되풀이되는 결정과 배운 점'], ['ops', '운영', '백업, 정리, 공장 상태'], ['settings', '설정', '제공자, 모델, 승인 방식'],
+  ];
+  return '<section><h1>더보기</h1><div class="more-list">' + pages.map(([page, label, desc]) => '<a href="#/' + page + '">' + label + '<span>' + desc + '</span></a>').join('') + '</div></section>';
+}
+function goalsHtml(goals) {
   const rows = goals.map(g =>
-    '<tr><td class="muted">#' + g.id + '</td><td><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></td>' +
+    '<tr><td class="muted">#' + g.id + '</td><td class="g-main"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td class="g-status"><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></td>' +
     '<td>' + (g.tasks_total ? esc(g.tasks_done) + '/' + esc(g.tasks_total) : '<span class="muted">-</span>') + '</td><td>' +
-    esc(g.factory_id) + '</td><td>' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td>' + fmtMoney(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
-  const repos = query.repos.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
-    '<option value="new">+ 새 레포 만들기</option>' +
-    '<option value="clone">+ 기존 레포 가져오기</option>';
-  const emptyRow = goals.length ? '' : '<tr><td colspan="9" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
-  return '<section><details><summary><h1 style="display:inline">+ 새 목표 등록</h1></summary>' +
-    '<label>제목 * <input id="g-title" aria-label="목표 제목" placeholder="예: 로그인 오류 수정" size="40"></label> ' +
-    '<label>레포 <select id="g-repo" aria-label="레포">' + repos + '</select></label> ' +
-    '<span id="g-repo-new" hidden><label>레포 이름 <input id="g-repo-name" aria-label="새 레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
-    '<label>공개 범위 <select id="g-repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label></span> ' +
-    '<label>우선순위 <input id="g-priority" aria-label="우선순위" type="number" value="0" style="width:70px"></label> ' +
-    '<label>예산($) <input id="g-budget" aria-label="예산 달러" type="number" step="0.01" placeholder="비우면 제한 없음"></label> ' +
-    '<br><label>본문 * <textarea id="g-body" aria-label="목표 본문" rows="3" cols="80" placeholder="무엇을, 왜, 어디까지 할지 적으세요. 보고서만 원하면 PR 만들지 말라고 적으세요."></textarea></label><br>' +
-    '<button class="primary" id="g-create">등록</button> <span id="g-msg" class="muted" aria-live="polite"></span> ' +
-    '<button id="g-example">예시 채우기</button>' +
-    (loggedIn ? '' : '<p class="muted">등록하려면 먼저 로그인하세요.</p>') + '</details></section>' +
-    '<section><h2>목표 목록</h2>' +
+    esc(g.factory_id) + '</td><td class="g-repo">' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td class="g-cost">' + fmtMoney(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
+  const emptyRow = goals.length ? '' : '<tr class="empty"><td colspan="9" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
+  return '<section><div class="section-head"><h1>목표 목록</h1><a class="btn" href="#/new">+ 맡기기</a></div>' +
     '<label>상태 <select id="f-status" aria-label="상태 필터"><option value="">전체</option>' +
     ['draft','queued','planning','plan_review','running','reviewing','fixing','waiting_human','ready_to_merge','done','paused','limited','failed','cancelled'].map(s => '<option value="' + s + '">' + esc(statusLabel(s)) + '</option>').join('') +
-    '</select></label> <label>공장 <input id="f-factory" aria-label="공장 필터" size="6"></label> ' +
-    '<button id="f-apply">필터</button>' +
-    '<table><tr><th>#</th><th>제목</th><th>상태</th><th>진행</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + emptyRow + '</table></section>';
+    '</select></label> <label class="wide-only">공장 <input id="f-factory" aria-label="공장 필터" size="6"></label> ' +
+    '<table class="goals-table"><tr><th>#</th><th>제목</th><th>상태</th><th>진행</th><th>공장</th><th>레포</th><th>우선순위</th><th>비용</th><th>등록</th></tr>' + rows + emptyRow + '</table></section>';
 }
 function goalControlsHtml(status, pending) {
   if (pending && pending.length) return '<span class="muted">데몬 적용 대기 중…</span> ';
@@ -210,7 +299,7 @@ function goalDetailHtml(d) {
     '<p><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span> <span class="muted">공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 작업 ' + esc(tasksDone) + '/' + esc(d.tasks.length) + ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</span></p>' +
     goalControlsHtml(g.status, d.pending_controls) +
-    (g.status === 'done' || g.status === 'cancelled' ? '' : '<label>예산($) <input id="goal-budget" aria-label="목표 예산 달러" type="number" min="0" step="0.01" placeholder="제한 없음" value="' + esc(g.budget_usd === null ? '' : g.budget_usd) + '"></label> <button id="goal-budget-save">예산 저장</button> ') +
+    (g.status === 'done' || g.status === 'cancelled' ? '' : '<details data-keep="goal-budget"><summary>예산 ' + (g.budget_usd === null ? '제한 없음' : fmtMoney(g.budget_usd)) + '</summary><label>예산($) <input id="goal-budget" aria-label="목표 예산 달러" type="number" min="0" step="0.01" placeholder="제한 없음" value="' + esc(g.budget_usd === null ? '' : g.budget_usd) + '"></label> <button id="goal-budget-save">예산 저장</button></details>') +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     '<div class="tabs" role="tablist">' +
     [['작업', d.tasks.length], ['대화', (d.messages || []).length], ['계획', d.plans.length], ['기록', d.artifacts.length]].map(([label, count], i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + ' ' + count + '</button>').join('') +
@@ -242,7 +331,7 @@ function goalDetailHtml(d) {
       '<span class="kind">' + (c.author === 'human' ? '나' : '마스터') + '</span>' + renderMarkdown(c.body) +
       (c.author === 'human' && !c.answered_at ? '<div class="muted">마스터 답변 대기 중</div>' : '') +
       '</div></div>').join('') || '<p class="muted">댓글이 없습니다. 마스터 세션에게 묻거나 지시할 내용을 적어주세요.</p>') +
-    '</div><div class="inbox-actions"><input id="comment-input" aria-label="마스터에게 댓글" placeholder="마스터에게 댓글" size="48">' +
+    '</div><div class="inbox-actions"><input id="comment-input" data-draft="comment:' + g.id + '" aria-label="마스터에게 댓글" placeholder="마스터에게 댓글" size="48">' +
     '<button id="comment-send" class="primary">댓글 달기</button><span id="comment-msg" class="muted" aria-live="polite"></span></div></section>' +
     '<section><details><summary><h2 style="display:inline">run · 이벤트</h2></summary><h3 id="runs-heading">run</h3><div id="runs"></div><h3 id="events-heading">이벤트</h3><div id="events"></div></details></section>';
 }
@@ -271,6 +360,99 @@ function planHtml(p) {
       '<button class="primary" id="plan-approve">승인</button> <label>반려 의견 (선택 사항) <input id="reject-note" aria-label="반려 의견, 선택 사항" placeholder="반려 의견"></label> <button class="danger" id="plan-reject">반려</button>' : '') +
     '</section>';
 }
+const APPROVE_ARM_MS = 8000;
+let armedPlan = { id: null, at: 0 };
+function planArmed(id) {
+  return armedPlan.id === String(id) && Date.now() - armedPlan.at < APPROVE_ARM_MS;
+}
+function inboxCardHtml(item, batch) {
+  const isNew = !seenInboxIds.has(item.source + ':' + item.id);
+  const key = item.source + ':' + item.id;
+  const answer = (label, placeholder) => '<input class="todo-answer" data-answer-for="' + item.id + '" data-draft="answer:' + key + '" aria-label="' + label + '" placeholder="' + placeholder + '">';
+  const batchable = (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block';
+  const batchBox = batch && batchable ? '<input type="checkbox" aria-label="묶음 처리 선택" data-batch-source="' + item.source + '" data-batch-id="' + item.id + '" data-batch-kind="' + item.kind + '"> ' : '';
+  let action = '';
+  if (item.plan_id) {
+    action = '<button class="primary" data-approve-plan="' + item.plan_id + '">' + (planArmed(item.plan_id) ? '정말 승인할까요? 다시 눌러 확인' : '승인') + '</button>' +
+      '<a class="btn plain" href="#/plans/' + item.plan_id + '">검토</a>' +
+      '<details data-keep="reject:' + item.plan_id + '"><summary>고쳐서 다시 계획</summary><div class="inbox-actions">' +
+      '<input class="todo-answer" data-reject-note="' + item.plan_id + '" data-draft="reject:' + item.plan_id + '" aria-label="고칠 점" placeholder="무엇을 바꿀지 적어주세요"> ' +
+      '<button data-reject-plan="' + item.plan_id + '">다시 계획</button></div></details>';
+  } else if (item.source === 'request' && item.kind === 'question') {
+    action = answer('추가 지시', '답이나 지시를 적어주세요') + '<button class="primary" data-answer="' + item.id + '">지시하고 재개</button>' +
+      '<button data-answer="' + item.id + '" data-answer-text="다시 시작">지시 없이 다시 시작</button>';
+  } else if (item.source === 'request' && item.kind === 'merge_ready') {
+    const pr = String(item.prompt || '').match(/https:\/\/github\.com\/[^\s"'<>]+/);
+    action = (pr ? '<a class="btn" href="' + esc(pr[0]) + '" target="_blank" rel="noreferrer">PR 열기</a>' : '') +
+      '<button data-answer="' + item.id + '" data-answer-text="merged">merge 완료 표시</button>';
+  } else if (item.source === 'request' && item.kind === 'account_mismatch') {
+    action = '<button data-answer="' + item.id + '" data-answer-text="acknowledged">확인</button>';
+  } else if (item.source === 'block') {
+    action = answer('막힘 해결 방법', '해결 방법') + '<button data-block="' + item.id + '">해결</button>';
+  } else if (item.source === 'assumption') {
+    action = '<button class="primary" data-override="' + item.id + '" data-verdict="accepted">받아들이기</button> <button data-override="' + item.id + '" data-verdict="rejected" class="danger">거부</button>';
+  }
+  return '<div class="inbox-card ' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '" data-card="' + key + '">' +
+    '<div class="inbox-head">' + batchBox + '<span class="kind">' + esc(REQUEST_KIND_LABELS[item.kind] || item.kind) + '</span> ' +
+    (item.goal_id ? '<a href="#/goals/' + item.goal_id + '"><b>' + esc(item.title) + '</b></a>' : '<b>' + esc(item.title) + '</b>') +
+    ' <span class="muted">' + ageMinutes(item.created_at) + '분 전</span></div>' +
+    promptHtml(item.prompt) +
+    '<div class="inbox-actions">' + action + '</div><div class="muted" data-card-msg aria-live="polite"></div></div>';
+}
+function wireInboxActions() {
+  const act = (btn, run) => {
+    btn.onclick = async () => {
+      const card = btn.closest('[data-card]');
+      const msg = card && card.querySelector('[data-card-msg]');
+      btn.disabled = true;
+      try {
+        if (await run(btn, card) === false) { btn.disabled = false; return; }
+        if (card) { clearDrafts('answer:' + card.dataset.card); }
+        if (document.activeElement) document.activeElement.blur();
+        await refreshAttention();
+        render();
+      } catch (e) {
+        btn.disabled = false;
+        if (msg) msg.textContent = e.message;
+      }
+    };
+  };
+  const need = (card, input, text) => {
+    card.querySelector('[data-card-msg]').textContent = text;
+    if (input) input.focus();
+    return false;
+  };
+  app.querySelectorAll('[data-approve-plan]').forEach(btn => act(btn, async () => {
+    const id = btn.dataset.approvePlan;
+    if (!planArmed(id)) {
+      armedPlan = { id, at: Date.now() };
+      btn.textContent = '정말 승인할까요? 다시 눌러 확인';
+      setTimeout(() => { if (btn.isConnected && !planArmed(id)) btn.textContent = '승인'; }, APPROVE_ARM_MS + 100);
+      return false;
+    }
+    armedPlan = { id: null, at: 0 };
+    btn.textContent = '승인';
+    await api('/api/plans/' + id + '/approve', { method: 'POST', body: JSON.stringify({}) });
+  }));
+  app.querySelectorAll('[data-reject-plan]').forEach(btn => act(btn, async (_, card) => {
+    const id = btn.dataset.rejectPlan;
+    const input = card.querySelector('[data-reject-note]');
+    if (!input.value.trim()) return need(card, input, '무엇을 바꿀지 적어주세요.');
+    await api('/api/plans/' + id + '/reject', { method: 'POST', body: JSON.stringify({ note: input.value.trim() }) });
+    clearDrafts('reject:' + id);
+  }));
+  app.querySelectorAll('[data-answer]').forEach(btn => act(btn, async (_, card) => {
+    const input = card.querySelector('[data-answer-for]');
+    const answer = btn.dataset.answerText || (input ? input.value.trim() : '');
+    if (!answer) return need(card, input, '답이나 지시를 적어주세요.');
+    await api('/api/requests/' + btn.dataset.answer + '/answer', { method: 'POST', body: JSON.stringify({ answer }) });
+  }));
+  app.querySelectorAll('[data-block]').forEach(btn => act(btn, async (_, card) => {
+    const input = card.querySelector('[data-answer-for]');
+    if (!input.value.trim()) return need(card, input, '해결 방법을 적어주세요.');
+    await api('/api/blocks/' + btn.dataset.block + '/resolve', { method: 'POST', body: JSON.stringify({ answer: input.value.trim() }) });
+  }));
+}
 function inboxHtml(data, kind) {
   const kindLabels = REQUEST_KIND_LABELS;
   const counts = data.counts || {};
@@ -281,32 +463,7 @@ function inboxHtml(data, kind) {
     const disabled = k !== '' && count === 0 && kind !== k;
     return '<button data-kind="' + k + '" class="' + (kind === k ? 'active' : '') + '"' + (disabled ? ' disabled' : '') + '>' + label + ' (' + esc(count) + ')</button>';
   }).join(' ');
-  const rows = data.items.map(item => {
-    const isNew = !seenInboxIds.has(item.source + ':' + item.id);
-    const link = item.plan_id ? ' <a class="btn" href="#/plans/' + item.plan_id + '">검토</a>' : '';
-    const goalLink = item.goal_id ? ' <a href="#/goals/' + item.goal_id + '">목표</a>' : '';
-    const batchable = (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block';
-    const batchBox = batchable ? '<input type="checkbox" aria-label="묶음 처리 선택" data-batch-source="' + item.source + '" data-batch-id="' + item.id + '" data-batch-kind="' + item.kind + '"> ' : '';
-    let action = '';
-    if (item.source === 'request' && item.kind === 'question') {
-      action = ' <button class="primary" data-answer="' + item.id + '" data-answer-text="다시 시작">다시 시작</button>' +
-        ' <input data-answer-for="' + item.id + '" aria-label="추가 지시" placeholder="추가 지시 (선택)" size="32">' +
-        ' <button data-answer="' + item.id + '">지시하고 재개</button>';
-    } else if (item.source === 'request' && item.kind === 'merge_ready') {
-      action = ' <button data-answer="' + item.id + '" data-answer-text="merged">merge 완료 표시</button>';
-    } else if (item.source === 'request' && item.kind === 'account_mismatch') {
-      action = ' <button data-answer="' + item.id + '" data-answer-text="acknowledged">확인</button>';
-    } else if (item.source === 'block') {
-      action = ' <input data-answer-for="' + item.id + '" aria-label="막힘 해결 방법" placeholder="해결 방법"> <button data-block="' + item.id + '">해결</button>';
-    } else if (item.source === 'assumption') {
-      action = ' <button class="primary" data-override="' + item.id + '" data-verdict="accepted">받아들이기</button> <button data-override="' + item.id + '" data-verdict="rejected" class="danger">거부</button>';
-    }
-    return '<div class="inbox-card ' + ageClass(item.created_at) + (isNew ? ' flash' : '') + '">' +
-      '<div class="inbox-head">' + batchBox + '<span class="kind">' + esc(kindLabels[item.kind] || item.kind) + '</span> ' +
-      '<b>' + esc(item.title) + '</b> <span class="muted">' + shortTs(item.created_at) + ' (' + ageMinutes(item.created_at) + '분 전)</span></div>' +
-      promptHtml(item.prompt) +
-      '<div class="inbox-actions">' + link + goalLink + action + '</div></div>';
-  }).join('');
+  const rows = data.items.map(item => inboxCardHtml(item, true)).join('');
   for (const item of data.items) seenInboxIds.add(item.source + ':' + item.id);
   const emptyRow = data.items.length ? '' : '<p class="muted">처리할 요청이 없습니다. 자동 갱신 중입니다.</p><p><a href="#/">개요 보기</a> · <a href="#/goals">목표 보기</a></p>';
   return '<section><h1>개입함 (' + esc(allTotal) + ')</h1>' +
@@ -314,7 +471,7 @@ function inboxHtml(data, kind) {
     '<p class="muted">30분 지나면 주황, 2시간 지나면 빨강으로 표시합니다</p>' +
     '<div class="tabs">' + tabHtml + '</div>' +
     (data.items.some(item => (item.source === 'request' && item.kind !== 'plan_approval') || item.source === 'block')
-      ? '<div><input id="batch-answer" aria-label="묶음 처리 답변" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted" aria-live="polite"></span></div>'
+      ? '<details data-keep="batch"><summary>여러 개 한꺼번에 답하기</summary><div class="inbox-actions"><input id="batch-answer" aria-label="묶음 처리 답변" placeholder="묶음 처리 답변" size="40"> <button id="batch-apply">선택 항목 묶음 처리</button> <span id="batch-msg" class="muted" aria-live="polite"></span></div></details>'
       : '') +
     rows + emptyRow + '</section>';
 }
@@ -534,6 +691,7 @@ function kanbanHtml(data, opts) {
     '<label><input type="checkbox" aria-label="종료된 목표 전체 보기" id="kanban-show-done"' + (o.showDone ? ' checked' : '') + '> 종료 전체</label>' +
     '<label><input type="checkbox" aria-label="보관된 목표 보기" id="kanban-show-archived"' + (o.showArchived ? ' checked' : '') + '> 보관됨 (' + esc(data.archived_count || 0) + ')</label>' +
     '<span class="kanban-summary">전체 <b>' + total + '</b> · 진행 중 <b>' + active + '</b> · 승인 대기 <b>' + approval + '</b></span></div>' +
+    '<div class="kanban-jump">' + visible.map(({ col: c, goals }) => '<button data-jump="' + esc(c.key) + '">' + esc(c.label) + ' ' + goals.length + '</button>').join('') + '</div>' +
     '<div class="kanban">' + cols + '</div></section>';
 }
 function usageHtml(u) {
@@ -735,7 +893,7 @@ function settingsHtml(settings, rules, repos, operators) {
     '<textarea data-setting-key="model_strengths" aria-label="제공자 사용 지침" rows="5" cols="80" style="width:100%" placeholder="예: 큰 코드베이스 리뷰는 Gemini, 빠른 수정은 Codex">' + esc(settings.settings.model_strengths || '') + '</textarea>' +
     '<p><button class="primary" data-setting-save="model_strengths">지침 저장</button></p>';
   return '<section><h1>설정</h1>' + providerSection + globalRulesSection + modelSection +
-    '<h2>기타 설정</h2><table><tr><th>설정</th><th>값</th><th></th><th></th></tr>' + (settingRows || '<tr><td colspan="4" class="muted">설정이 없습니다.</td></tr>') + '</table>' +
+    '<h2>기타 설정</h2><table class="settings-table"><tr><th>설정</th><th>값</th><th></th><th></th></tr>' + (settingRows || '<tr><td colspan="4" class="muted">설정이 없습니다.</td></tr>') + '</table>' +
     '<h2>규칙 (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + (ruleRows || '<tr><td colspan="4" class="muted">규칙이 없습니다. 규칙 화면에서 만들 수 있습니다.</td></tr>') + '</table>' +
     '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + (repoRows || '<tr><td colspan="5" class="muted">레포가 없습니다. 아래에서 만들거나 가져오세요.</td></tr>') + '</table>' +
     '<p><label>레포 이름 <input id="repo-name" aria-label="레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
@@ -745,16 +903,19 @@ function settingsHtml(settings, rules, repos, operators) {
     '<h2>운영자</h2><table><tr><th>이름</th><th>login</th><th>역할</th><th>비활성 시각</th><th>토큰 만료</th></tr>' + (opRows || '<tr><td colspan="5" class="muted">운영자가 없습니다.</td></tr>') + '</table></section>';
 }
 let lastHash = null;
+let kanbanColumn = null;
 async function render() {
   const hash = location.hash.slice(2) || '';
   const samePage = hash === lastHash;
   lastHash = hash;
   const scrollY = samePage ? window.scrollY : 0;
   const parts = hash.split('?')[0].split('/');
+  showCurrentMenu(parts[0]);
   try {
     if (parts[0] === 'goals' && parts[1]) {
       const d = await api('/api/goals/' + parts[1]);
       app.innerHTML = goalDetailHtml(d);
+      restoreDrafts();
       const applyTab = (label) => {
         document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== label; });
         document.querySelectorAll('[data-goal-tab]').forEach(el => el.classList.toggle('active', el.dataset.goalTab === label));
@@ -938,6 +1099,7 @@ async function render() {
           const text = input ? input.value.trim() : '';
           if (!text) return;
           await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
+          clearDrafts('comment:' + parts[1]);
           render();
         };
       }
@@ -971,52 +1133,31 @@ async function render() {
         };
       });
     } else if (parts[0] === 'goals') {
+      const params = new URLSearchParams(hash.split('?')[1] || '');
+      const query = new URLSearchParams();
+      for (const key of ['status', 'factory']) if (params.get(key)) query.set(key, params.get(key));
+      const data = await api('/api/goals' + (query.size ? '?' + query : ''));
+      app.innerHTML = goalsHtml(data.goals);
+      document.getElementById('f-status').value = params.get('status') || '';
+      document.getElementById('f-factory').value = params.get('factory') || '';
+      const applyFilter = () => {
+        const next = new URLSearchParams();
+        const status = document.getElementById('f-status').value;
+        const factory = document.getElementById('f-factory').value.trim();
+        if (status) next.set('status', status);
+        if (factory) next.set('factory', factory);
+        location.hash = '#/goals' + (next.size ? '?' + next : '');
+      };
+      document.getElementById('f-status').onchange = applyFilter;
+      document.getElementById('f-factory').onchange = applyFilter;
+    } else if (parts[0] === 'new') {
       const repos = await api('/api/repos');
-      const params = new URLSearchParams(location.search);
-      const status = params.get('status') || '';
-      const factory = params.get('factory') || '';
-      const q = '/api/goals' + ((status || factory) ? ('?status=' + encodeURIComponent(status) + '&factory=' + encodeURIComponent(factory)) : '');
-      const data = await api(q);
-      app.innerHTML = goalsHtml(data.goals, { repos: repos.repos });
-      document.getElementById('g-example').onclick = () => {
-        document.getElementById('g-title').value = 'README 한 줄 수정';
-        document.getElementById('g-body').value = 'README.md 마지막 줄에 한 줄을 추가한다';
-      };
-      const repoSelect = document.getElementById('g-repo');
-      repoSelect.onchange = () => {
-        document.getElementById('g-repo-new').hidden = repoSelect.value !== 'new' && repoSelect.value !== 'clone';
-      };
-      document.getElementById('g-create').onclick = async () => {
-        try {
-          let repoId = Number(repoSelect.value);
-          if (repoSelect.value === 'new' || repoSelect.value === 'clone') {
-            document.getElementById('g-msg').textContent = repoSelect.value === 'new' ? '레포 생성·클론 중…' : '레포 클론 중…';
-            const repo = await api('/api/repos', { method: 'POST', body: JSON.stringify({
-              name: document.getElementById('g-repo-name').value,
-              mode: repoSelect.value === 'new' ? 'create' : 'clone',
-              visibility: document.getElementById('g-repo-visibility').value
-            }) });
-            repoId = repo.repo_id;
-          }
-          const body = {
-            title: document.getElementById('g-title').value,
-            body: document.getElementById('g-body').value,
-            repo_id: repoId,
-            priority: Number(document.getElementById('g-priority').value),
-            budget_usd: document.getElementById('g-budget').value ? Number(document.getElementById('g-budget').value) : null
-          };
-          const created = await api('/api/goals', { method: 'POST', body: JSON.stringify(body) });
-          location.hash = '#/goals/' + created.goal_id;
-        } catch (e) {
-          document.getElementById('g-msg').textContent = e.message;
-        }
-      };
-      document.getElementById('f-apply').onclick = () => {
-        const s = document.getElementById('f-status').value;
-        const f = document.getElementById('f-factory').value;
-        location.search = '?status=' + encodeURIComponent(s) + '&factory=' + encodeURIComponent(f);
-        render();
-      };
+      app.innerHTML = '<section><h1>새로 맡기기</h1>' + composerHtml(repos.repos) + '</section>';
+      restoreDrafts();
+      wireComposer(repos.repos);
+      if (!samePage) document.getElementById('g-body').focus();
+    } else if (parts[0] === 'more') {
+      app.innerHTML = moreHtml();
     } else if (parts[0] === 'plans' && parts[1]) {
       const p = await api('/api/plans/' + parts[1]);
       app.innerHTML = planHtml(p);
@@ -1074,6 +1215,7 @@ async function render() {
       const kind = params.get('kind') || '';
       const data = await api('/api/inbox' + (kind ? ('?kind=' + encodeURIComponent(kind)) : ''));
       app.innerHTML = inboxHtml(data, kind);
+      restoreDrafts();
       app.querySelectorAll('[data-override]').forEach(btn => {
         btn.onclick = async () => {
           await api('/api/decisions/' + btn.getAttribute('data-override') + '/override', { method: 'POST', body: JSON.stringify({ verdict: btn.getAttribute('data-verdict') }) });
@@ -1113,27 +1255,7 @@ async function render() {
           } catch (e) { document.getElementById('batch-msg').textContent = e.message; }
         };
       }
-      app.querySelectorAll('[data-answer]').forEach(btn => {
-        btn.onclick = async () => {
-          const id = btn.getAttribute('data-answer');
-          const fixed = btn.getAttribute('data-answer-text');
-          const input = app.querySelector('[data-answer-for="' + id + '"]');
-          const answer = fixed || (input && input.value ? input.value : '다시 시작');
-          if (!answer) return;
-          await api('/api/requests/' + id + '/answer', { method: 'POST', body: JSON.stringify({ answer }) });
-          render();
-        };
-      });
-      app.querySelectorAll('[data-block]').forEach(btn => {
-        btn.onclick = async () => {
-          const id = btn.getAttribute('data-block');
-          const input = app.querySelector('[data-answer-for="' + id + '"]');
-          const answer = input ? input.value : '';
-          if (!answer) return;
-          await api('/api/blocks/' + id + '/resolve', { method: 'POST', body: JSON.stringify({ answer }) });
-          render();
-        };
-      });
+      wireInboxActions();
       app.querySelectorAll('[data-knowledge]').forEach(btn => {
         btn.onclick = async () => {
           const id = btn.getAttribute('data-knowledge');
@@ -1247,6 +1369,25 @@ async function render() {
       const params = new URLSearchParams(location.hash.split('?')[1] || '');
       const opts = { q: params.get('q') || '', repo: params.get('repo') || '', showDone: params.get('done') === '1', showArchived: params.get('archived') === '1' };
       app.innerHTML = kanbanHtml(data, opts);
+      const board = app.querySelector('.kanban');
+      const showColumn = (key, smooth) => {
+        const col = app.querySelector('[data-col="' + key + '"]');
+        if (col) board.scrollTo({ left: col.offsetLeft - board.offsetLeft, behavior: smooth ? 'smooth' : 'auto' });
+      };
+      const markColumn = () => {
+        const cols = [...board.children];
+        const now = cols.reduce((best, col) => Math.abs(col.offsetLeft - board.offsetLeft - board.scrollLeft) < Math.abs(best.offsetLeft - board.offsetLeft - board.scrollLeft) ? col : best, cols[0]);
+        if (samePage || kanbanColumn) kanbanColumn = now.dataset.col;
+        app.querySelectorAll('[data-jump]').forEach(btn => { btn.classList.toggle('primary', btn.dataset.jump === now.dataset.col); });
+      };
+      const busy = data.columns.find(c => c.key === 'approval' && c.goals.length) || data.columns.find(c => c.key !== 'closed' && c.goals.length) || data.columns[0];
+      if (!samePage || !kanbanColumn) kanbanColumn = busy.key;
+      showColumn(kanbanColumn, false);
+      const jump = app.querySelector('[data-jump="' + kanbanColumn + '"]');
+      if (jump) jump.parentElement.scrollLeft = jump.offsetLeft - jump.parentElement.offsetLeft - 60;
+      markColumn();
+      board.onscroll = markColumn;
+      app.querySelectorAll('[data-jump]').forEach(btn => { btn.onclick = () => showColumn(btn.dataset.jump, true); });
       const applyFilter = () => {
         const next = new URLSearchParams();
         const q = document.getElementById('kanban-q').value.trim();
@@ -1404,25 +1545,12 @@ async function render() {
         };
       });
     } else {
-      const o = await api('/api/overview');
-      app.innerHTML = overviewHtml(o);
-      document.querySelectorAll('[data-goal-select]').forEach(card => {
-        card.addEventListener('click', async (event) => {
-          event.preventDefault();
-          const id = card.dataset.goalSelect;
-          const d = await api('/api/goals/' + id);
-          const center = document.querySelector('.cockpit > div:nth-child(2)');
-          if (!center) return;
-          const msgs = (d.messages || []).slice(-5).map(m => '<div class="muted">' + esc(m.author) + ': ' + esc(shortText(m.body, 160)) + '</div>').join('');
-          center.innerHTML = '<section><h2>' + esc(d.goal.title) + '</h2><p><span class="kind status-' + esc(d.goal.status) + '">' + esc(statusLabel(d.goal.status)) + '</span> <span class="muted">작업 ' + d.tasks.filter(x => x.status === 'done').length + '/' + d.tasks.length + ' · 비용 ' + fmtMoney(d.cost_usd) + '</span></p>' + msgs + '<p><a href="#/goals/' + id + '">상세 열기</a></p><input aria-label="피드백" id="cockpit-feedback" placeholder="마스터에게 피드백"> <button id="cockpit-send">보내기</button></section>';
-          document.getElementById('cockpit-send').onclick = async () => {
-            const text = document.getElementById('cockpit-feedback').value.trim();
-            if (!text) return;
-            await api('/api/goals/' + id + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
-            document.getElementById('cockpit-feedback').value = '';
-          };
-        });
-      });
+      const [o, inbox, repos] = await Promise.all([api('/api/overview'), api('/api/inbox'), api('/api/repos')]);
+      app.innerHTML = overviewHtml(o, inbox, repos.repos);
+      for (const item of inbox.items) seenInboxIds.add(item.source + ':' + item.id);
+      restoreDrafts();
+      wireComposer(repos.repos);
+      wireInboxActions();
       const updateBtn = document.getElementById('update-btn');
       if (updateBtn) updateBtn.onclick = async () => {
         updateBtn.disabled = true;
@@ -1457,22 +1585,19 @@ async function render() {
     if (!loggedIn) wireLogin();
   }
 }
+let stream = null;
 function startStream() {
+  if (!loggedIn || (stream && stream.readyState !== EventSource.CLOSED)) return;
   try {
     const source = new EventSource('/api/stream?after=0');
+    stream = source;
     source.addEventListener('attention', (event) => {
       try {
         attention = JSON.parse(event.data);
       } catch (e) {
         return;
       }
-      badge.textContent = String(attention.total);
-      badge.classList.toggle('zero', attention.total === 0);
-      badge.classList.toggle('hot', attention.total > 0);
-      const navInbox = document.getElementById('nav-inbox');
-      if (navInbox) navInbox.classList.toggle('attention', attention.total > 0);
-      document.title = attention.total > 0 ? '(' + attention.total + ') AI factory' : 'AI factory';
-      drawFaviconDot();
+      showAttention();
     });
     let renderTimer = null;
     source.addEventListener('event', () => {

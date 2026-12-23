@@ -20,3 +20,24 @@ Reviewed on the live dashboard: overview, inbox, goals, settings.
 - Dates with year; repo casing consistent.
 - Cost and counts with comparison basis and period.
 - Goal form: required marks, priority scale, budget empty meaning, example-fill overwrite warning.
+
+## 2026-12-23: home and phone
+
+Goal: hand over work, get called only when needed, answer at once, and check
+the result, on a phone as well as on a desktop.
+
+Done:
+
+- Home starts with what needs the owner, and cards are handled in place.
+- One-box composer with a derived title, the last used repo, and GitHub issues.
+- Phone layout with a bottom menu, single-stage kanban, and home screen icon.
+- Typed text and open sections survive live updates; live updates start right
+  after login.
+- Version and GitHub account checks run in the background, so the home screen
+  no longer waits for `git fetch`.
+
+Not done:
+
+- Live progress as a conversation and keyboard shortcuts.
+- Notifications. The plan rules out external notifications (chapter 11.2a), so
+  this waits for the owner's decision.

@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-298%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-305%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -219,11 +219,13 @@ The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `
 
 ### Dashboard
 
-- **Overview**: see how many items need attention, factory status, and account usage.
+- **Home**: what needs you comes first. Approve a plan, answer a question, or open a PR on the card itself, hand over new work below it, then see running goals with their stage and latest message.
+- **Handing over work**: write what you want in one box. The title comes from the first sentence and the repo defaults to the one used last. Budget, priority, and report-only are under "더 정하기". "GitHub 이슈" fills the box from an open issue; read issues written by other people before handing them over.
+- **Phone**: below 720px the menu moves to the bottom, tables become lists, and the kanban shows one stage at a time. Add the dashboard to the home screen to open it like an app (over Tailscale, see Installation).
 - **Goal registration**: registering a goal moves it from draft to queued. Leave the factory blank and the daemon picks one by its rules; it can also be set manually.
 - **Plan review**: read the plan summary, task tree, `verify_cmd`, and validation results, then approve or reject it. Approving creates tasks and decisions and starts the goal. A plan can also be partially edited and then approved.
 - **Kanban**: view goals split into status columns. The ready_to_merge column shows a merge-ready badge.
-- **Inbox**: questions, blocks, and knowledge proposals in one list. Sorted oldest first, and items can be selected with checkboxes and handled in a batch.
+- **Inbox**: every open approval, question, and block, oldest first. Items can be selected with checkboxes and handled in a batch. A note written when rejecting a plan is passed to the next planning session.
 - **Run transcripts**: read redacted messages. Transcripts of finished runs are archived as gz files and can still be read from the dashboard.
 - **Usage and limits**: daily, per-factory, per-role, and per-model usage, account limit status, limit history, and factory budgets.
 - **Operations**: see the Node version, DB size, transcript size and quota, and backup list, and run archiving, backup, and transcript cleanup.
@@ -285,13 +287,12 @@ docs/
 
 ## Status and roadmap
 
-- M0–M5 code is complete and 298 tests pass. Live runs on the owner's MacBook completed goals end to end, including parallel agents and real PRs.
+- M0–M5 code is complete and 305 tests pass. Live runs on the owner's MacBook completed goals end to end, including parallel agents and real PRs.
 - Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: daemon kill-resume verification and the iMac always-on install.
 - The remaining iMac checks (disk, macOS/Node versions, non-login launchd authentication, pmset) could not be confirmed. The launchd branch (A–D) is TBD and no branch is assumed. Installation happens once the branch is decided.
 - The dashboard cannot see the CI status of a real GitHub PR, so PR cards show "Check CI status on GitHub".
-- Transcript search is in: the overview searches run records and links to runs.
 
 ## Documentation
 

@@ -35,6 +35,12 @@ export const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+const STATIC_ASSETS: Record<string, { file: string; type: string }> = Object.assign(Object.create(null), {
+  '/manifest.webmanifest': { file: 'manifest.webmanifest', type: 'application/manifest+json' },
+  '/icon-180.png': { file: 'icon-180.png', type: 'image/png' },
+  '/icon-512.png': { file: 'icon-512.png', type: 'image/png' },
+});
+
 export const DEFAULT_WEB_PORT = 8787;
 export const DEFAULT_WEB_HOST = '127.0.0.1';
 
@@ -213,6 +219,18 @@ async function handleRequest(
     res.end(appJs);
     return;
   }
+  const asset = method === 'GET' ? STATIC_ASSETS[pathname] : undefined;
+  if (asset) {
+    const content = fs.readFileSync(path.join(publicDir(), asset.file));
+    res.writeHead(200, {
+      'Content-Type': asset.type,
+      'Cache-Control': 'no-cache',
+      'Content-Length': String(content.length),
+      ...SECURITY_HEADERS,
+    });
+    res.end(content);
+    return;
+  }
   if (method === 'GET' && pathname === '/favicon.ico') {
     res.writeHead(204);
     res.end();
@@ -312,6 +330,11 @@ async function handleRequest(
       sendJson(res, { status: 401, body: { error: 'operator login required' } });
       return;
     }
+  }
+  if (method === 'GET' && segments[1] === 'repos' && segments.length === 4 && segments[3] === 'issues') {
+    const id = parseId(segments[2]);
+    sendJson(res, id === null ? { status: 400, body: { error: 'invalid repo id' } } : await api.listRepoIssues(db, id));
+    return;
   }
   sendJson(res, routeRead(db, method, segments, query, dirs));
 }

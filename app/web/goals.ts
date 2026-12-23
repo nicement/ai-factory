@@ -76,6 +76,18 @@ export function listGoals(
   return ok({ goals: rows });
 }
 
+export const GOAL_TITLE_MAX = 60;
+
+export function deriveGoalTitle(body: string): string {
+  const line = body
+    .split('\n')
+    .map((text) => text.replace(/^[\s#>*-]+/, '').trim())
+    .find((text) => text.length > 0) ?? '';
+  const sentence = /^(.+?[^\d\s])[.!?。](?:\s|$)/.exec(line)?.[1] ?? line;
+  const chars = [...sentence];
+  return chars.length > GOAL_TITLE_MAX ? `${chars.slice(0, GOAL_TITLE_MAX - 1).join('').trimEnd()}…` : sentence;
+}
+
 export function createGoal(
   db: DatabaseSync,
   body: unknown,
@@ -83,11 +95,11 @@ export function createGoal(
 ): ApiResult {
   const record = asRecord(body);
   if (!record) return fail(400, 'body must be an object');
-  const title = reqString(record, 'title');
   const goalBody = reqString(record, 'body');
+  const title = reqString(record, 'title') ?? (goalBody ? deriveGoalTitle(goalBody) : null);
   const repoId = optInt(record, 'repo_id');
-  if (!title) return fail(400, 'title is required');
   if (!goalBody) return fail(400, 'body is required');
+  if (!title) return fail(400, 'title is required');
   if (repoId === null) return fail(400, 'repo_id is required');
   const repo = db.prepare(`SELECT id FROM repos WHERE id = ?`).get(repoId);
   if (!repo) return fail(400, 'repo not found');
@@ -115,7 +127,7 @@ export function createGoal(
     });
     return id;
   });
-  return ok({ goal_id: goalId, status: 'queued' }, 201);
+  return ok({ goal_id: goalId, title, status: 'queued' }, 201);
 }
 
 export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
