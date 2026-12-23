@@ -283,3 +283,31 @@ test('보고서 계획은 코드 파일을 소유할 수 없고 일반 구현 �
     false,
   );
 });
+
+test('보고서라는 말이 들어간 개발 목표는 보고서 목표로 강제하지 않는다', () => {
+  const development = [
+    '월간 보고서 작성 기능 추가',
+    '보고서 만들기 버튼 버그 수정',
+    '보고서 작성 화면이 느리다. 속도를 개선한다.',
+    '분석만 하면 멈추는 오류 수정',
+    '사용자가 보고서를 작성하는 페이지 구현',
+    'Fix the report only view',
+    '보고서를 작성해 주는 API를 추가한다.',
+  ];
+  for (const text of development) assert.equal(goalRequiresReportDeliverable(text), false, text);
+});
+
+test('조사와 보고서만 요청한 목표는 보고서 목표다', () => {
+  const reports = [
+    '보안 개선점을 조사해 보고서를 작성해줘',
+    '보안 점검\n개선점을 찾아 보고서로 정리한다.',
+    '성능 보강계획서 작성',
+    '현재 구조 분석만 해줘.',
+    '구조 파악만',
+    '보고서만 작성해 주세요',
+    '느린 화면 개선 방안을 조사해줘. 코드는 수정하지 마.',
+    '버튼 기능 추가 계획을 세워줘. PR 만들지 마.',
+    'Security audit only.',
+  ];
+  for (const text of reports) assert.equal(goalRequiresReportDeliverable(text), true, text);
+});

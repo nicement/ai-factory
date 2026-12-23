@@ -226,18 +226,35 @@ function pathsOverlap(a: readonly string[], b: readonly string[]): string[] {
   return a.filter((p) => setB.has(p));
 }
 
-const REPORT_ONLY_PATTERNS: readonly RegExp[] = [
+const NO_PR_PATTERNS: readonly RegExp[] = [
   /pr\s*(?:을|를)?\s*(?:만들지\s*마|만들지\s*말|생성하지\s*마|없이|금지)/i,
   /pull\s*request\s*(?:을|를)?\s*(?:만들지\s*마|없이|금지)/i,
-  /(?:계획|파악|분석|조사|보고서|리포트)\s*만(?:\s|으로|해|하|만들|작성|정리|$)/,
-  /(?:코드|소스)\s*(?:를|을)?\s*(?:수정하지\s*마|변경하지\s*마|고치지\s*마|수정\s*없이|변경\s*없이)/,
   /\b(?:do\s+not|don't|no)\s+(?:create\s+)?(?:a\s+)?(?:pr|pull\s+request)\b/i,
-  /\b(?:plan|report|analysis|audit)\s+only\b/i,
-  /(?:계획서|보고서|보강계획서)\s*(?:를|을)?\s*(?:작성|만들|정리)/,
 ];
 
+const NO_CODE_PATTERNS: readonly RegExp[] = [
+  /(?:코드|소스)\s*(?:를|을|는|은)?\s*(?:수정하지\s*마|변경하지\s*마|고치지\s*마|수정\s*없이|변경\s*없이)/,
+];
+
+const REQUEST_END = String.raw`(?:\s*(?:해|하고|하여|하세요|하기|한다|해서|할\s*것|어|들어|들기|든다)?\s*(?:줘|주세요|주십시오|라)?\s*(?=[.,!\n]|$))`;
+
+const REPORT_REQUEST_PATTERNS: readonly RegExp[] = [
+  new RegExp(String.raw`(?:계획|파악|분석|조사|보고서|리포트)\s*만\s*(?:작성|정리|만)?${REQUEST_END}`, 'm'),
+  new RegExp(String.raw`(?:계획서|보고서|리포트)\s*(?:를|을|로)?\s*(?:작성|정리|만)${REQUEST_END}`, 'm'),
+  /\b(?:plan|report|analysis|audit)\s+only\s*(?=[.,!\n]|$)/im,
+];
+
+const FEATURE_WORK_PATTERN =
+  /(?:기능|화면|버튼|페이지|메뉴|버그|오류|에러|api|컴포넌트|자동화)(?:을|를|이|가|은|는)?[^.\n]{0,20}(?:추가|구현|개발|수정|고치|고쳐|개선|만들|변경|연결|삭제)/i;
+
+export function goalForbidsPr(goalText: string): boolean {
+  return NO_PR_PATTERNS.some((pattern) => pattern.test(goalText));
+}
+
 export function goalRequiresReportDeliverable(goalText: string): boolean {
-  return REPORT_ONLY_PATTERNS.some((pattern) => pattern.test(goalText));
+  if (goalForbidsPr(goalText) || NO_CODE_PATTERNS.some((pattern) => pattern.test(goalText))) return true;
+  if (FEATURE_WORK_PATTERN.test(goalText)) return false;
+  return REPORT_REQUEST_PATTERNS.some((pattern) => pattern.test(goalText));
 }
 
 export function validatePlanSubmission(

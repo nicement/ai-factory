@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-264%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-266%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -32,7 +32,7 @@ It is a personal system built for the owner's own use, not a product for other p
 - **Master session per goal**: a master coordinates subagent sessions, pre-judges questions it can resolve itself, and escalates only real decisions (preference, cost, irreversible) to the owner. Intervention counts are visible per goal.
 - **Fleet view**: every goal as a row with stage progress (plan, approval, execution, review, done), running agent, task progress, cost, gate state, and the latest master/agent message. Selecting a goal shows its flow and a feedback box without leaving the page.
 - **Parallel execution**: independent tasks run concurrently in separate worktrees (configurable cap), dependent tasks receive predecessor branches, and the daemon integrates branches before review.
-- **Report goals**: investigate-only goals finish as dashboard reports with no push and no PR, enforced from the goal text itself.
+- **Report goals**: investigate-only goals finish as dashboard reports with no push and no PR, enforced from the goal text itself. Goals that build a report feature stay code goals.
 - **Feedback loop**: comments on runs and diff lines reach the master, which states how the next judgment changes; pausing and commenting steers the next session.
 - **History-based judgment**: decisions, messages, and comments stored in SQLite are injected into plan, task, and review prompts, so agents discuss and resolve blocks among themselves.
 - **Rule settings**: master auto-resolution, report no-PR, fix-round cap, agent-added steps, and gate mode are owner settings, not code changes. Global rules are edited as plain text, one per line, and injected into plan and review prompts.
