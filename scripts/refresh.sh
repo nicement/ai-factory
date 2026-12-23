@@ -10,11 +10,11 @@ print_usage() {
   printf 'Usage: bash scripts/refresh.sh [--no-pull] [--dry-run] [--skip-tests] [--drain-timeout=SECONDS] [--help]\n'
   printf '\n'
   printf 'Updates ai-factory and restarts it with no dashboard downtime:\n'
-  printf 'pulls the latest code, backs up the database, applies\n'
-  printf 'migrations, verifies tests and types, then swaps the\n'
+  printf 'pulls the latest code, verifies tests and types, backs up\n'
+  printf 'the database, applies migrations, then swaps the\n'
   printf 'dashboard blue-green on the same port and restarts the daemon\n'
-  printf 'after draining its current loop. On verification failure the\n'
-  printf 'checkout is rolled back and running services are untouched.\n'
+  printf 'after draining its current loop. The database is changed only\n'
+  printf 'after verification and a migration rehearsal on a copy pass.\n'
   printf '\n'
   printf 'Options:\n'
   printf '  --no-pull            Restart only, do not pull new code.\n'
@@ -133,23 +133,29 @@ if [ "$NO_PULL" -eq 0 ]; then
     NEW_HEAD="$(git rev-parse HEAD)"
     ok_msg "Updated $(git rev-parse --short "$OLD_HEAD") -> $(git rev-parse --short "$NEW_HEAD")"
 
+    lockfile_changed() {
+      git diff --name-only "$OLD_HEAD" "$NEW_HEAD" | grep -qx 'package-lock.json'
+    }
+
+    roll_back() {
+      printf '%s Rolling back to %s.\n' "$1" "$(git rev-parse --short "$OLD_HEAD")"
+      git reset --hard "$OLD_HEAD"
+      if lockfile_changed; then
+        npm ci || warn_msg 'npm ci failed after the rollback. Run it again before restarting.'
+      fi
+    }
+
     step 'Dependencies'
-    if git diff --name-only "$OLD_HEAD" "$NEW_HEAD" | grep -qx 'package-lock.json'; then
+    if lockfile_changed; then
       say 'Lockfile changed. Reinstalling dependencies.'
-      npm ci
+      if ! npm ci; then
+        roll_back 'Dependency install failed.'
+        printf 'The database was not changed and running services were left untouched.\n'
+        exit 1
+      fi
     else
       say 'Lockfile unchanged. Dependencies are not reinstalled.'
     fi
-
-    step 'Database backup and migration'
-    mkdir -p backups
-    if [ -f data/factory.db ]; then
-      BACKUP_FILE="backups/factory-$(date +%Y%m%d-%H%M%S).db"
-      cp data/factory.db "$BACKUP_FILE"
-      ok_msg "Database backed up to $BACKUP_FILE"
-    fi
-    npm run migrate
-    ok_msg 'Migrations applied'
 
     step 'Verification'
     if [ "$SKIP_TESTS" -eq 1 ]; then
@@ -158,14 +164,41 @@ if [ "$NO_PULL" -eq 0 ]; then
       if npm test && npm run typecheck; then
         ok_msg 'Tests and type check pass'
       else
-        printf 'Verification failed. Rolling back to %s.\n' "$(git rev-parse --short "$OLD_HEAD")"
-        git reset --hard "$OLD_HEAD"
-        if git diff --name-only "$OLD_HEAD" "$NEW_HEAD" | grep -qx 'package-lock.json'; then
-          npm ci
-        fi
-        printf 'Running services were left untouched on the previous version.\n'
+        roll_back 'Verification failed.'
+        printf 'The database was not changed and running services were left untouched.\n'
         exit 1
       fi
+    fi
+
+    step 'Database backup and migration'
+    DB_FILE="${FACTORY_DB_PATH:-data/factory.db}"
+    if [ -f "$DB_FILE" ]; then
+      BACKUP_FILE="backups/factory-$(date +%Y%m%d-%H%M%S).db"
+      if ! node scripts/backup.ts "$BACKUP_FILE"; then
+        roll_back 'Database backup failed.'
+        printf 'The database was not changed and running services were left untouched.\n'
+        exit 1
+      fi
+      ok_msg "Database backed up to $BACKUP_FILE"
+      REHEARSAL_FILE="$BACKUP_FILE.rehearsal"
+      cp "$BACKUP_FILE" "$REHEARSAL_FILE"
+      REHEARSAL_OK=1
+      FACTORY_DB_PATH="$REHEARSAL_FILE" npm run migrate || REHEARSAL_OK=0
+      rm -f "$REHEARSAL_FILE" "$REHEARSAL_FILE-wal" "$REHEARSAL_FILE-shm"
+      if [ "$REHEARSAL_OK" -eq 0 ]; then
+        roll_back 'Migration failed on a copy of the database.'
+        printf 'The database was not changed and running services were left untouched.\n'
+        exit 1
+      fi
+      if ! npm run migrate; then
+        roll_back 'Migration failed.'
+        printf 'The database may be partly migrated. The copy from before the migration is %s.\n' "$BACKUP_FILE"
+        printf 'Stop the services with scripts/stop.sh before restoring it.\n'
+        exit 1
+      fi
+      ok_msg 'Migrations applied'
+    else
+      say 'No database yet. The dashboard creates it on start.'
     fi
   fi
 fi

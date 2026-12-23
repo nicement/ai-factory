@@ -38,3 +38,11 @@ Anything else is left to the planner's `deliverable`, which the owner sees befor
 These settings were stored but ignored before. Check the stored values before updating: a gate mode saved as `observe` or `off` now takes effect.
 
 A fix the master orders during the integration check now runs before the PR is created and does not use up a review round.
+
+## Update script
+
+`scripts/refresh.sh` runs in this order: pull, dependencies, tests and type check, backup, migration rehearsal on a copy, migration, restart.
+
+- The backup uses `scripts/backup.ts` (VACUUM INTO plus an integrity check). A plain `cp` missed data still in the WAL file.
+- A failure before the real migration rolls the code back and leaves the database unchanged.
+- If the real migration fails after the rehearsal passed, the script prints the backup path. It does not restore it, because the running services still hold the database open.
