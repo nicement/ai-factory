@@ -162,6 +162,7 @@ function sendableFiles(key) {
   return (pickedFiles.get(key) || []).map(f => ({ name: f.name, content_base64: f.content_base64 }));
 }
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+let composerNotice = '';
 function composerHtml(repos) {
   const recent = [...repos].filter(r => r.enabled !== 0).sort((x, y) => String(y.last_goal_at || '').localeCompare(String(x.last_goal_at || '')) || x.id - y.id);
   const options = recent.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
@@ -207,6 +208,7 @@ function wireComposer(repos) {
   };
   field('g-repeat').onchange = syncRepeat;
   syncRepeat();
+  if (composerNotice) say(composerNotice);
   field('g-repo').onchange = () => { syncRepo(); field('g-issue-list').innerHTML = ''; };
   syncRepo();
   field('g-example').onclick = () => {
@@ -263,6 +265,7 @@ function wireComposer(repos) {
         budget_usd: field('g-budget').value ? Number(field('g-budget').value) : null }) });
       clearDrafts('new:');
       pickedFiles.delete('new');
+      composerNotice = '';
       if (repeat) {
         if (document.activeElement) document.activeElement.blur();
         location.hash = '#/schedules';
@@ -318,7 +321,13 @@ function moreHtml() {
     ['kanban', '칸반', '단계별로 목표 보기'], ['usage', '사용량', '비용, 토큰, 계정 한도'], ['schedules', '예약', '정해둔 때마다 맡기기'], ['templates', '템플릿', '자주 맡기는 일 저장'],
     ['activity', '활동', '사람과 데몬이 한 일'], ['rules', '규칙·지식', '되풀이되는 결정과 배운 점'], ['ops', '운영', '백업, 정리, 공장 상태'], ['settings', '설정', '제공자, 모델, 승인 방식'],
   ];
-  return '<section><h1>더보기</h1><div class="more-list">' + pages.map(([page, label, desc]) => '<a href="#/' + page + '">' + label + '<span>' + desc + '</span></a>').join('') + '</div></section>' + pushSectionHtml();
+  return '<section><h1>더보기</h1><div class="more-list">' + pages.map(([page, label, desc]) => '<a href="#/' + page + '">' + label + '<span>' + desc + '</span></a>').join('') + '</div></section>' + pushSectionHtml() + shareHelpHtml();
+}
+function shareHelpHtml() {
+  const address = location.origin + '/share?text=';
+  return '<section><h2>공유 버튼으로 맡기기</h2><p>안드로이드: 이 화면을 홈 화면에 추가하면, 다른 앱의 공유 메뉴에 AI factory가 나옵니다. 글, 링크, 사진을 넘길 수 있습니다.</p>' +
+    '<details><summary>아이폰은 단축어를 한 번 만들어야 합니다</summary><ol><li>단축어 앱에서 새 단축어를 만들고, 정보에서 "공유 시트에서 보기"를 켭니다.</li><li>"URL 인코딩" 동작을 넣고 입력을 "단축어 입력"으로 정합니다.</li><li>"URL 열기" 동작을 넣고, 아래 주소 바로 뒤에 "URL 인코딩한 텍스트"를 붙입니다.</li></ol>' +
+    '<code class="share-address">' + esc(address) + '</code> <button id="share-copy">주소 복사</button><p class="muted">글과 링크만 넘길 수 있고 Safari에서 열립니다. Safari에서도 한 번 로그인해야 합니다.</p></details></section>';
 }
 let pushNotice = '';
 function pushSectionHtml() {
@@ -1566,6 +1575,12 @@ async function render() {
       if (!samePage) document.getElementById('g-body').focus();
     } else if (parts[0] === 'more') {
       app.innerHTML = moreHtml();
+      document.getElementById('share-copy').onclick = async event => {
+        try {
+          await navigator.clipboard.writeText(location.origin + '/share?text=');
+          event.target.textContent = '복사했습니다';
+        } catch (e) { event.target.textContent = '주소를 길게 눌러 복사하세요'; }
+      };
       wirePush();
     } else if (parts[0] === 'plans' && parts[1]) {
       const p = await api('/api/plans/' + parts[1]);
@@ -2146,7 +2161,48 @@ document.addEventListener('keydown', (event) => {
   event.preventDefault();
   location.hash = target;
 });
+const SHARE_CACHE = 'factory-share';
+function fillShared(parts) {
+  const text = [...new Set(parts.map(part => String(part || '').trim()).filter(Boolean))].join('\n').slice(0, 20000);
+  if (text) {
+    const old = drafts.get('new:body');
+    drafts.set('new:body', old ? old + '\n\n' + text : text);
+  }
+  return text;
+}
+async function takeShared() {
+  const params = new URLSearchParams(location.pathname === '/share' ? location.search : location.hash.startsWith('#/new?') ? location.hash.slice(6) : '');
+  const shared = params.get('shared');
+  if (location.pathname !== '/share' && !shared) return;
+  history.replaceState(null, '', '/#/new');
+  const caution = '공유로 받은 내용입니다. 이상한 지시가 없는지 보고 할 일을 덧붙여 맡기세요.';
+  if (!shared) {
+    if (fillShared([params.get('title'), params.get('text'), params.get('url')])) composerNotice = caution;
+    return;
+  }
+  composerNotice = '공유한 내용을 받지 못했습니다. 다시 공유해주세요.';
+  if (shared !== '1' || !('caches' in window)) return;
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    const meta = await cache.match('/share-data/meta');
+    if (!meta) return;
+    const data = await meta.json();
+    fillShared([data.title, data.text, data.url]);
+    composerNotice = caution;
+    const files = [];
+    for (let i = 0; i < data.files.length; i++) {
+      const stored = await cache.match('/share-data/' + i);
+      if (stored) files.push(new File([await stored.blob()], data.files[i].name, { type: data.files[i].type }));
+    }
+    await caches.delete(SHARE_CACHE);
+    await addFiles('new', files, text => { if (text) composerNotice = text; });
+  } catch (e) {
+    return;
+  }
+}
 async function init() {
+  await takeShared();
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
   try {
     const status = await api('/api/auth/status');
     if (status.logged_in) {

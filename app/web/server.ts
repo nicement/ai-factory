@@ -199,7 +199,13 @@ async function handleRequest(
   const query = parseQuery(qmark < 0 ? '' : rawUrl.slice(qmark + 1));
   const method = req.method ?? 'GET';
   const segments = pathname.split('/').filter((s) => s.length > 0);
-  if (method === 'GET' && pathname === '/') {
+  if (method === 'POST' && pathname === '/share') {
+    req.resume();
+    res.writeHead(303, { Location: '/#/new?shared=missed', ...SECURITY_HEADERS });
+    res.end();
+    return;
+  }
+  if (method === 'GET' && (pathname === '/' || pathname === '/share')) {
     const cookies = parseCookies(req.headers['cookie']);
     const headers: Record<string, string> = {
       'Content-Type': 'text/html; charset=utf-8',
