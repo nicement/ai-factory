@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { createCliHandle } from './cli.ts';
 import type { QueryHandle, QueryRequest, SdkQueryFactory } from '../sessions.ts';
 
 export function parseAntigravityEvent(line: string): unknown | null {
@@ -36,28 +36,7 @@ export function createAntigravityQueryFactory(): SdkQueryFactory {
     query(request: QueryRequest): QueryHandle {
       const args = ['-p', request.prompt, '--output-format', 'stream-json', '--sandbox'];
       if (request.sessionId) args.push('--conversation', request.sessionId);
-      const child = spawn('agy', args, { cwd: request.cwd ?? process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] });
-      return {
-        accountInfo: async () => ({ email: '', orgName: 'antigravity' }),
-        async *[Symbol.asyncIterator](): AsyncIterator<unknown> {
-          child.stderr.on('data', (chunk: Buffer) => {
-            const text = String(chunk).trim();
-            if (text) process.stderr.write(text + '\n');
-          });
-          let buffer = '';
-          for await (const chunk of child.stdout) {
-            buffer += String(chunk);
-            const lines = buffer.split('\n');
-            buffer = lines.pop() ?? '';
-            for (const line of lines) {
-              const event = parseAntigravityEvent(line);
-              if (event) yield event;
-            }
-          }
-          const last = parseAntigravityEvent(buffer);
-          if (last) yield last;
-        },
-      };
+      return createCliHandle({ bin: 'agy', args, cwd: request.cwd ?? process.cwd(), parse: parseAntigravityEvent });
     },
   };
 }
