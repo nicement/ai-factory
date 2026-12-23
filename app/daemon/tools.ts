@@ -1,4 +1,6 @@
+import path from 'node:path';
 import type { PlanContract, PlanTaskInput, TaskKind } from '../shared/types.ts';
+import { globToRegExp } from './sessions.ts';
 
 export const FACTORY_TOOLS: readonly string[] = [
   'submit_plan',
@@ -130,6 +132,23 @@ export function parseVerifyCommand(
   return { ok: false, reason: `verify_cmd: command not allowed: ${head}` };
 }
 
+export function weakVerifyReason(cmd: string, deliverable: 'code' | 'report'): string | null {
+  const parsed = parseVerifyCommand(cmd);
+  if (!parsed.ok) return null;
+  const [head, ...args] = parsed.argv;
+  const operands = args.filter((arg) => !arg.startsWith('-'));
+  if (head === 'git') return 'git status, diff, and log pass whatever the result is';
+  if (head === 'ls' || head === 'cat') {
+    if (deliverable === 'code') return `${head} only shows that a file exists, not that the change works`;
+    if (operands.length === 0) return `${head} needs the report file path`;
+  }
+  if (head === 'grep') {
+    if (operands.length < 2 && !args.some((arg) => arg === '-e' || arg === '-f')) return 'grep needs a pattern and a file';
+    if (/^(?:|\.|\.\*|\^|\$)$/.test(operands[0] ?? '')) return 'grep pattern matches anything';
+  }
+  return null;
+}
+
 export function isAllowedVerifyCommand(cmd: string): boolean {
   return parseVerifyCommand(cmd).ok;
 }
@@ -149,7 +168,7 @@ export interface PlanSubmissionDraft {
   tasks?: PlanTaskDraft[];
 }
 
-const TASK_KINDS: ReadonlySet<string> = new Set(['implement', 'fix', 'review', 'verify']);
+const TASK_KINDS: ReadonlySet<string> = new Set(['implement', 'verify']);
 
 function asText(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -221,9 +240,48 @@ export function validatePlanContract(contract: Partial<PlanContract> | undefined
   return errors;
 }
 
+function normalizeOwnedPath(owned: string): string {
+  const normalized = path.posix.normalize(owned.trim().replaceAll('\\', '/'));
+  return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
+}
+
+const LOCKFILES: readonly string[] = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'];
+
+export function ownsPath(owned: string, file: string): boolean {
+  const target = normalizeOwnedPath(file);
+  const base = normalizeOwnedPath(owned);
+  if (base === '.' || base === target || target.startsWith(`${base}/`)) return true;
+  if (path.posix.basename(base) === 'package.json') {
+    const dir = path.posix.dirname(base);
+    if (path.posix.dirname(target) === dir && LOCKFILES.includes(path.posix.basename(target))) return true;
+  }
+  return /[*?]/.test(base) && globToRegExp(base).test(target);
+}
+
+export function filesOutsideScope(files: readonly string[], ownedPaths: readonly string[]): string[] {
+  return files.filter((file) => !ownedPaths.some((owned) => ownsPath(owned, file)));
+}
+
 function pathsOverlap(a: readonly string[], b: readonly string[]): string[] {
-  const setB = new Set(b);
-  return a.filter((p) => setB.has(p));
+  return a.filter((left) => b.some((right) => ownsPath(left, right) || ownsPath(right, left)));
+}
+
+const SENSITIVE_PATH =
+  /(?:^|\/)(?:\.[^/]+|package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Dockerfile[^/]*|migrations\/.*|[^/]*\.(?:sh|sql|ya?ml))$|(?:^|\/)\.[^/]+\//;
+
+export function isLowRiskPlan(
+  submission: PlanSubmissionDraft,
+  isDirectory: (relativePath: string) => boolean = () => false,
+): boolean {
+  const tasks = submission.tasks ?? [];
+  const owned = tasks[0]?.contract?.owned_paths ?? [];
+  if (tasks.length !== 1 || owned.length !== 1 || tasks[0]?.kind !== 'implement') return false;
+  const raw = owned[0] as string;
+  const file = normalizeOwnedPath(raw);
+  if (/[*?]/.test(file) || /[\\/]\s*$/.test(raw)) return false;
+  if (file === '.' || file.startsWith('..') || path.posix.isAbsolute(file)) return false;
+  if (!path.posix.extname(file) || SENSITIVE_PATH.test(file)) return false;
+  return !isDirectory(file);
 }
 
 const NO_PR_PATTERNS: readonly RegExp[] = [
@@ -281,13 +339,18 @@ export function validatePlanSubmission(
     else if (keys.has(task.key)) errors.push(`task.key: duplicate ${task.key}`);
     else keys.add(task.key);
     if (!task.kind || !TASK_KINDS.has(task.kind)) {
-      errors.push(`task ${label}: kind must be one of implement|fix|review|verify`);
+      errors.push(`task ${label}: kind must be one of implement|verify`);
     }
     if (!task.title?.trim()) errors.push(`task ${label}: title missing`);
     if (!Array.isArray(task.depends_on)) errors.push(`task ${label}: depends_on must be an array`);
     for (const err of validatePlanContract(task.contract)) {
       errors.push(`task ${label}: ${err}`);
     }
+    const weak = weakVerifyReason(
+      task.contract?.verify_cmd ?? '',
+      submission.deliverable === 'report' ? 'report' : 'code',
+    );
+    if (weak) errors.push(`task ${label}: contract.verify_cmd: does not prove the result (${weak})`);
     if (submission.deliverable === 'report') {
       for (const ownedPath of task.contract?.owned_paths ?? []) {
         if (!ownedPath.toLowerCase().endsWith('.md')) {
@@ -303,6 +366,9 @@ export function validatePlanSubmission(
     for (const dep of task.depends_on ?? []) {
       if (dep === task.key) errors.push(`task ${task.key}: depends on itself`);
       else if (!keys.has(dep)) errors.push(`task ${task.key}: depends on unknown ${dep}`);
+      else if (task.kind === 'implement' && tasks.find((other) => other.key === dep)?.kind === 'verify') {
+        errors.push(`task ${task.key}: an implement task cannot depend on verify task ${dep}, verify runs after all implement tasks`);
+      }
     }
   }
 

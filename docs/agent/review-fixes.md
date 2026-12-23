@@ -46,3 +46,11 @@ A fix the master orders during the integration check now runs before the PR is c
 - The backup uses `scripts/backup.ts` (VACUUM INTO plus an integrity check). A plain `cp` missed data still in the WAL file.
 - A failure before the real migration rolls the code back and leaves the database unchanged.
 - If the real migration fails after the rehearsal passed, the script prints the backup path. It does not restore it, because the running services still hold the database open.
+
+## Plan checks and scope
+
+- Low-risk auto-approval needs exactly one implement task that owns exactly one ordinary file. Directories, globs, dotfiles, `package.json`, lockfiles, Dockerfiles, migrations, and `.sh`, `.sql`, `.yml` files wait for the owner.
+- `verify_cmd` must be able to fail. For code, `ls`, `cat`, and read-only `git` commands are rejected; for reports, `ls FILE` and `cat FILE` are allowed. `grep` needs a real pattern and a file. An open plan with a rejected command must be edited or replanned.
+- Plans may contain only `implement` and `verify` tasks. The `fix` and `review` kinds were accepted before but never ran.
+- After a task passes `verify_cmd`, the daemon compares the files changed against the base branch with `owned_paths`. Files inherited from dependency branches do not count, and owning `package.json` covers its lockfile.
+- With `rule_gate_mode = enforce`, an implement task that changed other files stops the goal with a card. Restarting asks the session to restore them; answering "범위 허용" allows them for that goal. `observe` only records a `scope` event, and `off` skips the check. Fix tasks are recorded but not stopped, because a review or the owner may ask for another file.

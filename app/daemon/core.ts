@@ -212,11 +212,12 @@ export function buildSessionPrompt(
           ? 'Stages are not fixed: judge from the goal and history which steps are needed, including extra verification or security steps, and express them as tasks.'
           : 'Plan only the steps the goal asks for. Do not add extra verification or security tasks on your own.') +
         ' Prefer E2E execution checks and property-based tests where they fit; do not rely on unit tests alone.',
-      'submit_plan input: { deliverable: "code" | "report", summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
+      'submit_plan input: { deliverable: "code" | "report", summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement" | "verify", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
       'Set deliverable to "report" when the goal only asks to investigate, analyze, audit, or report findings and does not ask to change code. Report tasks write markdown report files only, owned_paths are those report files, and scope_out excludes code changes. A report goal ends in the dashboard without push or PR. Otherwise set deliverable to "code".',
       'An explicit instruction such as "PR 만들지 마", "계획만", "파악만", or "코드 수정하지 마" always means deliverable "report", even when the report describes an improvement plan. Never reinterpret it as fixing code locally without a PR.',
       'Every contract field is required: spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics. Do not leave any empty.',
-      'verify_cmd must be a single allowed command (npm test, npm run typecheck, node --test, grep ..., git status, ls, cat) with no shell metacharacters.',
+      'verify_cmd must be a single command that fails when the work is wrong, with no shell metacharacters. For code: npm test, npm run typecheck, pnpm test, node --test FILE, or grep PATTERN FILE. For a report: grep PATTERN FILE, ls FILE, or cat FILE. ls, cat, git status, git diff, and git log are rejected for code.',
+      'owned_paths lists every file or directory the task may change, including tests. The daemon compares the changed files with it and stops the task when a file is outside. Verify tasks run after all implement tasks, so no implement task may depend on one.',
       'Record reversible assumptions with record_assumption instead of asking questions.',
     );
   }

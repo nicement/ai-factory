@@ -16,6 +16,8 @@ import {
   normalizeReviewSubmission,
   goalRequiresReportDeliverable,
   goalForbidsPr,
+  isLowRiskPlan,
+  filesOutsideScope,
 } from './tools.ts';
 import type { PlanSubmissionDraft } from './tools.ts';
 import { branchName, worktreePath, availableWorktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand, ensureModuleBoundary } from './git.ts';
@@ -107,16 +109,50 @@ function endsAsReport(db: DatabaseSync, goalId: number): boolean {
   return goal !== null && goalForbidsPr(`${goal.title}\n${goal.body}`);
 }
 
-function isLowRiskPlan(body: string): boolean {
-  const parsed = parseJson<{ tasks?: Array<{ contract?: { owned_paths?: string[] } }> }>(body);
+function lowRiskPlan(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, body: string): boolean {
+  const parsed = parseJson<PlanSubmissionDraft>(body);
   if (!parsed.ok) return false;
-  const tasks = parsed.value.tasks ?? [];
-  return tasks.length <= 1 && tasks.flatMap((task) => task.contract?.owned_paths ?? []).length <= 1;
+  const root = repoCwd(db, goal.repo_id, deps);
+  return isLowRiskPlan(parsed.value, (relative) => {
+    try {
+      return fs.statSync(path.join(root, relative)).isDirectory();
+    } catch {
+      return false;
+    }
+  });
 }
 
 function planGateMode(db: DatabaseSync): 'enforce' | 'observe' | 'off' {
   const mode = getSetting(db, 'rule_gate_mode');
   return mode === 'observe' || mode === 'off' ? mode : 'enforce';
+}
+
+export const SCOPE_ALLOW_ANSWER = '범위 허용';
+
+function scopeAllowedByOwner(db: DatabaseSync, goalId: number): boolean {
+  const row = db
+    .prepare(
+      `SELECT answer FROM human_requests
+        WHERE goal_id = ? AND kind = 'question' AND status = 'answered' AND answered_by IS NOT NULL
+        ORDER BY id DESC LIMIT 1`,
+    )
+    .get(goalId) as { answer: string | null } | undefined;
+  return row?.answer?.includes(SCOPE_ALLOW_ANSWER) ?? false;
+}
+
+function changedOutsideScope(
+  gitOutput: (argv: string[]) => string,
+  worktree: string,
+  defaultBranch: string,
+  ownedPaths: readonly string[],
+  mergedBranches: readonly string[],
+): string[] {
+  const changed = (ref: string): string[] =>
+    gitOutput(['git', '-C', worktree, 'diff', '--name-only', '--no-renames', '-z', `origin/${defaultBranch}...${ref}`])
+      .split('\0')
+      .filter(Boolean);
+  const inherited = new Set(mergedBranches.flatMap(changed));
+  return filesOutsideScope(changed('HEAD'), ownedPaths).filter((file) => !inherited.has(file));
 }
 
 function collectReport(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, runId: number): void {
@@ -366,7 +402,7 @@ export async function runGoalStep(
       if (!plan) return { goalId, status, prBranch };
       if (!deps.approvePlan) {
         const gateMode = planGateMode(db);
-        const lowRisk = getSettingBoolean(db, 'rule_auto_approve_low_risk', true) && isLowRiskPlan(plan.body);
+        const lowRisk = getSettingBoolean(db, 'rule_auto_approve_low_risk', true) && lowRiskPlan(db, deps, goal, plan.body);
         const current = getGoal(db, goalId);
         if (current && (lowRisk || gateMode !== 'enforce')) {
           const approved = approvePlan(db, plan.id, current.created_by, lowRisk ? '저위험 자동 승인' : '게이트 모드 자동 승인');
@@ -899,7 +935,7 @@ export async function runTaskStage(
       });
       return { ok: false };
     }
-    const contractParsed = parseJson<{ verify_cmd: string }>(task.contract);
+    const contractParsed = parseJson<{ verify_cmd: string; owned_paths?: string[] }>(task.contract);
     if (!contractParsed.ok) {
       insertEvent(db, {
         actorType: 'daemon',
@@ -1060,6 +1096,7 @@ export async function runTaskStage(
         task.contract,
         '',
         'Work only inside the current worktree. Commit your changes when done. Do not push or open a PR; the daemon handles delivery.',
+        'Change only the files listed in owned_paths. If another file must change, call block and explain why instead of changing it. If an earlier attempt changed files outside owned_paths, restore them to the base branch and commit.',
         knowledge,
         goalHistorySummary(db, goal.id),
         'Discuss with the master and other agents through the factory record: record assumptions with record_assumption, look up past decisions with lookup_decisions, and report progress with report_progress. If you are blocked on a decision another agent or the master can resolve, call block with the specific question instead of guessing or stopping silently.',
@@ -1176,6 +1213,64 @@ export async function runTaskStage(
           if (current) setGoalStatus(db, current, 'escalate', { reason });
         });
         return { ok: false };
+      }
+    }
+    const gateMode = planGateMode(db);
+    if (verified && headOk && kind !== 'verify' && gateMode !== 'off' && contract.owned_paths?.length) {
+      const dependsOn = parseJson<string[]>(task.depends_on ?? '[]');
+      const mergedBranches = (dependsOn.ok ? dependsOn.value : [])
+        .map((key) => (db
+          .prepare(`SELECT branch FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND key = ?`)
+          .get(goal.id, key) as { branch: string | null } | undefined)?.branch)
+        .filter((dependency): dependency is string => Boolean(dependency) && dependency !== branch);
+      const ownedPaths = kind === 'implement'
+        ? contract.owned_paths
+        : (db
+            .prepare(`SELECT contract FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement'`)
+            .all(goal.id) as Array<{ contract: string }>)
+            .flatMap((row) => {
+              const parsed = parseJson<{ owned_paths?: string[] }>(row.contract);
+              return parsed.ok ? (parsed.value.owned_paths ?? []) : [];
+            });
+      let outside: string[] = [];
+      try {
+        outside = changedOutsideScope(deps.gitOutput ?? defaultGitOutput, worktreeAbs, repo.default_branch, ownedPaths, mergedBranches);
+      } catch (err) {
+        insertEvent(db, {
+          actorType: 'daemon',
+          factoryId: goal.factory_id,
+          goalId: goal.id,
+          taskId: task.id,
+          kind: 'scope',
+          message: `scope check skipped: ${err instanceof Error ? err.message : 'git failed'}`,
+        });
+      }
+      if (outside.length > 0) {
+        insertEvent(db, {
+          actorType: 'daemon',
+          factoryId: goal.factory_id,
+          goalId: goal.id,
+          taskId: task.id,
+          kind: 'scope',
+          message: `changed files outside owned_paths: ${outside.slice(0, 20).join(', ')}`,
+        });
+        if (kind === 'implement' && gateMode === 'enforce' && !scopeAllowedByOwner(db, goal.id)) {
+          withTransaction(db, () => {
+            db.prepare(`UPDATE tasks SET status = 'failed', version = version + 1 WHERE id = ?`).run(task.id);
+            const current = getGoal(db, goal.id);
+            if (current) {
+              setGoalStatus(db, current, 'escalate', {
+                reason: [
+                  `작업 ${task.key}가 계획에 없는 파일을 바꿔서 멈췄습니다.`,
+                  ...outside.slice(0, 20).map((file) => `- ${file}`),
+                  ...(outside.length > 20 ? [`- 그 밖에 ${outside.length - 20}개`] : []),
+                  `결정할 것: 이 파일들을 기본 브랜치 상태로 되돌리게 하려면 그대로 다시 시작하세요. 이 목표에서 범위 밖 변경을 허용하려면 입력란에 "${SCOPE_ALLOW_ANSWER}"이라고 적고 다시 시작하세요.`,
+                ].join('\n'),
+              });
+            }
+          });
+          return { ok: false };
+        }
       }
     }
     if (verified && headOk) {
