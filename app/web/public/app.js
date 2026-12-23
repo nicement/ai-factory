@@ -358,9 +358,16 @@ async function wirePush() {
     if (!body.isConnected) return;
     const here = current ? data.devices.find(d => d.endpoint === current.endpoint) : undefined;
     body.innerHTML = (blocked ? '<p>' + esc(blocked) + '</p>' : here ? '' : '<p><button class="primary" id="push-on">이 기기에서 알림 켜기</button></p>') +
+      '<label class="digest">아침 요약 <select id="digest-time" aria-label="아침 요약 시각"><option value="">받지 않기</option>' + [...new Set(['06:00', '07:00', '08:00', '08:30', '09:00', '10:00', data.digest_time].filter(Boolean))].sort().map(t => '<option' + (t === data.digest_time ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select> <span class="muted">끝난 일, 기다리는 일, 비용을 하루 한 번</span></label>' +
       data.devices.map(d => '<div class="device"><span><b>' + esc(d.label) + '</b>' + (here && here.id === d.id ? ' (이 기기)' : '') +
         '<span class="muted"> ' + (d.last_error ? '최근 전송 실패: ' + esc(d.last_error) : d.last_ok_at ? '최근 알림 ' + shortTs(d.last_ok_at) : '켜짐') + '</span></span>' +
         '<span><button data-push-test="' + d.id + '">시험 알림</button> <button data-push-off="' + d.id + '">끄기</button></span></div>').join('');
+    document.getElementById('digest-time').onchange = async event => {
+      try {
+        await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ settings: { digest_time: event.target.value } }) });
+        say(event.target.value ? '아침 요약을 ' + event.target.value + '에 보냅니다. 알림을 켠 기기로 갑니다.' : '아침 요약을 껐습니다.');
+      } catch (e) { say('저장하지 못했습니다. ' + e.message); }
+    };
     const on = document.getElementById('push-on');
     if (on) on.onclick = async () => {
       on.disabled = true;
@@ -1191,7 +1198,7 @@ function settingsHtml(settings, rules, repos, operators) {
     '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(opRoleLabels[o.role] || o.role) + '</td><td>' + (o.disabled_at ? shortTs(o.disabled_at) : '<span class="muted">-</span>') + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
   const storedKeys = new Set(settings.stored_keys || []);
   const modelKeys = new Set(MODEL_ROLES.map((r) => r.key));
-  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k) && k !== 'global_rules' && k !== 'model_strengths' && !k.startsWith('provider_')).map(([k, v]) => {
+  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k) && k !== 'global_rules' && k !== 'digest_time' && k !== 'model_strengths' && !k.startsWith('provider_')).map(([k, v]) => {
     const meta = SETTING_LABELS[k] || { label: k, unit: '', desc: '' };
     const secondsHint = k === 'daemon_poll_ms' && Number.isFinite(Number(v))
       ? ' <span class="muted">약 ' + esc(Math.round(Number(v) / 100) / 10) + '초</span>' : '';

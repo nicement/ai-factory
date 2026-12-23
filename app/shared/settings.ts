@@ -10,6 +10,7 @@ export interface SettingDefinition {
   min?: number;
   max?: number;
   allowed?: readonly string[];
+  pattern?: RegExp;
 }
 
 export const SETTING_REGISTRY: readonly SettingDefinition[] = [
@@ -38,6 +39,7 @@ export const SETTING_REGISTRY: readonly SettingDefinition[] = [
   { key: 'provider_review', type: 'string', default: 'claude', allowed: ['claude', 'codex', 'gemini'] },
   { key: 'provider_verify', type: 'string', default: 'claude', allowed: ['claude', 'codex', 'gemini'] },
   { key: 'provider_master', type: 'string', default: 'claude', allowed: ['claude', 'codex', 'gemini'] },
+  { key: 'digest_time', type: 'string', default: '08:30', pattern: /^(([01]\d|2[0-3]):[0-5]\d)?$/ },
   { key: 'model_strengths', type: 'string', default: '' },
   { key: 'global_rules', type: 'string', default: '보고서·계획서 작성 목표는 PR을 만들지 않는다. 결과는 대시보드 보고서로 끝낸다.\n사람에게 묻기 전에 결정 기록을 확인한다. 같은 질문을 반복하지 않는다.\n개입 카드 첫 줄은 비전문가도 이해할 수 있는 한 문장 요약으로 쓴다. 기술 상세는 뒤에 둔다.' },
 ];
@@ -73,6 +75,7 @@ export function validateSettingValue(
     if (def.allowed && !def.allowed.includes(value)) {
       return { ok: false, reason: `setting ${key} must be one of ${def.allowed.join(', ')}` };
     }
+    if (def.pattern && !def.pattern.test(value)) return { ok: false, reason: `setting ${key} has an invalid format` };
     return { ok: true };
   }
   const parsed = Number(value);

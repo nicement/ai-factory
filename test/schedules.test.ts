@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
+import { validateSettingValue } from '../app/shared/settings.ts';
 import { LATEST_SCHEMA_VERSION, runGoalStep } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import { nextRunAt, runDueSchedules } from '../app/daemon/schedules.ts';
 import { createSchedule, deleteSchedule, listSchedules, patchSchedule, runSchedule } from '../app/web/schedules.ts';
+import { digestItem } from '../app/web/push.ts';
 
 function setup(): DatabaseSync {
   const db = openDatabase(':memory:');
@@ -76,4 +78,29 @@ test('예약한 목표는 자동 승인 설정이어도 승인을 기다린다',
   await runGoalStep(db, deps, 2);
   const statuses = db.prepare(`SELECT status FROM plans ORDER BY goal_id`).all() as Array<{ status: string }>;
   assert.deepEqual(statuses.map((row) => row.status), ['proposed', 'approved']);
+});
+
+test('아침 요약은 정한 시각 뒤에 지난 하루를 모아 만들고, 알릴 것이 없으면 만들지 않는다', () => {
+  const db = setup();
+  const now = new Date();
+  now.setHours(9, 0, 0, 0);
+  assert.equal(digestItem(db, now), null);
+  const recent = new Date(now.getTime() - 3 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+  db.exec(`INSERT INTO goals (id, factory_id, repo_id, title, body, created_by, status) VALUES (1, 'f1', 1, 't', 'b', 1, 'done'), (2, 'f1', 1, 't', 'b', 1, 'plan_review');
+    INSERT INTO human_requests (goal_id, kind, prompt) VALUES (2, 'plan_approval', 'p');
+    INSERT INTO events (ts, actor_type, goal_id, kind, message) VALUES ('${recent}', 'daemon', 1, 'state', 'ready_to_merge -> done (merged)');
+    INSERT INTO runs (goal_id, role, factory_id, trigger, cost_usd, started_at) VALUES (1, 'planner', 'f1', 'start', 1.5, '${recent}')`);
+  const item = digestItem(db, now);
+  assert.equal(item?.message.title, '오늘 할 일 1개');
+  assert.equal(item?.message.body, '지난 하루: 끝난 일 1개 · 비용 $1.50');
+  const early = new Date(now);
+  early.setHours(8, 29);
+  assert.equal(digestItem(db, early), null);
+  const evening = new Date(now);
+  evening.setHours(20);
+  assert.equal(digestItem(db, evening), null);
+  db.exec(`INSERT INTO settings (key, value, updated_by) VALUES ('digest_time', '', 1)`);
+  assert.equal(digestItem(db, now), null);
+  assert.equal(validateSettingValue('digest_time', '07:15').ok, true);
+  assert.equal(validateSettingValue('digest_time', '25:00').ok, false);
 });

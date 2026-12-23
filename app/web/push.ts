@@ -8,7 +8,7 @@ import {
   sign,
 } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { getSettingBoolean } from '../shared/settings.ts';
+import { getSetting, getSettingBoolean, settingDefinition } from '../shared/settings.ts';
 import { ok, fail, asRecord, reqString, humanEvent } from './helpers.ts';
 import type { ApiResult } from './helpers.ts';
 
@@ -238,6 +238,38 @@ export function pushItems(db: DatabaseSync): PushItem[] {
   return items;
 }
 
+const DIGEST_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+export function digestItem(db: DatabaseSync, now = new Date()): PushItem | null {
+  const time = getSetting(db, 'digest_time') ?? settingDefinition('digest_time')?.default ?? '';
+  const [hour, minute] = time.split(':').map(Number);
+  if (!time || hour === undefined || minute === undefined) return null;
+  const due = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute);
+  const late = now.getTime() - due.getTime();
+  if (late < 0 || late > DIGEST_WINDOW_MS) return null;
+  const until = due.toISOString().slice(0, 19).replace('T', ' ');
+  const row = db
+    .prepare(
+      `SELECT (SELECT COUNT(DISTINCT goal_id) FROM events WHERE kind = 'state' AND message LIKE '% -> done (%' AND ts > datetime(:until, '-1 day') AND ts <= :until) AS done,
+              (SELECT COUNT(DISTINCT goal_id) FROM events WHERE kind = 'state' AND message LIKE '% -> failed (%' AND ts > datetime(:until, '-1 day') AND ts <= :until) AS failed,
+              (SELECT COUNT(*) FROM human_requests WHERE status = 'open') + (SELECT COUNT(*) FROM blocks WHERE status = 'open') AS waiting,
+              (SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE started_at > datetime(:until, '-1 day') AND started_at <= :until) AS cost`,
+    )
+    .get({ until }) as { done: number; failed: number; waiting: number; cost: number };
+  if (row.done + row.failed + row.waiting === 0 && row.cost === 0) return null;
+  const day = `${due.getFullYear()}-${due.getMonth() + 1}-${due.getDate()}`;
+  return {
+    key: `digest:${day}`,
+    createdAt: until,
+    message: {
+      title: row.waiting > 0 ? `오늘 할 일 ${row.waiting}개` : '오늘 기다리는 일이 없습니다',
+      body: `지난 하루: 끝난 일 ${row.done}개${row.failed ? ` · 실패 ${row.failed}개` : ''} · 비용 $${row.cost.toFixed(2)}`,
+      url: '/#/',
+      tag: 'digest',
+    },
+  };
+}
+
 function claim(db: DatabaseSync, subscriptionId: number, key: string): boolean {
   db.prepare(`INSERT OR IGNORE INTO push_deliveries (subscription_id, item_key) VALUES (?, ?)`).run(subscriptionId, key);
   const result = db
@@ -286,15 +318,17 @@ export async function deliverPending(db: DatabaseSync, fetcher: PushFetch = fetc
     .all() as unknown as Subscription[];
   if (subscriptions.length === 0) return 0;
   const items = pushItems(db);
+  const digest = digestItem(db);
   let sent = 0;
   await Promise.all(
     subscriptions.map(async (subscription) => {
-      const due = items.filter((item) => item.createdAt >= subscription.created_at && claim(db, subscription.id, item.key));
-      if (due.length === 0) return;
+      const isDue = (item: PushItem): boolean => item.createdAt >= subscription.created_at && claim(db, subscription.id, item.key);
+      const due = items.filter(isDue);
       const groups =
         due.length > PUSH_GROUP_LIMIT
           ? [{ items: due, message: { title: `할 일 ${due.length}개`, body: due.map((item) => item.message.body).join(' · ').slice(0, 200), url: '/#/inbox', tag: 'todo' } }]
           : due.map((item) => ({ items: [item], message: item.message }));
+      if (digest && isDue(digest)) groups.push({ items: [digest], message: digest.message });
       for (const group of groups) {
         const result = await deliver(db, subscription, group.message, fetcher);
         if (result.gone) return;
@@ -333,7 +367,7 @@ export function getPush(db: DatabaseSync, operatorId: number): ApiResult {
       `SELECT id, label, endpoint, created_at, last_ok_at, last_error FROM push_subscriptions WHERE operator_id = ? ORDER BY id`,
     )
     .all(operatorId);
-  return ok({ public_key: pushKeys(db).publicKey, devices });
+  return ok({ public_key: pushKeys(db).publicKey, devices, digest_time: getSetting(db, 'digest_time') ?? settingDefinition('digest_time')?.default ?? '' });
 }
 
 export function createPushSubscription(db: DatabaseSync, body: unknown, operatorId: number): ApiResult {
