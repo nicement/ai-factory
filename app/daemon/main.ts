@@ -42,6 +42,7 @@ import {
   deriveRetryTarget,
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
+import { runDueSchedules } from './schedules.ts';
 import { runGoalStep, runTaskStage, buildPrPayload } from './stages.ts';
 import { runSession, isDeferredOutcome, GOAL_BUDGET_REASON } from './runsession.ts';
 import type { TaskStageResult } from './stages.ts';
@@ -59,6 +60,7 @@ export interface LoopSummary {
 
 export const GOAL_ADMIT_MS = 5000;
 export const GOAL_REVISIT_MS = 30000;
+export const PR_CHECK_MS = 60000;
 export const GOAL_ADMIT_WINDOW_MS = 30 * 60 * 1000;
 
 function applyIdleControls(db: DatabaseSync, summary: LoopSummary, busy: ReadonlyMap<number, unknown>): void {
@@ -266,10 +268,24 @@ async function runGoals(db: DatabaseSync, deps: LoopDeps, summary: LoopSummary):
       });
     }
   };
+  let prCheckedAt = openedAt;
+  let prCheck: Promise<unknown> | null = null;
+  const checkPrs = (): void => {
+    if (!deps.viewPr || prCheck || Date.now() - prCheckedAt < PR_CHECK_MS) return;
+    prCheckedAt = Date.now();
+    prCheck = checkMergeReadyGoals(db, deps)
+      .catch((err: unknown) =>
+        insertEvent(db, { actorType: 'daemon', kind: 'error', message: `pr check failed: ${err instanceof Error ? err.message : 'unknown error'}` }),
+      )
+      .finally(() => {
+        prCheck = null;
+      });
+  };
   const admit = (): void => {
     answered = false;
     applyPendingFactoryControls(db);
     applyIdleControls(db, summary, running);
+    runDueSchedules(db);
     const dispatched = dispatchQueuedGoals(db);
     summary.dispatched += dispatched.dispatched;
     summary.skipped += dispatched.skipped;
@@ -301,8 +317,10 @@ async function runGoals(db: DatabaseSync, deps: LoopDeps, summary: LoopSummary):
     });
     await Promise.race([...running.values(), tick]);
     clearTimeout(timer);
+    checkPrs();
     if ((running.size > 0 || answered) && Date.now() - openedAt < GOAL_ADMIT_WINDOW_MS) admit();
   }
+  if (prCheck) await prCheck;
 }
 
 export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSummary> {
@@ -428,6 +446,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
         WHERE hr.status = 'open' AND hr.kind = 'question' AND g.status = 'waiting_human'
           AND g.factory_id IS NOT NULL
           AND hr.prompt NOT LIKE '%리뷰 수정 라운드 상한에 닿았습니다%'
+          AND hr.prompt NOT LIKE '%결정할 것: 고치는 방법을 적고 다시 시작할지%'
           AND hr.prompt NOT LIKE '%merge 없이 닫혔다%'
           AND hr.prompt NOT LIKE '%${GOAL_BUDGET_REASON}%'
           AND (SELECT COUNT(*) FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage'

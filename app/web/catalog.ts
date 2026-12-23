@@ -12,6 +12,8 @@ import { newOperatorToken, setOperatorToken, OPERATOR_TOKEN_VALID_DAYS } from '.
 import type { ApiResult } from './helpers.ts';
 import { ok, fail, asRecord, reqString, optInt, humanEvent, daysUntilExpiry } from './helpers.ts';
 
+import { previewPaths } from '../daemon/preview.ts';
+
 export function listRules(db: DatabaseSync): ApiResult {
   const rows = db
     .prepare(
@@ -148,7 +150,7 @@ export function knowledgeAction(
 }
 
 export function listRepos(db: DatabaseSync): ApiResult {
-  const rows = db.prepare(`SELECT id, name, default_branch, owner_factory_id, enabled, local_path,
+  const rows = db.prepare(`SELECT id, name, default_branch, owner_factory_id, enabled, local_path, preview_enabled, preview_command, preview_paths,
               (SELECT MAX(created_at) FROM goals WHERE goals.repo_id = repos.id) AS last_goal_at
          FROM repos ORDER BY id`).all();
   return ok({ repos: rows });
@@ -307,6 +309,18 @@ export function patchRepo(
   if (!exists) return fail(404, 'repo not found');
   const enabled = record['enabled'];
   const factoryId = reqString(record, 'owner_factory_id');
+  const command = record['preview_command'];
+  const paths = record['preview_paths'];
+  if (command !== undefined && (typeof command !== 'string' || command.length > 500 || /[\u0000\n\r]/.test(command))) {
+    return fail(400, '미리보기 명령은 한 줄로 500자까지 적을 수 있습니다.');
+  }
+  const cleanPaths = typeof paths === 'string' ? previewPaths(paths) : [];
+  if (paths !== undefined && cleanPaths.length === 0) return fail(400, '주소는 /로 시작해야 합니다. 예: /, /orders');
+  if (typeof command === 'string') db.prepare(`UPDATE repos SET preview_command = ? WHERE id = ?`).run(command.trim(), repoId);
+  if (cleanPaths.length > 0) db.prepare(`UPDATE repos SET preview_paths = ? WHERE id = ?`).run(cleanPaths.join('\n'), repoId);
+  if (typeof record['preview_enabled'] === 'boolean') {
+    db.prepare(`UPDATE repos SET preview_enabled = ? WHERE id = ?`).run(record['preview_enabled'] ? 1 : 0, repoId);
+  }
   if (typeof enabled === 'boolean') {
     db.prepare(`UPDATE repos SET enabled = ? WHERE id = ?`).run(enabled ? 1 : 0, repoId);
   }

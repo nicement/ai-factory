@@ -13,6 +13,7 @@ import {
 } from '../app/daemon/sessions.ts';
 import type { QueryHandle, ResultLike } from '../app/daemon/sessions.ts';
 import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const MIGRATION = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -116,7 +117,7 @@ test('runs 기록: insert → finish로 비용 몫이 저장되고, 직전 누�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-run-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 13);
+    applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
     db.prepare(
       `INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`,
     ).run();

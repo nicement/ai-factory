@@ -27,6 +27,7 @@ import {
 } from './auth.ts';
 import { handleStream } from './sse.ts';
 import * as api from './api.ts';
+import { resolveContainedPath } from '../daemon/archive.ts';
 import { getGoalTimeline } from './timeline.ts';
 import { createPushSubscription, deletePushSubscription, getPush, startPushNotifier, testPush } from './push.ts';
 
@@ -118,6 +119,7 @@ export function parseQuery(raw: string): Record<string, string | undefined> {
 }
 
 export const BODY_LIMIT_BYTES = 1024 * 1024;
+export const ATTACHMENT_BODY_LIMIT_BYTES = 36 * 1024 * 1024;
 
 export function readBody(req: IncomingMessage, limit = BODY_LIMIT_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -197,7 +199,13 @@ async function handleRequest(
   const query = parseQuery(qmark < 0 ? '' : rawUrl.slice(qmark + 1));
   const method = req.method ?? 'GET';
   const segments = pathname.split('/').filter((s) => s.length > 0);
-  if (method === 'GET' && pathname === '/') {
+  if (method === 'POST' && pathname === '/share') {
+    req.resume();
+    res.writeHead(303, { Location: '/#/new?shared=missed', ...SECURITY_HEADERS });
+    res.end();
+    return;
+  }
+  if (method === 'GET' && (pathname === '/' || pathname === '/share')) {
     const cookies = parseCookies(req.headers['cookie']);
     const headers: Record<string, string> = {
       'Content-Type': 'text/html; charset=utf-8',
@@ -268,7 +276,10 @@ async function handleRequest(
     return;
   }
   if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
-    const text = await readBody(req);
+    const takesFiles =
+      method === 'POST' && segments[1] === 'goals' && (segments.length === 2 || (segments.length === 4 && segments[3] === 'attachments'));
+    const signedIn = takesFiles && checkWriteAuth(db, req.headers as Record<string, string | string[] | undefined>).ok;
+    const text = await readBody(req, signedIn ? ATTACHMENT_BODY_LIMIT_BYTES : BODY_LIMIT_BYTES);
     if (text.trim()) {
       try {
         parsedBody = JSON.parse(text) as unknown;
@@ -343,7 +354,33 @@ async function handleRequest(
     sendJson(res, id === null ? { status: 400, body: { error: 'invalid repo id' } } : await api.listRepoIssues(db, id));
     return;
   }
+  if (method === 'GET' && segments[1] === 'goals' && segments[3] === 'previews' && segments.length === 6) {
+    const image = previewImage(db, dirs, parseId(segments[2]), parseId(segments[4]), segments[5] as string);
+    if (!image) {
+      sendJson(res, { status: 404, body: { error: 'preview not found' } });
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'image/webp',
+      'Content-Length': String(image.length),
+      'Cache-Control': 'private, max-age=86400, immutable',
+      ...SECURITY_HEADERS,
+    });
+    res.end(image);
+    return;
+  }
   sendJson(res, routeRead(db, method, segments, query, dirs));
+}
+
+function previewImage(db: DatabaseSync, dirs: WebDirs, goalId: number | null, previewId: number | null, side: string): Buffer | null {
+  if (goalId === null || previewId === null || !dirs.dbPath || (side !== 'before' && side !== 'after')) return null;
+  const row = db.prepare(`SELECT before_file, after_file FROM goal_previews WHERE id = ? AND goal_id = ?`).get(previewId, goalId) as
+    | { before_file: string | null; after_file: string }
+    | undefined;
+  const name = side === 'before' ? row?.before_file : row?.after_file;
+  if (!name) return null;
+  const file = resolveContainedPath(path.join(path.dirname(dirs.dbPath), 'previews', String(goalId)), name);
+  return file && fs.existsSync(file) ? fs.readFileSync(file) : null;
 }
 
 function routeRead(
@@ -360,6 +397,7 @@ function routeRead(
   if (segments[1] === 'usage' && segments.length === 2) return api.getUsage(db, query);
   if (segments[1] === 'ops' && segments.length === 2) return api.getOps(db, dirs);
   if (segments[1] === 'templates' && segments.length === 2) return api.listTemplates(db);
+  if (segments[1] === 'schedules' && segments.length === 2) return api.listSchedules(db);
   if (segments[1] === 'templates' && segments.length === 3) {
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid template id' } };
@@ -496,6 +534,14 @@ async function routeWrite(
   if (segments[1] === 'inbox' && method === 'POST' && segments.length === 3 && segments[2] === 'batch') {
     return api.batchInbox(db, body, operatorId);
   }
+  if (segments[1] === 'schedules' && method === 'POST' && segments.length === 2) return api.createSchedule(db, body, operatorId);
+  if (segments[1] === 'schedules' && segments.length >= 3) {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid schedule id' } };
+    if (method === 'PATCH' && segments.length === 3) return api.patchSchedule(db, id, body, operatorId);
+    if (method === 'DELETE' && segments.length === 3) return api.deleteSchedule(db, id, operatorId);
+    if (method === 'POST' && segments.length === 4 && segments[3] === 'run') return api.runSchedule(db, id, operatorId);
+  }
   if (segments[1] === 'templates' && method === 'POST' && segments.length === 2) {
     return api.createTemplate(db, body, operatorId);
   }
@@ -540,7 +586,7 @@ async function routeWrite(
     return api.purgeTranscriptsRoute(db, body, operatorId, dirs.transcriptsDir);
   }
   if (segments[1] === 'goals' && method === 'POST' && segments.length === 2) {
-    return api.createGoal(db, body, operatorId);
+    return api.createGoal(db, body, operatorId, dirs.attachmentsDir);
   }
   if (segments[1] === 'goals' && method === 'PATCH' && segments.length === 3) {
     const id = parseId(segments[2]);

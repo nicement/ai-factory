@@ -303,7 +303,7 @@ Phase D is not optional polish: several Phase A/B fixes can only be proven here.
 - **External notifications:** no Slack, ntfy, or email. Web push was out of scope here too; the owner added it on 2026-12-23 (see `docs/ux-improvement-plan.md`).
 - **Public exposure:** the dashboard stays bound to 127.0.0.1; external access is via Tailscale only. No `0.0.0.0` binding, no UPnP, no public URL.
 - **Per-goal parallel tasks:** plan chapter 7 says parallel tasks come after M4; still out of scope for this plan.
-- **CI status in the dashboard:** the dashboard cannot see a real GitHub PR's CI; the PR card keeps "CI status is checked on GitHub".
+- **CI status in the dashboard:** out of scope for this plan. The owner added it, with automatic fixes for failed checks and conflicts, on 2026-12-23 (see `docs/ux-improvement-plan.md`).
 - **Transcript search:** classified as "later" in the plan; still out of scope.
 - **Multi-user / multi-account:** one owner, one Claude account, one daemon. No teams, no roles beyond owner/viewer.
 - **New product features:** anything not listed above (for example a mobile app, a hosted service, or an MCP server) is optional and needs a separate decision; do not build it as part of this plan.

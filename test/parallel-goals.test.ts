@@ -7,11 +7,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { getGoal, runLoop, runVerifyCommand } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 function setup(goals: number): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-parallel-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   db.exec(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner');
     INSERT INTO claude_accounts (id, account_key, display_name, email, org_name) VALUES (1, 'k', 'owner', 'o@e', 'Org');
     INSERT INTO factories (id, label, expected_account_id) VALUES ('f1', 'f1', 1);

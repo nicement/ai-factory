@@ -4,7 +4,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import { transcriptQuota, resolveContainedPath } from './archive.ts';
 import { backupFileName, BACKUP_KEEP_DAYS } from './backup.ts';
 
-export const ATTACHMENT_MAX_BYTES = 1024 * 1024;
+export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
+export const ATTACHMENTS_PER_GOAL = 20;
+
+export function formatAttachmentSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 export interface DiffEntry {
   file: string;
@@ -146,7 +151,7 @@ export function hostStatus(
 
 export function safeAttachmentName(name: string): string | null {
   const trimmed = name.trim();
-  if (!trimmed || trimmed.includes('/') || trimmed.includes('\\') || trimmed === '.' || trimmed === '..') {
+  if (!trimmed || trimmed.includes('/') || trimmed.includes('\\') || trimmed.length > 120 || /[\u0000-\u001f\u007f]/.test(trimmed) || trimmed === '.' || trimmed === '..') {
     return null;
   }
   return trimmed;

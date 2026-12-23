@@ -35,13 +35,28 @@ function goalStepsHtml(g) {
   return '<div class="steps" role="img" aria-label="' + esc(label) + '">' + GOAL_STEPS.map((_, i) =>
     '<span class="' + (i < step ? 'past' : i === step ? (stopped ? 'stop' : 'status-bg-' + esc(g.status)) : 'next') + '"></span>').join('') + '</div>';
 }
+const PR_STATE_LABELS = { pending: 'GitHub 테스트 중', failing: '테스트 실패', conflict: '충돌', passing: '테스트 통과', none: '자동 테스트 없음', attention: '검사 확인 필요', unknown: '테스트 상태 확인 중' };
+function goalStatusText(g) {
+  return g.status === 'ready_to_merge' && g.pr_state === 'pending' ? PR_STATE_LABELS.pending : statusLabel(g.status);
+}
+function prCheckHtml(check) {
+  if (!check) return '';
+  const marks = { pass: '통과', fail: '실패', pending: '진행 중', attention: '확인 필요' };
+  const checks = check.checks || [];
+  const passed = checks.filter(c => c.result === 'pass').length;
+  return '<details class="pr-check" data-keep="pr-check"><summary>PR 상태: <b class="pr-' + esc(check.state) + '">' + esc(PR_STATE_LABELS[check.state] || check.state) + '</b>' +
+    (checks.length ? ' <span class="muted">' + passed + '/' + checks.length + ' 통과</span>' : '') + (check.fix_rounds ? ' <span class="muted">· 자동 수정 ' + esc(check.fix_rounds) + '회</span>' : '') + '</summary>' +
+    (checks.map(c => '<div><span class="pr-' + (c.result === 'pass' ? 'passing' : c.result === 'fail' ? 'failing' : 'pending') + '">' + marks[c.result] + '</span> ' +
+      (/^https:\/\//.test(c.url || '') ? '<a href="' + esc(c.url) + '" target="_blank" rel="noreferrer">' + esc(c.name) + '</a>' : esc(c.name)) + '</div>').join('') || '<div class="muted">표시할 검사가 없습니다.</div>') +
+    '<div class="muted">마지막 확인 ' + shortTs(check.checked_at) + '</div></details>';
+}
 function goalCardHtml(g, run) {
   const now = run
     ? '<div class="goal-now">' + (run.liveness === 'live' ? '<span class="pulse"></span>' : '') + '<span><b>' + esc(roleLabel[run.role] || run.role) + '</b> ' +
       (run.last_preview ? esc(shortText(plainPreview(run.last_preview), 90)) : esc(livenessLabel(run))) + '</span></div>'
     : g.last_message ? '<div class="goal-now muted">' + esc(shortText(g.last_message, 90)) + '</div>' : '';
   return '<a class="goal-card" href="#/goals/' + g.id + '">' +
-    '<div class="goal-card-head"><b>' + esc(g.title) + '</b><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></div>' +
+    '<div class="goal-card-head"><b>' + esc(g.title) + '</b><span class="kind status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + '</span></div>' +
     goalStepsHtml(g) + now +
     '<div class="muted">' + (g.tasks_total ? '작업 ' + esc(g.tasks_done) + '/' + esc(g.tasks_total) + ' · ' : '') + fmtMoney(g.cost_usd) +
     (run ? ' · ' + elapsedText(run.started_at) + '째' : '') + '</div></a>';
@@ -56,6 +71,98 @@ function plainPreview(text) {
     return match[1];
   }
 }
+const FILE_MAX_BYTES = 5 * 1024 * 1024;
+const FILES_AT_ONCE = 5;
+const IMAGE_MAX_SIDE = 2000;
+const pickedFiles = new Map();
+function readBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(new Error('파일을 읽지 못했습니다.'));
+    reader.readAsDataURL(blob);
+  });
+}
+async function shrinkImage(file) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch (e) {
+    return null;
+  }
+  const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  if (scale === 1 && file.size <= 1024 * 1024 && /^image\/(png|jpeg|webp|gif)$/.test(file.type)) return file;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+}
+async function prepareFile(file) {
+  let blob = file;
+  let name = (file.name || '사진.png').replace(/[\\/\u0000-\u001f\u007f]/g, '_').slice(-100);
+  if (file.type.startsWith('image/') && file.type !== 'image/svg+xml') {
+    const small = await shrinkImage(file);
+    if (small && small !== file) {
+      blob = small;
+      name = name.replace(/\.[^.]*$/, '') + '.jpg';
+    }
+  }
+  if (blob.size === 0) throw new Error(name + ': 빈 파일입니다.');
+  if (blob.size > FILE_MAX_BYTES) throw new Error(name + ': 5MB보다 큽니다.');
+  const content = await readBase64(blob);
+  return { name, content_base64: content, size: blob.size, image: /^image\/(png|jpeg|webp|gif)$/.test(blob.type) ? 'data:' + blob.type + ';base64,' + content : '' };
+}
+async function addFiles(key, files, say) {
+  const list = pickedFiles.get(key) || [];
+  pickedFiles.set(key, list);
+  say('');
+  for (const file of files) {
+    if (list.length >= FILES_AT_ONCE) { say('한 번에 ' + FILES_AT_ONCE + '개까지 첨부할 수 있습니다.'); break; }
+    try {
+      const ready = await prepareFile(file);
+      if (list.length < FILES_AT_ONCE) list.push(ready);
+    } catch (e) {
+      say(e.message);
+    }
+  }
+}
+function fileListHtml(files) {
+  return files.map((f, i) => '<span class="file-chip">' + (f.image ? '<img alt="" src="' + esc(f.image) + '">' : '') + '<span>' + esc(shortText(f.name, 24)) + ' <span class="muted">' + esc(formatBytes(f.size)) + '</span></span>' +
+    '<button data-file-remove="' + i + '" aria-label="' + esc(f.name) + ' 빼기">×</button></span>').join('');
+}
+function wireFiles(key, buttonId, listId, inputId, say) {
+  const show = () => {
+    const box = document.getElementById(listId);
+    if (!box) return;
+    box.innerHTML = fileListHtml(pickedFiles.get(key) || []);
+    box.querySelectorAll('[data-file-remove]').forEach(btn => {
+      btn.onclick = () => { pickedFiles.get(key).splice(Number(btn.dataset.fileRemove), 1); show(); };
+    });
+  };
+  const take = async files => { await addFiles(key, files, say); show(); };
+  document.getElementById(buttonId).onclick = () => {
+    const picker = document.getElementById('file-picker');
+    picker.value = '';
+    picker.onchange = () => take([...picker.files]);
+    picker.click();
+  };
+  document.getElementById(inputId).addEventListener('paste', event => {
+    const files = [...(event.clipboardData ? event.clipboardData.files : [])];
+    if (!files.length) return;
+    event.preventDefault();
+    take(files);
+  });
+  show();
+}
+function sendableFiles(key) {
+  return (pickedFiles.get(key) || []).map(f => ({ name: f.name, content_base64: f.content_base64 }));
+}
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+let composerNotice = '';
 function composerHtml(repos) {
   const recent = [...repos].filter(r => r.enabled !== 0).sort((x, y) => String(y.last_goal_at || '').localeCompare(String(x.last_goal_at || '')) || x.id - y.id);
   const options = recent.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
@@ -63,7 +170,8 @@ function composerHtml(repos) {
   return '<div class="composer">' +
     '<textarea id="g-body" data-draft="new:body" aria-label="맡길 일" rows="2" placeholder="무엇을 맡길까요? 예: 로그인 버튼이 두 번 눌리는 문제를 고쳐줘"></textarea>' +
     '<div class="composer-row"><select id="g-repo" data-draft="new:repo" aria-label="레포">' + options + '</select>' +
-    '<button id="g-issues">GitHub 이슈</button><button class="primary" id="g-create">맡기기</button></div>' +
+    '<button id="g-files">사진·파일</button><button id="g-issues">GitHub 이슈</button><button class="primary" id="g-create">맡기기</button></div>' +
+    '<div id="g-file-list" class="file-list"></div>' +
     '<div id="g-repo-new" class="composer-more" hidden><label>레포 이름 <input id="g-repo-name" data-draft="new:repo-name" aria-label="새 레포 이름" placeholder="owner/name 또는 이름"></label>' +
     '<label>새 레포 공개 범위 <select id="g-repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label></div>' +
     '<div id="g-msg" class="muted" aria-live="polite"></div><div id="g-issue-list"></div>' +
@@ -71,12 +179,17 @@ function composerHtml(repos) {
     '<label>제목 <input id="g-title" data-draft="new:title" aria-label="목표 제목" placeholder="비우면 첫 줄로 정합니다"></label>' +
     '<label>예산($) <input id="g-budget" data-draft="new:budget" aria-label="예산 달러" type="number" min="0" step="0.01" placeholder="비우면 제한 없음"></label>' +
     '<label>우선순위 <input id="g-priority" data-draft="new:priority" aria-label="우선순위" type="number" value="0"></label></div>' +
+    '<div class="composer-more"><label>반복 <select id="g-repeat" data-draft="new:repeat" aria-label="반복"><option value="">한 번만</option><option value="daily">매일</option><option value="weekdays">평일마다</option><option value="weekly">매주</option><option value="monthly">매달</option></select></label>' +
+    '<label id="g-day-box" hidden>요일 <select id="g-weekday" data-draft="new:weekday" aria-label="요일">' + WEEKDAYS.map((d, i) => '<option value="' + i + '"' + (i === 1 ? ' selected' : '') + '>' + d + '요일</option>').join('') + '</select></label>' +
+    '<label id="g-date-box" hidden>날짜 <input id="g-date" data-draft="new:date" aria-label="매달 날짜" type="number" min="1" max="31" value="1"></label>' +
+    '<label id="g-time-box" hidden>시각 <input id="g-time" data-draft="new:time" aria-label="시각" type="time" value="08:00"></label></div>' +
     '<label><input id="g-report" data-draft="new:report" aria-label="보고서만 받기" type="checkbox"> 코드를 바꾸지 말고 보고서만</label> ' +
     '<button id="g-example">예시 채우기</button></details></div>';
 }
 function wireComposer(repos) {
   const field = id => document.getElementById(id);
-  const say = text => { field('g-msg').textContent = text; };
+  const say = text => { const msg = field('g-msg'); if (msg) msg.textContent = text; };
+  wireFiles('new', 'g-files', 'g-file-list', 'g-body', say);
   const syncRepo = () => {
     const adding = field('g-repo').value === 'new' || field('g-repo').value === 'clone';
     field('g-repo-new').hidden = !adding;
@@ -86,6 +199,16 @@ function wireComposer(repos) {
     field(id).value = value;
     drafts.set(field(id).dataset.draft, value);
   };
+  const syncRepeat = () => {
+    const repeat = field('g-repeat').value;
+    field('g-day-box').hidden = repeat !== 'weekly';
+    field('g-date-box').hidden = repeat !== 'monthly';
+    field('g-time-box').hidden = !repeat;
+    field('g-create').textContent = repeat ? '예약하기' : '맡기기';
+  };
+  field('g-repeat').onchange = syncRepeat;
+  syncRepeat();
+  if (composerNotice) say(composerNotice);
   field('g-repo').onchange = () => { syncRepo(); field('g-issue-list').innerHTML = ''; };
   syncRepo();
   field('g-example').onclick = () => {
@@ -130,13 +253,24 @@ function wireComposer(repos) {
           name: field('g-repo-name').value, mode: choice === 'new' ? 'create' : 'clone', visibility: field('g-repo-visibility').value }) });
         repoId = repo.repo_id;
       }
-      const created = await api('/api/goals', { method: 'POST', body: JSON.stringify({
+      const repeat = field('g-repeat').value;
+      if (repeat && sendableFiles('new').length) throw new Error('예약에는 사진이나 파일을 붙일 수 없습니다. 빼고 다시 눌러주세요.');
+      const created = await api(repeat ? '/api/schedules' : '/api/goals', { method: 'POST', body: JSON.stringify({
+        ...(repeat ? { repeat, time: field('g-time').value, day: Number(repeat === 'monthly' ? field('g-date').value : field('g-weekday').value) } : {}),
         title: field('g-title').value,
         body: field('g-report').checked ? text + '\n\n코드는 수정하지 마. PR 만들지 마. 결과는 보고서로 정리해줘.' : text,
         repo_id: repoId,
+        attachments: sendableFiles('new'),
         priority: Number(field('g-priority').value) || 0,
         budget_usd: field('g-budget').value ? Number(field('g-budget').value) : null }) });
       clearDrafts('new:');
+      pickedFiles.delete('new');
+      composerNotice = '';
+      if (repeat) {
+        if (document.activeElement) document.activeElement.blur();
+        location.hash = '#/schedules';
+        return;
+      }
       openDetails.delete('new-options');
       homeNotice = created;
       if (document.activeElement) document.activeElement.blur();
@@ -175,7 +309,7 @@ function overviewHtml(o, inbox, repos) {
     (active.slice(0, HOME_ACTIVE_LIMIT).map(g => goalCardHtml(g, activeRuns.find(r => r.goal_id === g.id))).join('') ||
       '<p class="muted">진행 중인 목표가 없습니다.' + (shown.length ? '' : ' 위에 할 일을 적으면 바로 시작합니다.') + '</p>') + '</section>' +
     (finished.length ? '<section><div class="section-head"><h2>최근 끝난 일</h2><a href="#/goals">모두 보기</a></div>' + finished.map(g =>
-      '<div class="done-row"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><span class="status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></div>').join('') + '</section>' : '') +
+      '<div class="done-row"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a><span class="status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + '</span></div>').join('') + '</section>' : '') +
     '<div class="stat-line"><span>수행 중 에이전트 <b>' + esc(activeRuns.length) + '/' + esc(o.account.max_concurrency) + '</b></span>' +
     '<span>오늘 비용 <b>' + fmtMoney(o.today_cost_usd || 0) + '</b></span><span>오늘 run <b>' + esc(o.today_runs || 0) + '</b></span>' +
     (o.accounts || []).filter(c => c.limit_status === 'limited').map(c => '<span class="expiry-warn">' + esc(c.display_name) + ' 사용 한도 도달' + (c.limited_until ? ' · 해제 ' + shortTs(c.limited_until) : '') + '</span>').join('') +
@@ -184,10 +318,16 @@ function overviewHtml(o, inbox, repos) {
 }
 function moreHtml() {
   const pages = [
-    ['kanban', '칸반', '단계별로 목표 보기'], ['usage', '사용량', '비용, 토큰, 계정 한도'], ['templates', '템플릿', '자주 맡기는 일 저장'],
+    ['kanban', '칸반', '단계별로 목표 보기'], ['usage', '사용량', '비용, 토큰, 계정 한도'], ['schedules', '예약', '정해둔 때마다 맡기기'], ['templates', '템플릿', '자주 맡기는 일 저장'],
     ['activity', '활동', '사람과 데몬이 한 일'], ['rules', '규칙·지식', '되풀이되는 결정과 배운 점'], ['ops', '운영', '백업, 정리, 공장 상태'], ['settings', '설정', '제공자, 모델, 승인 방식'],
   ];
-  return '<section><h1>더보기</h1><div class="more-list">' + pages.map(([page, label, desc]) => '<a href="#/' + page + '">' + label + '<span>' + desc + '</span></a>').join('') + '</div></section>' + pushSectionHtml();
+  return '<section><h1>더보기</h1><div class="more-list">' + pages.map(([page, label, desc]) => '<a href="#/' + page + '">' + label + '<span>' + desc + '</span></a>').join('') + '</div></section>' + pushSectionHtml() + shareHelpHtml();
+}
+function shareHelpHtml() {
+  const address = location.origin + '/share?text=';
+  return '<section><h2>공유 버튼으로 맡기기</h2><p>안드로이드: 이 화면을 홈 화면에 추가하면, 다른 앱의 공유 메뉴에 AI factory가 나옵니다. 글, 링크, 사진을 넘길 수 있습니다.</p>' +
+    '<details><summary>아이폰은 단축어를 한 번 만들어야 합니다</summary><ol><li>단축어 앱에서 새 단축어를 만들고, 정보에서 "공유 시트에서 보기"를 켭니다.</li><li>"URL 인코딩" 동작을 넣고 입력을 "단축어 입력"으로 정합니다.</li><li>"URL 열기" 동작을 넣고, 아래 주소 바로 뒤에 "URL 인코딩한 텍스트"를 붙입니다.</li></ol>' +
+    '<code class="share-address">' + esc(address) + '</code> <button id="share-copy">주소 복사</button><p class="muted">글과 링크만 넘길 수 있고 Safari에서 열립니다. Safari에서도 한 번 로그인해야 합니다.</p></details></section>';
 }
 let pushNotice = '';
 function pushSectionHtml() {
@@ -227,9 +367,16 @@ async function wirePush() {
     if (!body.isConnected) return;
     const here = current ? data.devices.find(d => d.endpoint === current.endpoint) : undefined;
     body.innerHTML = (blocked ? '<p>' + esc(blocked) + '</p>' : here ? '' : '<p><button class="primary" id="push-on">이 기기에서 알림 켜기</button></p>') +
+      '<label class="digest">아침 요약 <select id="digest-time" aria-label="아침 요약 시각"><option value="">받지 않기</option>' + [...new Set(['06:00', '07:00', '08:00', '08:30', '09:00', '10:00', data.digest_time].filter(Boolean))].sort().map(t => '<option' + (t === data.digest_time ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select> <span class="muted">끝난 일, 기다리는 일, 비용을 하루 한 번</span></label>' +
       data.devices.map(d => '<div class="device"><span><b>' + esc(d.label) + '</b>' + (here && here.id === d.id ? ' (이 기기)' : '') +
         '<span class="muted"> ' + (d.last_error ? '최근 전송 실패: ' + esc(d.last_error) : d.last_ok_at ? '최근 알림 ' + shortTs(d.last_ok_at) : '켜짐') + '</span></span>' +
         '<span><button data-push-test="' + d.id + '">시험 알림</button> <button data-push-off="' + d.id + '">끄기</button></span></div>').join('');
+    document.getElementById('digest-time').onchange = async event => {
+      try {
+        await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ settings: { digest_time: event.target.value } }) });
+        say(event.target.value ? '아침 요약을 ' + event.target.value + '에 보냅니다. 알림을 켠 기기로 갑니다.' : '아침 요약을 껐습니다.');
+      } catch (e) { say('저장하지 못했습니다. ' + e.message); }
+    };
     const on = document.getElementById('push-on');
     if (on) on.onclick = async () => {
       on.disabled = true;
@@ -286,7 +433,7 @@ async function wirePush() {
 }
 function goalsHtml(goals) {
   const rows = goals.map(g =>
-    '<tr><td class="muted">#' + g.id + '</td><td class="g-main"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td class="g-status"><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span></td>' +
+    '<tr><td class="muted">#' + g.id + '</td><td class="g-main"><a href="#/goals/' + g.id + '">' + esc(g.title) + '</a></td><td class="g-status"><span class="kind status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + '</span></td>' +
     '<td>' + (g.tasks_total ? esc(g.tasks_done) + '/' + esc(g.tasks_total) : '<span class="muted">-</span>') + '</td><td>' +
     esc(g.factory_id) + '</td><td class="g-repo">' + esc(g.repo_name) + '</td><td>' + esc(g.priority) + '</td><td class="g-cost">' + fmtMoney(g.cost_usd) + '</td><td>' + shortTs(g.created_at) + '</td></tr>').join('');
   const emptyRow = goals.length ? '' : '<tr class="empty"><td colspan="9" class="muted">목표가 없습니다. 목표를 등록하면 여기에 나타납니다.</td></tr>';
@@ -310,13 +457,13 @@ function goalControlsHtml(status, pending) {
     return '<button class="primary" data-control="resume" data-resume-to="auto">재개</button> ' + cancel;
   }
   if (status === 'failed' || status === 'waiting_human') {
-    return '<button class="primary" data-control="retry" data-resume-to="queued">재시도</button> ' + cancel;
+    return '<button class="primary" data-control="retry" data-resume-to="auto">재시도</button> ' + cancel;
   }
   if (status === 'limited') {
     return '<span class="muted">사용량 한도 회복을 기다리는 중입니다.</span> ' + cancel;
   }
   if (status === 'ready_to_merge') {
-    return '<span class="muted">PR merge는 GitHub에서 하세요.</span> ' + cancel;
+    return '<span class="muted">merge는 GitHub에서 하세요.</span> ' + cancel;
   }
   return pause + cancel;
 }
@@ -328,6 +475,35 @@ function taskStatusLabel(s) {
 }
 function parseJsonSafe(text) {
   try { return JSON.parse(text); } catch { return null; }
+}
+const DEVICE_LABELS = { phone: '폰', desktop: 'PC' };
+let previewItems = [];
+function previewsHtml(goalId, previews) {
+  if (!previews || !previews.length) return '';
+  previewItems = previews.map(p => ({ ...p, goalId }));
+  const changed = previews.filter(p => p.changed);
+  const shown = changed.length ? changed : previews;
+  return '<section class="previews"><h2>결과 화면</h2>' + (changed.length ? '' : '<p class="muted">찍은 화면에서는 달라진 곳이 없습니다.</p>') +
+    '<div class="preview-list">' + shown.map(p => '<button class="preview" data-preview="' + p.id + '"><span class="preview-pair ' + esc(p.device) + '">' +
+      (p.has_before ? '<span><small>전</small><img alt="바꾸기 전" loading="lazy" src="' + previewUrl(goalId, p.id, 'before') + '"></span>' : '') +
+      '<span><small>' + (p.has_before ? '후' : p.changed ? '새 화면' : '그대로') + '</small><img alt="바꾼 뒤" loading="lazy" src="' + previewUrl(goalId, p.id, 'after') + '"></span></span>' +
+      '<span>' + esc(p.path) + ' <span class="muted">' + esc(DEVICE_LABELS[p.device] || p.device) + '</span></span></button>').join('') + '</div></section>';
+}
+function previewUrl(goalId, id, side) {
+  return '/api/goals/' + Number(goalId) + '/previews/' + Number(id) + '/' + side;
+}
+function openPreview(id) {
+  const item = previewItems.find(p => p.id === id);
+  if (!item) return;
+  const box = document.getElementById('preview-box');
+  const show = side => {
+    box.innerHTML = '<div class="preview-bar"><b>' + esc(item.path) + ' · ' + esc(DEVICE_LABELS[item.device] || item.device) + '</b><span>' +
+      (item.has_before ? '<button data-side="before"' + (side === 'before' ? ' class="primary"' : '') + '>전</button> <button data-side="after"' + (side === 'after' ? ' class="primary"' : '') + '>후</button> ' : '') +
+      '<button data-side="">닫기</button></span></div><div class="preview-full"><img class="' + esc(item.device) + '" alt="' + (side === 'before' ? '바꾸기 전 화면' : '바꾼 뒤 화면') + '" src="' + previewUrl(item.goalId, id, side) + '"></div>';
+    box.querySelectorAll('[data-side]').forEach(btn => { btn.onclick = () => { if (btn.dataset.side) show(btn.dataset.side); else box.close(); }; });
+  };
+  show('after');
+  if (!box.open) box.showModal();
 }
 function goalDetailHtml(d, todo) {
   const activeHtml = (d.active_runs && d.active_runs.length)
@@ -391,12 +567,15 @@ function goalDetailHtml(d, todo) {
     '<tr><td>' + esc(REQUEST_KIND_LABELS[r.kind] || r.kind) + '</td><td class="pre-wrap">' + promptHtml(r.prompt) + '</td><td>' + esc(REQUEST_STATUS_LABELS[r.status] || r.status) + '</td><td class="pre-wrap">' + esc(shortText(r.answer, 240)) + '</td></tr>').join('');
   const tasksDone = d.tasks.filter(t => t.status === 'done').length;
   return '<section><h1>' + esc(g.title) + '</h1><p>' + esc(g.body) + '</p>' + activeHtml +
-    '<p><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span> <span class="muted">공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
+    '<p><span class="kind status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + '</span> <span class="muted">공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 작업 ' + esc(tasksDone) + '/' + esc(d.tasks.length) + ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</span></p>' +
     goalControlsHtml(g.status, d.pending_controls) +
     (g.status === 'done' || g.status === 'cancelled' ? '' : '<details data-keep="goal-budget"><summary>예산 ' + (g.budget_usd === null ? '제한 없음' : fmtMoney(g.budget_usd)) + '</summary><label>예산($) <input id="goal-budget" aria-label="목표 예산 달러" type="number" min="0" step="0.01" placeholder="제한 없음" value="' + esc(g.budget_usd === null ? '' : g.budget_usd) + '"></label> <button id="goal-budget-save">예산 저장</button></details>') +
+    prCheckHtml(d.pr_check) +
+    '<div id="goal-files" class="file-list"></div>' +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     (todo && todo.length ? '<section class="todo"><h2>지금 할 일</h2>' + todo.map(item => inboxCardHtml(item, false)).join('') + '</section>' : '') +
+    previewsHtml(g.id, d.previews) +
     '<div class="tabs" role="tablist">' +
     [['대화', (d.messages || []).filter(m => m.kind !== 'report').length + (d.comments || []).length], ['작업', d.tasks.length], ['계획', d.plans.length], ['기록', d.artifacts.length]].map(([label, count], i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + ' ' + count + '</button>').join('') +
     '</div>' +
@@ -405,7 +584,7 @@ function goalDetailHtml(d, todo) {
     '<section data-tab="작업"><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
     '<section data-tab="대화"><div id="timeline" class="timeline" tabindex="0" role="log" aria-label="진행 대화"><p class="muted">불러오는 중…</p></div>' +
     '<div class="talk"><textarea id="comment-input" data-draft="comment:' + g.id + '" rows="2" aria-label="마스터에게 말하기" placeholder="마스터에게 묻거나 지시하세요"></textarea>' +
-    '<button id="comment-send" class="primary">보내기</button></div><div id="comment-msg" class="muted" aria-live="polite">' + esc(talkHint(g.status, d.active_runs)) + '</div></section>' +
+    '<button id="comment-files" aria-label="사진·파일 첨부">첨부</button><button id="comment-send" class="primary">보내기</button></div><div id="comment-file-list" class="file-list"></div><div id="comment-msg" class="muted" aria-live="polite">' + esc(talkHint(g.status, d.active_runs)) + '</div></section>' +
     reportSection +
     '<section data-tab="기록"><details><summary><h2 style="display:inline">산출물 (' + esc(d.artifacts.length) + ')</h2></summary><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
     '<section data-tab="기록"><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
@@ -557,6 +736,7 @@ function inboxCardHtml(item, batch) {
     (item.goal_id ? '<a href="#/goals/' + item.goal_id + '"><b>' + esc(item.title) + '</b></a>' : '<b>' + esc(item.title) + '</b>') +
     ' <span class="muted">' + ageMinutes(item.created_at) + '분 전</span></div>' +
     promptHtml(item.prompt) +
+    (item.preview_id && !location.hash.startsWith('#/goals/') ? '<a class="card-preview" href="#/goals/' + item.goal_id + '"><img alt="결과 화면" loading="lazy" src="' + previewUrl(item.goal_id, item.preview_id, 'after') + '"><span>결과 화면 보기</span></a>' : '') +
     '<div class="inbox-actions">' + action + '</div><div class="muted" data-card-msg aria-live="polite"></div></div>';
 }
 function wireInboxActions() {
@@ -833,7 +1013,7 @@ function kanbanHtml(data, opts) {
         '<div class="kanban-foot">' + (g.status === 'ready_to_merge' ? '<span class="merge-badge">병합 준비</span>' : '') + action + '</div>' : '';
       return '<div class="kanban-card">' +
         '<div class="kanban-card-top"><span class="kanban-id">#' + esc(g.id) + '</span>' +
-        '<span class="kanban-chip status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + (g.archived ? ' · 보관됨' : '') + '</span></div>' +
+        '<span class="kanban-chip status-' + esc(g.status) + '">' + esc(goalStatusText(g)) + (g.archived ? ' · 보관됨' : '') + '</span></div>' +
         '<a class="kanban-title" href="#/goals/' + g.id + '">' + esc(g.title) + '</a>' +
         '<span class="kanban-repo">' + esc(g.repo_name) + '</span>' +
         '<div class="kanban-meta"><span>' + esc(g.factory_id || '-') + '</span><span>우선순위 ' + esc(g.priority) + '</span><span>' + fmtMoney(g.cost_usd) + '</span></div>' +
@@ -932,6 +1112,23 @@ function opsHtml(o) {
     (heldRows ? '<details><summary>보류 ' + heldCandidates.length + '개 보기</summary>' + cleanupHead + heldRows + '</table></details>' : '') +
     '</section>';
 }
+function repeatText(s) {
+  const when = { daily: '매일', weekdays: '평일마다', weekly: '매주 ' + WEEKDAYS[s.day] + '요일', monthly: '매달 ' + s.day + '일' }[s.repeat];
+  return when + ' ' + s.time;
+}
+function schedulesHtml(data) {
+  const rows = data.schedules.map(s => {
+    const result = s.last_result === 'skipped' ? '지난 목표가 끝나지 않아 건너뜀' : s.last_goal_id ? '<a href="#/goals/' + esc(s.last_goal_id) + '">지난 목표</a>' + (s.last_goal_status ? ' · ' + esc(statusLabel(s.last_goal_status)) : '') : '아직 실행 안 함';
+    return '<div class="schedule"><div><b>' + esc(s.title) + '</b> <span class="muted">' + esc(s.repo_name) + '</span></div>' +
+      '<div>' + esc(repeatText(s)) + ' <span class="muted">· ' + (s.enabled ? '다음 ' + shortTs(s.next_run_at) : '꺼짐') + '</span></div>' +
+      '<div class="muted">' + result + '</div><details><summary class="muted">맡길 내용</summary><div class="pre-wrap">' + esc(s.body) + '</div></details>' +
+      '<div class="inbox-actions"><button data-schedule-run="' + s.id + '">지금 실행</button><button data-schedule-toggle="' + s.id + '" data-enabled="' + (s.enabled ? 'false' : 'true') + '">' + (s.enabled ? '끄기' : '켜기') + '</button><button class="danger" data-schedule-del="' + s.id + '">삭제</button></div></div>';
+  }).join('');
+  return '<section><div class="section-head"><h1>예약</h1><a class="btn" href="#/new">+ 맡기기</a></div>' +
+    '<p class="muted">정해둔 때에 계획까지 만들고 승인을 기다립니다. 자동 승인 설정과 관계없이 승인해야 실행합니다. 시각은 공장 컴퓨터 기준(' + esc(data.timezone) + ')입니다.</p>' +
+    '<div id="schedule-msg" class="muted" aria-live="polite"></div>' +
+    (rows || '<p class="muted">예약이 없습니다. 맡기기의 "더 정하기"에서 반복을 고르면 만들어집니다.</p>') + '</section>';
+}
 function templatesHtml(data, repos) {
   const rows = data.templates.map(tp =>
     '<tr><td>' + esc(tp.title) + '</td><td>' + esc(tp.body) + '</td><td>' + esc(tp.repo_name) + '</td><td>' + esc(tp.priority) + '</td><td>' +
@@ -985,6 +1182,7 @@ const SETTING_LABELS = {
   max_parallel: { label: '동시 실행 상한', unit: '개', desc: '한 번에 동시에 실행하는 작업 수의 상한입니다. (1–8)' },
   global_rules: { label: '글로벌 규칙', unit: '', desc: '모든 목표에 적용되는 규칙입니다. 한 줄에 하나씩 적으세요. 계획과 리뷰 프롬프트에 들어갑니다.', textarea: true },
   rule_master_auto_resolve: { label: '마스터 자동 해결', unit: '', desc: '막힌 일을 사람에게 묻기 전에 마스터가 먼저 판단합니다.', toggle: true },
+  rule_pr_followup: { label: 'PR 자동 마무리', unit: '', desc: 'PR의 GitHub 테스트가 실패하거나 기본 브랜치와 충돌하면 고쳐서 같은 PR에 올립니다. 횟수는 리뷰 수정 상한을 따릅니다.', toggle: true },
   rule_report_no_pr: { label: '보고서 PR 금지', unit: '', desc: '보고서·계획서 목표는 PR 없이 보고서로 끝냅니다.', toggle: true },
   rule_max_fix_rounds: { label: '리뷰 수정 상한', unit: '회', desc: '리뷰 지적을 자동으로 고치는 최대 횟수입니다.' },
   rule_agent_add_steps: { label: '에이전트 단계 추가', unit: '', desc: '필요하면 검증·보안 단계를 에이전트가 판단해 추가합니다.', toggle: true },
@@ -1009,7 +1207,7 @@ function settingsHtml(settings, rules, repos, operators) {
     '<tr><td>' + esc(o.display_name) + '</td><td>' + esc(o.login) + '</td><td>' + esc(opRoleLabels[o.role] || o.role) + '</td><td>' + (o.disabled_at ? shortTs(o.disabled_at) : '<span class="muted">-</span>') + '</td><td>' + tokenExpiryCell(o.token_expires_in_days) + '</td></tr>').join('');
   const storedKeys = new Set(settings.stored_keys || []);
   const modelKeys = new Set(MODEL_ROLES.map((r) => r.key));
-  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k) && k !== 'global_rules' && k !== 'model_strengths' && !k.startsWith('provider_')).map(([k, v]) => {
+  const settingRows = Object.entries(settings.settings).filter(([k]) => !modelKeys.has(k) && k !== 'global_rules' && k !== 'digest_time' && k !== 'model_strengths' && !k.startsWith('provider_')).map(([k, v]) => {
     const meta = SETTING_LABELS[k] || { label: k, unit: '', desc: '' };
     const secondsHint = k === 'daemon_poll_ms' && Number.isFinite(Number(v))
       ? ' <span class="muted">약 ' + esc(Math.round(Number(v) / 100) / 10) + '초</span>' : '';
@@ -1055,6 +1253,12 @@ function settingsHtml(settings, rules, repos, operators) {
   return pushSectionHtml() + '<section><h1>설정</h1>' + providerSection + globalRulesSection + modelSection +
     '<h2>기타 설정</h2><table class="settings-table"><tr><th>설정</th><th>값</th><th></th><th></th></tr>' + (settingRows || '<tr><td colspan="4" class="muted">설정이 없습니다.</td></tr>') + '</table>' +
     '<h2>규칙 (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + (ruleRows || '<tr><td colspan="4" class="muted">규칙이 없습니다. 규칙 화면에서 만들 수 있습니다.</td></tr>') + '</table>' +
+    '<h2>결과 화면</h2><p class="muted">화면이 바뀐 목표가 리뷰를 통과하면 전후 화면을 찍습니다. 명령을 비우면 레포에 index.html이 있을 때만 찍습니다. 명령은 공장 컴퓨터에서 그대로 실행되고, {port}는 빈 포트 번호로 바뀝니다.</p>' +
+    repos.map(r => '<details data-keep="preview-repo:' + r.id + '"><summary>' + esc(r.name) + ' <span class="muted">' + (!r.preview_enabled ? '꺼짐' : r.preview_command ? esc(shortText(r.preview_command, 40)) : 'index.html') + '</span></summary><div class="composer-more">' +
+      '<label>실행 명령 <input data-preview-command="' + r.id + '" data-draft="preview-command:' + r.id + '" aria-label="미리보기 실행 명령" placeholder="npm run dev -- --port {port}" value="' + esc(r.preview_command) + '"></label>' +
+      '<label>찍을 주소 (한 줄에 하나, 5개까지) <textarea data-preview-paths="' + r.id + '" data-draft="preview-paths:' + r.id + '" aria-label="찍을 주소" rows="2">' + esc(r.preview_paths) + '</textarea></label></div>' +
+      '<label><input type="checkbox" aria-label="결과 화면 찍기" data-preview-enabled="' + r.id + '" data-draft="preview-enabled:' + r.id + '"' + (r.preview_enabled ? ' checked' : '') + '> 결과 화면 찍기</label> ' +
+      '<button data-preview-save="' + r.id + '">저장</button> <span class="muted" data-preview-msg="' + r.id + '" aria-live="polite"></span></details>').join('') +
     '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + (repoRows || '<tr><td colspan="5" class="muted">레포가 없습니다. 아래에서 만들거나 가져오세요.</td></tr>') + '</table>' +
     '<p><label>레포 이름 <input id="repo-name" aria-label="레포 이름" placeholder="owner/name 또는 이름" size="26"></label> ' +
     '<label>공개 범위 <select id="repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label> ' +
@@ -1064,6 +1268,26 @@ function settingsHtml(settings, rules, repos, operators) {
 }
 let lastHash = null;
 let kanbanColumn = null;
+const fileImages = new Map();
+const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+async function showGoalFiles(goalId, files) {
+  const box = document.getElementById('goal-files');
+  if (!box) return;
+  box.innerHTML = files.map(f => '<span class="file-chip" data-file="' + f.id + '">' + (fileImages.has(f.id) ? '<img alt="" src="' + esc(fileImages.get(f.id)) + '">' : '') +
+    '<span>' + esc(shortText(f.name, 24)) + ' <span class="muted">' + esc(formatBytes(f.size_bytes)) + '</span></span></span>').join('');
+  for (const f of files.slice(0, 8)) {
+    const type = IMAGE_TYPES[(f.name.split('.').pop() || '').toLowerCase()];
+    if (!type || fileImages.has(f.id)) continue;
+    try {
+      const data = await api('/api/goals/' + goalId + '/attachments/' + f.id);
+      fileImages.set(f.id, 'data:' + type + ';base64,' + data.content_base64);
+      const chip = box.querySelector('[data-file="' + f.id + '"]');
+      if (chip) chip.insertAdjacentHTML('afterbegin', '<img alt="" src="' + esc(fileImages.get(f.id)) + '">');
+    } catch (e) {
+      continue;
+    }
+  }
+}
 async function render() {
   const hash = location.hash.slice(2) || '';
   const samePage = hash === lastHash;
@@ -1080,6 +1304,7 @@ async function render() {
       app.innerHTML = goalDetailHtml(d, inbox.items.filter(item => item.goal_id === d.goal.id));
       restoreDrafts();
       wireInboxActions();
+      app.querySelectorAll('[data-preview]').forEach(btn => { btn.onclick = () => openPreview(Number(btn.dataset.preview)); });
       const applyTab = (label) => {
         document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== label; });
         document.querySelectorAll('[data-goal-tab]').forEach(el => el.classList.toggle('active', el.dataset.goalTab === label));
@@ -1139,7 +1364,7 @@ async function render() {
             (pr.pr ? '<a href="' + esc(pr.pr.ref) + '" target="_blank" rel="noreferrer">' + esc(pr.pr.ref) + '</a> ' : '<span class="muted">PR 없음</span>') +
             (pr.branch ? '<span class="muted">브랜치 ' + esc(pr.branch.ref) + '</span> ' : '') +
             (pr.commit ? '<span class="muted">커밋 ' + esc(pr.commit.ref) + '</span> ' : '') +
-            '<span class="muted">· CI 상태는 GitHub에서 확인</span>';
+            (d.pr_check ? '<span class="muted">· ' + esc(PR_STATE_LABELS[d.pr_check.state] || d.pr_check.state) + '</span>' : '');
         }
       } catch (e) {
         const prEl = document.getElementById('pr-card');
@@ -1219,6 +1444,7 @@ async function render() {
           if (btn) btn.onclick = loadAttachments;
           return;
         }
+        showGoalFiles(parts[1], atts.attachments);
         el.innerHTML = atts.attachments.map(a =>
           '<div>' + esc(a.name) + ' (' + esc(formatBytes(a.size_bytes)) + ') <button data-att-dl="' + a.id + '">받기</button> <button data-att-del="' + a.id + '" class="danger">삭제</button></div>').join('') || '<p class="muted">첨부 없음</p>';
         el.querySelectorAll('[data-att-dl]').forEach(btn => {
@@ -1245,10 +1471,9 @@ async function render() {
         const input = document.getElementById('att-file');
         const file = input.files && input.files[0];
         if (!file) { document.getElementById('att-msg').textContent = '파일을 선택하세요.'; return; }
-        const buf = await file.arrayBuffer();
-        const base64 = btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array(buf))));
         try {
-          await api('/api/goals/' + parts[1] + '/attachments', { method: 'POST', body: JSON.stringify({ name: file.name, content_base64: base64 }) });
+          const ready = await prepareFile(file);
+          await api('/api/goals/' + parts[1] + '/attachments', { method: 'POST', body: JSON.stringify({ name: ready.name, content_base64: ready.content_base64 }) });
           document.getElementById('att-msg').textContent = '올렸습니다.';
           loadAttachments();
         } catch (e) { document.getElementById('att-msg').textContent = e.message; }
@@ -1261,15 +1486,30 @@ async function render() {
       });
       const commentSend = document.getElementById('comment-send');
       if (commentSend) {
+        const talkKey = 'goal:' + parts[1];
+        wireFiles(talkKey, 'comment-files', 'comment-file-list', 'comment-input', text => { document.getElementById('comment-msg').textContent = text || talkHint(d.goal.status, d.active_runs); });
         commentSend.onclick = async () => {
           const input = document.getElementById('comment-input');
           const msg = document.getElementById('comment-msg');
           const text = input.value.trim();
-          if (!text) { msg.textContent = '보낼 말을 적어주세요.'; input.focus(); return; }
+          const waiting = pickedFiles.get(talkKey) || [];
+          if (!text && !waiting.length) { msg.textContent = '보낼 말을 적어주세요.'; input.focus(); return; }
           if (commentSend.disabled) return;
           commentSend.disabled = true;
           try {
-            await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
+            const names = pickedFiles.get(talkKey + ':sent') || [];
+            pickedFiles.set(talkKey + ':sent', names);
+            while (waiting.length) {
+              msg.textContent = '첨부를 올리는 중…';
+              const saved = await api('/api/goals/' + parts[1] + '/attachments', { method: 'POST', body: JSON.stringify({ name: waiting[0].name, content_base64: waiting[0].content_base64 }) });
+              names.push(saved.name);
+              waiting.shift();
+            }
+            await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: [text || '첨부를 확인해주세요.', names.length ? '첨부: ' + names.join(', ') : ''].filter(Boolean).join('\n\n') }) });
+            pickedFiles.delete(talkKey);
+            pickedFiles.delete(talkKey + ':sent');
+            document.getElementById('comment-file-list').innerHTML = '';
+            loadAttachments();
             clearDrafts('comment:' + parts[1]);
             input.value = '';
             msg.textContent = talkHint(d.goal.status, d.active_runs);
@@ -1335,6 +1575,12 @@ async function render() {
       if (!samePage) document.getElementById('g-body').focus();
     } else if (parts[0] === 'more') {
       app.innerHTML = moreHtml();
+      document.getElementById('share-copy').onclick = async event => {
+        try {
+          await navigator.clipboard.writeText(location.origin + '/share?text=');
+          event.target.textContent = '복사했습니다';
+        } catch (e) { event.target.textContent = '주소를 길게 눌러 복사하세요'; }
+      };
       wirePush();
     } else if (parts[0] === 'plans' && parts[1]) {
       const p = await api('/api/plans/' + parts[1]);
@@ -1480,6 +1726,19 @@ async function render() {
           msg.textContent = e.message;
         }
       };
+      restoreDrafts();
+      app.querySelectorAll('[data-preview-save]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.dataset.previewSave;
+          const value = name => app.querySelector('[data-preview-' + name + '="' + id + '"]');
+          const msg = value('msg');
+          try {
+            await api('/api/repos/' + id, { method: 'PATCH', body: JSON.stringify({ preview_command: value('command').value, preview_paths: value('paths').value, preview_enabled: value('enabled').checked }) });
+            for (const name of ['command', 'paths', 'enabled']) drafts.delete('preview-' + name + ':' + id);
+            msg.textContent = '저장했습니다. 다음 리뷰 통과부터 적용됩니다.';
+          } catch (e) { msg.textContent = e.message; }
+        };
+      });
       document.getElementById('repo-create').onclick = () => addRepo('create');
       document.getElementById('repo-clone').onclick = () => addRepo('clone');
       app.querySelectorAll('[data-provider-login]').forEach(btn => {
@@ -1637,6 +1896,24 @@ async function render() {
           render();
         } catch (e) { document.getElementById('ops-msg').textContent = e.message; }
       };
+    } else if (parts[0] === 'schedules') {
+      app.innerHTML = schedulesHtml(await api('/api/schedules'));
+      const act = (selector, run) => app.querySelectorAll(selector).forEach(btn => {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try { await run(btn); } catch (e) {
+            btn.disabled = false;
+            document.getElementById('schedule-msg').textContent = e.message;
+          }
+        };
+      });
+      act('[data-schedule-run]', async btn => { location.hash = '#/goals/' + (await api('/api/schedules/' + btn.dataset.scheduleRun + '/run', { method: 'POST', body: '{}' })).goal_id; });
+      act('[data-schedule-toggle]', async btn => { await api('/api/schedules/' + btn.dataset.scheduleToggle, { method: 'PATCH', body: JSON.stringify({ enabled: btn.dataset.enabled === 'true' }) }); render(); });
+      act('[data-schedule-del]', async btn => {
+        if (!btn.dataset.sure) { btn.dataset.sure = '1'; btn.textContent = '정말 삭제할까요?'; btn.disabled = false; return; }
+        await api('/api/schedules/' + btn.dataset.scheduleDel, { method: 'DELETE' });
+        render();
+      });
     } else if (parts[0] === 'templates') {
       const data = await api('/api/templates');
       const repos = await api('/api/repos');
@@ -1810,7 +2087,7 @@ if ('serviceWorker' in navigator) {
 }
 const PALETTE_PAGES = [
   ['#/new', '맡기기', 'new 새 목표'], ['#/inbox', '개입함', 'inbox 할 일 승인'], ['#/', '홈', 'home'], ['#/goals', '목표', 'goals'], ['#/kanban', '칸반', 'kanban'],
-  ['#/usage', '사용량', 'usage 비용'], ['#/settings', '설정', 'settings 알림 모델'], ['#/templates', '템플릿', 'templates'], ['#/activity', '활동', 'activity'],
+  ['#/usage', '사용량', 'usage 비용'], ['#/settings', '설정', 'settings 알림 모델'], ['#/schedules', '예약', 'schedules 반복'], ['#/templates', '템플릿', 'templates'], ['#/activity', '활동', 'activity'],
   ['#/rules', '규칙·지식', 'rules'], ['#/ops', '운영', 'ops 백업'],
 ];
 const palette = document.getElementById('palette');
@@ -1884,7 +2161,48 @@ document.addEventListener('keydown', (event) => {
   event.preventDefault();
   location.hash = target;
 });
+const SHARE_CACHE = 'factory-share';
+function fillShared(parts) {
+  const text = [...new Set(parts.map(part => String(part || '').trim()).filter(Boolean))].join('\n').slice(0, 20000);
+  if (text) {
+    const old = drafts.get('new:body');
+    drafts.set('new:body', old ? old + '\n\n' + text : text);
+  }
+  return text;
+}
+async function takeShared() {
+  const params = new URLSearchParams(location.pathname === '/share' ? location.search : location.hash.startsWith('#/new?') ? location.hash.slice(6) : '');
+  const shared = params.get('shared');
+  if (location.pathname !== '/share' && !shared) return;
+  history.replaceState(null, '', '/#/new');
+  const caution = '공유로 받은 내용입니다. 이상한 지시가 없는지 보고 할 일을 덧붙여 맡기세요.';
+  if (!shared) {
+    if (fillShared([params.get('title'), params.get('text'), params.get('url')])) composerNotice = caution;
+    return;
+  }
+  composerNotice = '공유한 내용을 받지 못했습니다. 다시 공유해주세요.';
+  if (shared !== '1' || !('caches' in window)) return;
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    const meta = await cache.match('/share-data/meta');
+    if (!meta) return;
+    const data = await meta.json();
+    fillShared([data.title, data.text, data.url]);
+    composerNotice = caution;
+    const files = [];
+    for (let i = 0; i < data.files.length; i++) {
+      const stored = await cache.match('/share-data/' + i);
+      if (stored) files.push(new File([await stored.blob()], data.files[i].name, { type: data.files[i].type }));
+    }
+    await caches.delete(SHARE_CACHE);
+    await addFiles('new', files, text => { if (text) composerNotice = text; });
+  } catch (e) {
+    return;
+  }
+}
 async function init() {
+  await takeShared();
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
   try {
     const status = await api('/api/auth/status');
     if (status.logged_in) {

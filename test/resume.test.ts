@@ -15,6 +15,7 @@ import {
 } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const MIGRATION = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -68,7 +69,7 @@ function seedBase(db: DatabaseSync): void {
 function setup(): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-resume-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   seedBase(db);
   return { db, dir };
 }

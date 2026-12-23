@@ -26,3 +26,25 @@ self.addEventListener('notificationclick', (event) => {
     return page.focus();
   })());
 });
+async function keepShared(request) {
+  try {
+    const form = await request.formData();
+    const files = form.getAll('files').filter((file) => typeof file !== 'string' && file.size > 0).slice(0, 5);
+    await caches.delete('factory-share');
+    const cache = await caches.open('factory-share');
+    await Promise.all(files.map((file, index) => cache.put('/share-data/' + index, new Response(file))));
+    await cache.put('/share-data/meta', new Response(JSON.stringify({
+      title: form.get('title'),
+      text: form.get('text'),
+      url: form.get('url'),
+      files: files.map((file) => ({ name: file.name, type: file.type })),
+    })));
+    return Response.redirect('/#/new?shared=1', 303);
+  } catch (e) {
+    return Response.redirect('/#/new?shared=missed', 303);
+  }
+}
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method === 'POST' && url.origin === self.location.origin && url.pathname === '/share') event.respondWith(keepShared(event.request));
+});

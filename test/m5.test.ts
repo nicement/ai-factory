@@ -11,6 +11,7 @@ import { storeRunMessage } from '../app/daemon/run_messages.ts';
 import { getGoal, setGoalStatus } from '../app/daemon/main.ts';
 import { archiveRun } from '../app/daemon/archive.ts';
 import type { Server } from 'node:http';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const MIGRATION1 = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -125,7 +126,7 @@ async function makeServer(): Promise<TestServer> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-m5-test-'));
   const dbPath = path.join(dir, 'test.db');
   const db = openDatabase(dbPath);
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   seedBase(db);
   const transcriptsDir = path.join(dir, 'transcripts');
   const attachmentsDir = path.join(dir, 'attachments');
@@ -421,7 +422,7 @@ test('템플릿: 만들고, 템플릿으로 목표를 등록하고, 지운다', 
   assert.equal(gone.status, 404);
 });
 
-test('첨부: 1MB 이하 파일을 올리고 다시 받는다', async (t) => {
+test('첨부: 5MB 이하 파일을 올리고 다시 받는다', async (t) => {
   const s = await makeServer();
   t.after(() => s.close());
   const content = Buffer.from('첨부 내용', 'utf-8').toString('base64');
@@ -440,7 +441,12 @@ test('첨부: 1MB 이하 파일을 올리고 다시 받는다', async (t) => {
   const data = got.data as { content_base64: string };
   assert.equal(Buffer.from(data.content_base64, 'base64').toString('utf-8'), '첨부 내용');
   const dup = await authed(s, '/api/goals/1/attachments', 'POST', { name: 'note.txt', content_base64: content });
-  assert.equal(dup.status, 400);
+  assert.equal(dup.data['name'], 'note-2.txt');
+  const big = JSON.stringify({ name: 'big.jpg', content_base64: Buffer.alloc(3 * 1024 * 1024, 1).toString('base64') });
+  const large = await authed(s, '/api/goals/1/attachments', 'POST', JSON.parse(big) as Record<string, unknown>);
+  assert.equal(large.status, 201);
+  const anonymous = await fetch(`${s.base}/api/goals/1/attachments`, { method: 'POST', body: big }).then((res) => res.status, () => 0);
+  assert.notEqual(anonymous, 201);
   const bad = await authed(s, '/api/goals/1/attachments', 'POST', {
     name: '../escape.txt',
     content_base64: content,

@@ -135,6 +135,7 @@ export function buildProductionLoopDeps(
     viewPr: defaultViewPr,
     transcriptsDir:
       env['FACTORY_TRANSCRIPTS_DIR'] ?? path.join(process.cwd(), 'data', 'transcripts'),
+    previewsDir: path.join(path.dirname(path.resolve(env['FACTORY_DB_PATH'] ?? 'data/factory.db')), 'previews'),
     expectedAccount: {
       email: account.email,
       orgName: account.orgName,

@@ -16,6 +16,8 @@ import type { LoopDeps } from '../app/daemon/main.ts';
 import { parseVerifyCommand } from '../app/daemon/tools.ts';
 import { validatePlanSubmission } from '../app/daemon/tools.ts';
 import { openDatabase, applyMigration } from '../app/shared/db.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
+import { applyPendingMigrations } from '../app/shared/db.ts';
 
 const MIGRATION = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -89,10 +91,9 @@ test('스키마 버전이 맞으면 ok, 다르면 시작 거부 판정', () => {
     applyMigration(db, 10, MIGRATION10);
     applyMigration(db, 11, fs.readFileSync(new URL('../app/shared/schema/migrations/011_init.sql', import.meta.url), 'utf-8'));
     applyMigration(db, 12, fs.readFileSync(new URL('../app/shared/schema/migrations/012_init.sql', import.meta.url), 'utf-8'));
-    applyMigration(db, 13, fs.readFileSync(new URL('../app/shared/schema/migrations/013_init.sql', import.meta.url), 'utf-8'));
-    applyMigration(db, 14, fs.readFileSync(new URL('../app/shared/schema/migrations/014_init.sql', import.meta.url), 'utf-8'));
-    assert.deepEqual(checkSchemaVersion(db), { ok: true, version: 14 });
-    assert.deepEqual(checkSchemaVersion(db, 1), { ok: false, version: 14 });
+    applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
+    assert.deepEqual(checkSchemaVersion(db), { ok: true, version: LATEST_SCHEMA_VERSION });
+    assert.deepEqual(checkSchemaVersion(db, 1), { ok: false, version: LATEST_SCHEMA_VERSION });
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

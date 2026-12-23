@@ -97,10 +97,13 @@ export function buildPrCreateCommand(
     : ['gh', 'pr', 'create', '--base', baseBranch, ...head, '--title', title, '--body', body];
 }
 
-export function buildPrViewCommand(target: string, repo?: string): string[] {
+export const PR_VIEW_FIELDS = 'state,mergedAt,url';
+export const PR_CHECK_FIELDS = `${PR_VIEW_FIELDS},headRefOid,mergeable,statusCheckRollup`;
+
+export function buildPrViewCommand(target: string, repo?: string, fields = PR_VIEW_FIELDS): string[] {
   if (target.startsWith('-')) {
     throw new Error('pr view target must not start with -');
   }
   const repoArgs = repo ? ['-R', repo] : [];
-  return ['gh', 'pr', 'view', ...repoArgs, '--json', 'state,mergedAt,url', '--', target];
+  return ['gh', 'pr', 'view', ...repoArgs, '--json', fields, '--', target];
 }

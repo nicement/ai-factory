@@ -9,6 +9,7 @@ import {
 } from '../daemon/main.ts';
 import type { GoalStatus } from '../shared/types.ts';
 import type { ApiResult } from './helpers.ts';
+import { parseAttachments, saveAttachment } from './ops.ts';
 import { withRunLiveness } from '../shared/liveness.ts';
 import { validDateParam, ok, fail, asRecord, reqString, optNumber, optInt, queryInt, humanEvent } from './helpers.ts';
 
@@ -67,7 +68,8 @@ export function listGoals(
               (SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE goal_id = g.id) AS cost_usd,
               (SELECT COUNT(*) FROM runs WHERE goal_id = g.id) AS run_count,
               (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id AND t.status = 'done') AS tasks_done,
-              (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id) AS tasks_total
+              (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id) AS tasks_total,
+              (SELECT state FROM pr_checks p WHERE p.goal_id = g.id) AS pr_state
          FROM goals g JOIN repos r ON r.id = g.repo_id
         ${clause}
         ORDER BY g.priority DESC, g.id DESC`,
@@ -92,9 +94,13 @@ export function createGoal(
   db: DatabaseSync,
   body: unknown,
   operatorId: number,
+  attachmentsDir?: string,
 ): ApiResult {
   const record = asRecord(body);
   if (!record) return fail(400, 'body must be an object');
+  const files = parseAttachments(record['attachments']);
+  if (typeof files === 'string') return fail(400, files);
+  if (files.length > 0 && !attachmentsDir) return fail(400, 'attachments not configured');
   const goalBody = reqString(record, 'body');
   const title = reqString(record, 'title') ?? (goalBody ? deriveGoalTitle(goalBody) : null);
   const repoId = optInt(record, 'repo_id');
@@ -118,6 +124,7 @@ export function createGoal(
       )
       .run(factoryId, repoId, title, goalBody, priority, budget, operatorId);
     const id = Number(row.lastInsertRowid);
+    if (attachmentsDir) for (const file of files) saveAttachment(db, attachmentsDir, id, file, operatorId);
     const goal = getGoal(db, id);
     if (goal) setGoalStatus(db, goal, 'start');
     humanEvent(db, operatorId, {
@@ -139,6 +146,11 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     )
     .get(goalId) as Record<string, unknown> | undefined;
   if (!goal) return fail(404, 'goal not found');
+  const prCheck = db
+    .prepare(`SELECT state, detail, fix_rounds, checked_at FROM pr_checks WHERE goal_id = ?`)
+    .get(goalId) as { state: string; detail: string; fix_rounds: number; checked_at: string } | undefined;
+  goal['pr_state'] = prCheck?.state ?? null;
+  const checks = prCheck ? parseJson<{ checks?: unknown[] }>(prCheck.detail) : null;
   const plans = db
     .prepare(
       `SELECT id, version, summary, body, status, decided_by, decided_note, created_at, decided_at
@@ -201,6 +213,8 @@ export function getGoalDetail(db: DatabaseSync, goalId: number): ApiResult {
     .all(goalId);
   return ok({
     goal,
+    previews: db.prepare(`SELECT id, path, device, before_file IS NOT NULL AS has_before, changed, created_at FROM goal_previews WHERE goal_id = ? ORDER BY id`).all(goalId),
+    pr_check: prCheck ? { ...prCheck, detail: undefined, checks: checks?.ok ? (checks.value.checks ?? []) : [] } : null,
     pending_controls: pendingControls,
     active_runs: withRunLiveness(activeRuns as Array<Record<string, unknown>>),
     plans,

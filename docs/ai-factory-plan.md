@@ -1158,6 +1158,8 @@ running/reviewing/fixing ─(풀리지 않는 block, escalate)→ waiting_human 
 (실행 중) ─(계정 한도)→ limited ─(한도 풀림, 자동 재개 최대 3회)→ 이전 상태
 (실행 중) ─(재시도 초과, 계정 불일치)→ failed / paused
 ready_to_merge ─(gh: closed without merge)→ waiting_human
+ready_to_merge ─(gh: 검사 실패·충돌)→ fixing, 상한이면 waiting_human
+waiting_human ─(gh: merged)→ done
 
 
 
@@ -2221,7 +2223,7 @@ PR·CI 상태 카드, merge 준비 배지(D1, D2)
 
 
 
-MVP에서는 merge 준비 요청에 PR 링크와 리뷰 결과를 실어 보냅니다. CI는 GitHub에서 봅니다
+MVP에서는 merge 준비 요청에 PR 링크와 리뷰 결과를 실어 보냅니다. CI는 GitHub에서 봅니다(2026-12-23 변경: 데몬이 PR 검사를 확인하고, 실패나 충돌을 고친 뒤 통과했을 때 merge를 요청합니다)
 
 
 

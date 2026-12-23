@@ -9,6 +9,7 @@ import { parsePrView, prBranchFromArtifactRef } from '../app/daemon/merge.ts';
 import { checkMergeReadyGoals, getGoal } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const MIGRATION = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -54,7 +55,7 @@ function setup(viewJson: string): {
 } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-merge-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name) VALUES (1, 'owner@example.com|org-1', 'owner', 'owner@example.com', 'Owner Org')`,

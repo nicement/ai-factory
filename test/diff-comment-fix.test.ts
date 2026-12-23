@@ -8,6 +8,7 @@ import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { runLoop, getGoal } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const GIT_ENV = {
   ...process.env,
@@ -77,7 +78,7 @@ test('diff 코멘트는 수정 작업을 만들어 PR 브랜치에 반영하고 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-diff-comment-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 13);
+    applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
     const origin = path.join(dir, 'practice.git');
     const repoRoot = path.join(dir, 'practice');
     const workRoot = path.join(dir, 'worktrees');

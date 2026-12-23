@@ -21,7 +21,7 @@
   operator cookie) was once recorded as a known limitation and left broken.
 - An item may be deferred only if it fits one of these categories, and the
   deferral must be written down with the category next to it:
-  - Out of scope per the plan (for example, CI status in the dashboard,
+  - Out of scope per the plan (for example, CI status in the dashboard at the time of M5,
     which the plan puts outside M5).
   - Blocked on real hardware or an external condition (for example, the
     launchd branch decision and the daemon-kill resume test, which need
@@ -45,7 +45,7 @@
 
 ## Prohibited
 
-- No unattended continuous execution. A goal runs only after the owner presses "start" and approves the plan, and it stops when it finishes. It does not move on to the next goal automatically (plan chapter 13).
+- No unattended continuous execution. A goal runs only after the owner presses "start" and approves the plan, and it stops when it finishes. It does not move on to the next goal automatically (plan chapter 13). A schedule may register and plan a goal at a set time, but a scheduled goal always waits for the owner's approval, whatever the gate mode.
 - `bypassPermissions` is banned. It is meant only for isolated containers/VMs and does not protect against prompt injection.
 - Never read secret files. `.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `.credentials.json`, `secrets/**`, and `/Users/Shared/factory/**` are denied. Secret variables are not passed through the SDK env. Only `PATH`, `HOME`, `LANG`, `USER` (required), and `ENABLE_CLAUDEAI_MCP_SERVERS=false` are passed. Once the setup-token branch (3.3 C) is decided, `CLAUDE_CODE_OAUTH_TOKEN` is added.
 - Never hand off to another account. On a limit, stop; auto-resume at most 3 times, then `waiting_human`.

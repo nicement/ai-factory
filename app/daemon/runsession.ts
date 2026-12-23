@@ -62,6 +62,8 @@ import {
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
 
+import { sessionAttachments } from './attachments.ts';
+
 export interface RunSessionInput {
   goalId: number;
   taskId: number | null;
@@ -308,6 +310,8 @@ export async function runSession(
   }
   const known = input.sessionId ? sessionProvider(db, input.sessionId) : null;
   const sessionId = (known ?? 'claude') === provider ? input.sessionId : undefined;
+  const attachments = sessionAttachments(db, databasePath(db), input.goalId);
+  const sessionPrompt = attachments.prompt ? `${input.prompt}\n\n${attachments.prompt}` : input.prompt;
   const runId = insertRun(db, {
     goalId: input.goalId,
     taskId: input.taskId,
@@ -318,16 +322,17 @@ export async function runSession(
     model,
     provider,
     sdkVersion: CURRENT_SDK_VERSION,
-    prompt: redact(input.prompt, knownSecrets).text,
+    prompt: redact(sessionPrompt, knownSecrets).text,
   });
   const cwd = input.cwd ?? deps.repoRoot;
-  const guard = buildSdkToolGuard(cwd);
+  const guard = buildSdkToolGuard(cwd, attachments.dir);
   const stopper = new AbortController();
   let handle: ReturnType<SdkQueryFactory['query']>;
   try {
     const factory = provider === 'codex' ? createCodexQueryFactory() : provider === 'gemini' ? createGeminiQueryFactory() : provider === 'antigravity' ? createAntigravityQueryFactory() : deps.sdk;
     handle = factory.query({
-      prompt: input.prompt,
+      prompt: sessionPrompt,
+      ...(attachments.dir ? { attachmentDir: attachments.dir, attachmentFiles: attachments.files } : {}),
       sessionId,
       model,
       cwd,

@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { buildPrViewCommand } from './git.ts';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { buildPrViewCommand, PR_CHECK_FIELDS, PR_VIEW_FIELDS } from './git.ts';
 
 export type PrState = 'merged' | 'closed' | 'open' | 'unknown';
 
@@ -27,9 +28,13 @@ export function parsePrView(text: string): PrView {
   return { state: 'unknown', mergedAt: null };
 }
 
-export function defaultViewPr(target: string, repo?: string): string {
-  const argv = buildPrViewCommand(target, repo);
-  return execFileSync(argv[0], argv.slice(1), { encoding: 'utf-8' });
+export async function defaultViewPr(target: string, repo?: string): Promise<string> {
+  const view = async (fields: string): Promise<string> => {
+    const argv = buildPrViewCommand(target, repo, fields);
+    const { stdout } = await promisify(execFile)(argv[0] as string, argv.slice(1), { encoding: 'utf-8', timeout: 30000 });
+    return stdout;
+  };
+  return view(PR_CHECK_FIELDS).catch(() => view(PR_VIEW_FIELDS));
 }
 
 export function prBranchFromArtifactRef(ref: string): string | null {

@@ -173,13 +173,20 @@ export function isDeniedToolCall(
   return targets.some((target) => target !== null && isDeniedFileTarget(target, worktree));
 }
 
-export function buildSdkToolGuard(worktree?: string): SdkToolGuard {
+function isAttachmentRead(toolName: string, input: unknown, attachmentDir: string): boolean {
+  const target = toolName === 'Read' ? (input as { file_path?: unknown } | null)?.file_path : undefined;
+  if (typeof target !== 'string' || !path.isAbsolute(target) || isDeniedPath(target)) return false;
+  return path.dirname(realPath(target)) === realPath(attachmentDir);
+}
+
+export function buildSdkToolGuard(worktree?: string, attachmentDir?: string | null): SdkToolGuard {
   return {
     allowedTools: SDK_ALLOWED_TOOLS,
     canUseTool: (toolName, input) => {
       if (!SDK_ALLOWED_TOOLS.includes(toolName)) {
         return { behavior: 'deny', message: `tool not allowed: ${toolName}` };
       }
+      if (attachmentDir && isAttachmentRead(toolName, input, attachmentDir)) return { behavior: 'allow' };
       if (isDeniedToolCall(toolName, input, worktree)) {
         return { behavior: 'deny', message: `tool call denied by factory policy: ${toolName}` };
       }
@@ -303,6 +310,8 @@ export interface QueryRequest {
   cwd?: string;
   allowedTools?: readonly string[];
   canUseTool?: CanUseTool;
+  attachmentDir?: string;
+  attachmentFiles?: readonly string[];
 }
 
 export interface SdkQueryFactory {
@@ -314,7 +323,9 @@ export interface LoopDeps {
   repoRoot: string;
   workRoot: string;
   transcriptsDir?: string;
-  viewPr?: (target: string, repo?: string) => string;
+  previewsDir?: string;
+  viewPr?: (target: string, repo?: string) => string | Promise<string>;
+  checkLog?: (repo: string, jobId: string) => string | Promise<string>;
   expectedAccount: { email: string; orgName: string; claudeAccountId: number };
   approvePlan?: (goalId: number, planId: number) => boolean;
   executeGit?: (argv: string[]) => void;

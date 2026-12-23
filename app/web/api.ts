@@ -186,6 +186,7 @@ export function getOverview(db: DatabaseSync, transcriptsDir?: string): ApiResul
                 (SELECT author FROM goal_messages m WHERE m.goal_id = g.id ORDER BY m.id DESC LIMIT 1) AS last_author,
                 (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id AND t.status = 'done') AS tasks_done,
                 (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = g.id) AS tasks_total,
+                (SELECT state FROM pr_checks p WHERE p.goal_id = g.id) AS pr_state,
                 (SELECT COUNT(*) FROM human_requests hr WHERE hr.goal_id = g.id AND hr.kind = 'question') AS human_questions,
                 (SELECT COUNT(*) FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage') AS master_resolved,
                 EXISTS (SELECT 1 FROM plans pl WHERE pl.goal_id = g.id AND pl.status = 'approved') AS plan_approved
@@ -227,6 +228,7 @@ export interface InboxItem {
   plan_id: number | null;
   block_id: number | null;
   status: string;
+  preview_id?: number | null;
 }
 
 export function listInbox(
@@ -240,7 +242,8 @@ export function listInbox(
     const rows = db
       .prepare(
         `SELECT hr.id, hr.kind, hr.goal_id, hr.prompt, hr.created_at, hr.plan_id, hr.block_id, hr.status,
-                g.title AS goal_title
+                g.title AS goal_title,
+                (SELECT p.id FROM goal_previews p WHERE p.goal_id = hr.goal_id ORDER BY p.changed DESC, p.id LIMIT 1) AS preview_id
            FROM human_requests hr LEFT JOIN goals g ON g.id = hr.goal_id
           WHERE hr.status = 'open' ORDER BY hr.created_at ASC`,
       )
@@ -254,6 +257,7 @@ export function listInbox(
       block_id: number | null;
       status: string;
       goal_title: string | null;
+      preview_id: number | null;
     }>;
     for (const row of rows) {
       if (kind && row.kind !== kind) continue;
@@ -268,6 +272,7 @@ export function listInbox(
         plan_id: row.plan_id,
         block_id: row.block_id,
         status: row.status,
+        preview_id: row.kind === 'merge_ready' ? row.preview_id : null,
       });
     }
   }
@@ -534,6 +539,7 @@ export * from './usage.ts';
 export * from './catalog.ts';
 export * from './kanban.ts';
 export * from './ops.ts';
+export * from './schedules.ts';
 
 export function searchTranscripts(db: DatabaseSync, query: Record<string, string | undefined>): ApiResult {
   const q = (query['q'] ?? '').trim();

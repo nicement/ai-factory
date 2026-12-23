@@ -155,7 +155,7 @@ function showAttention() {
   drawFaviconDot();
 }
 const MENU_PAGES = ['', 'new', 'goals', 'inbox', 'kanban', 'usage', 'ops', 'settings', 'more'];
-const MORE_PAGES = ['kanban', 'usage', 'ops', 'settings', 'accounts', 'activity', 'templates', 'rules'];
+const MORE_PAGES = ['kanban', 'usage', 'ops', 'settings', 'accounts', 'activity', 'templates', 'schedules', 'rules'];
 function showCurrentMenu(page) {
   for (const link of document.querySelectorAll('[data-nav]')) {
     const target = link.dataset.nav;
