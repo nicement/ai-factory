@@ -25,6 +25,7 @@ import {
   recordAssumption,
   resolveBlock,
   judgeAssumptions,
+  unreviewedAssumptions,
   shouldRunBlockBatch,
 } from './questions.ts';
 import {
@@ -724,6 +725,7 @@ export async function runGoalStep(
           }
         }
       }
+      const assumptions = unreviewedAssumptions(db, goalId);
       const reviewPrompt = [
         buildSessionPrompt('Review', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId), getSetting(db, 'global_rules') ?? '', getSetting(db, 'model_strengths') ?? ''),
         '',
@@ -733,6 +735,13 @@ export async function runGoalStep(
           (repoRow?.default_branch ?? 'main') +
           '...HEAD` and `git log --oneline`, then check it against the approved plan below.',
         'Use verdict "changes" with one finding per required fix when anything must change.',
+        ...(assumptions.length > 0
+          ? [
+              '',
+              'The agents made these assumptions instead of asking. Judge each one in the assumptions field by its decision_id. Reject one only when it conflicts with the goal, the plan, or the repository; a rejected assumption is sent back as a required fix, so give the reason.',
+              ...assumptions.map((a) => `- decision_id ${a.id}: ${a.topic}: ${a.choice}${a.rationale ? ` (${a.rationale})` : ''}`),
+            ]
+          : []),
         '',
         'Approved plan:',
         planRow?.body ?? planRow?.summary ?? '(no plan recorded)',
@@ -805,6 +814,26 @@ export async function runGoalStep(
         const current = getGoal(db, goalId);
         if (current) setGoalStatus(db, current, 'escalate', { reason: '리뷰 세션이 3번 시도해도 유효한 판정을 제출하지 못했습니다. 다시 시작하면 리뷰부터 재시도합니다.' });
         return { goalId, status: 'waiting_human', prBranch };
+      }
+      const judgments = (review.assumptions ?? []).filter((judgment) =>
+        assumptions.some((assumption) => assumption.id === judgment.decision_id),
+      );
+      judgeAssumptions(db, goalId, outcome.runId, judgments, false);
+      const rejectedAssumptions = judgments.filter((judgment) => judgment.verdict === 'rejected');
+      if (rejectedAssumptions.length > 0) {
+        review = {
+          ...review,
+          verdict: 'changes',
+          findings: [
+            ...(review.findings ?? []),
+            ...rejectedAssumptions.map((judgment) => {
+              const assumption = assumptions.find((item) => item.id === judgment.decision_id);
+              return {
+                summary: `가정을 바로잡는다: ${assumption?.topic ?? ''} = ${assumption?.choice ?? ''}. 거절 이유: ${judgment.reason?.trim() || '리뷰 기록 참고'}`,
+              };
+            }),
+          ],
+        };
       }
       db.prepare(
         `INSERT INTO artifacts (goal_id, run_id, kind, ref, note) VALUES (?, ?, 'review', ?, ?)`,

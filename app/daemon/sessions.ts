@@ -288,6 +288,7 @@ export interface QueryRequest {
   prompt: string;
   sessionId?: string;
   maxBudgetUsd?: number;
+  lookupDecisions?: (topic?: string) => string;
   signal?: AbortSignal;
   model?: string;
   cwd?: string;

@@ -168,6 +168,67 @@ function unblockTask(db: DatabaseSync, taskId: number): void {
   }
 }
 
+export interface OpenAssumption {
+  id: number;
+  topic: string;
+  choice: string;
+  rationale: string | null;
+}
+
+export function unreviewedAssumptions(db: DatabaseSync, goalId: number): OpenAssumption[] {
+  return db
+    .prepare(
+      `SELECT id, topic, choice, rationale FROM decisions
+        WHERE goal_id = ? AND source = 'assumption' AND status = 'active' AND reviewed_at IS NULL
+        ORDER BY id ASC LIMIT 50`,
+    )
+    .all(goalId) as unknown as OpenAssumption[];
+}
+
+export function answerDecisionLookup(db: DatabaseSync, goalId: number, topic?: string): string {
+  const goal = db.prepare(`SELECT repo_id FROM goals WHERE id = ?`).get(goalId) as { repo_id: number } | undefined;
+  const repoId = goal?.repo_id ?? null;
+  const decisions = db
+    .prepare(
+      `SELECT d.goal_id, d.topic, d.choice, d.rationale, d.source
+         FROM decisions d JOIN goals g ON g.id = d.goal_id
+        WHERE d.status = 'active' AND (d.goal_id = ? OR g.repo_id = ?)
+        ORDER BY (d.goal_id = ?) DESC, d.id DESC LIMIT 300`,
+    )
+    .all(goalId, repoId, goalId) as Array<{
+    goal_id: number;
+    topic: string;
+    choice: string;
+    rationale: string | null;
+    source: string;
+  }>;
+  const rules = db
+    .prepare(
+      `SELECT topic_pattern, answer FROM rules WHERE enabled = 1 AND (scope = 'global' OR repo_id = ?) ORDER BY id ASC`,
+    )
+    .all(repoId) as Array<{ topic_pattern: string; answer: string }>;
+  const needle = topic?.trim().toLowerCase() ?? '';
+  const contains = (...texts: Array<string | null>): boolean =>
+    texts.some((text) => text?.toLowerCase().includes(needle));
+  const matched = decisions.filter((d) => !needle || contains(d.topic, d.choice, d.rationale)).slice(0, 30);
+  const matchedRules = rules
+    .filter((r) => !needle || contains(r.topic_pattern, r.answer) || matchesTopicPattern(r.topic_pattern, topic?.trim() ?? ''))
+    .slice(0, 30);
+  if (matched.length === 0 && matchedRules.length === 0) {
+    const topics = [...new Set(decisions.map((d) => d.topic))].slice(0, 30);
+    return topics.length > 0
+      ? `No decision matches "${topic?.trim() ?? ''}". Recorded topics: ${topics.join(', ')}`
+      : 'No decisions are recorded for this goal or repository.';
+  }
+  return [
+    ...matchedRules.map((r) => `- [owner rule] ${r.topic_pattern}: ${r.answer}`),
+    ...matched.map(
+      (d) =>
+        `- [${d.goal_id === goalId ? 'this goal' : `goal ${d.goal_id}`}, ${d.source}] ${d.topic}: ${d.choice}${d.rationale ? ` (${d.rationale})` : ''}`,
+    ),
+  ].join('\n');
+}
+
 export interface AssumptionJudgment {
   decision_id?: number;
   verdict?: string;
@@ -179,6 +240,7 @@ export function judgeAssumptions(
   goalId: number,
   reviewRunId: number,
   judgments: AssumptionJudgment[],
+  createFixTasks = true,
 ): { accepted: number; rejected: number; fixKeys: string[] } {
   let accepted = 0;
   let rejected = 0;
@@ -197,6 +259,7 @@ export function judgeAssumptions(
                review_note = ? WHERE id = ? AND goal_id = ?`,
       ).run(reviewRunId, judgment.reason ?? null, judgment.decision_id, goalId);
       rejected += 1;
+      if (!createFixTasks) continue;
       const source = db
         .prepare(
           `SELECT contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`,

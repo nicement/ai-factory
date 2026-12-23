@@ -54,3 +54,9 @@ A fix the master orders during the integration check now runs before the PR is c
 - Plans may contain only `implement` and `verify` tasks. The `fix` and `review` kinds were accepted before but never ran.
 - After a task passes `verify_cmd`, the daemon compares the files changed against the base branch with `owned_paths`. Files inherited from dependency branches do not count, and owning `package.json` covers its lockfile.
 - With `rule_gate_mode = enforce`, an implement task that changed other files stops the goal with a card. Restarting asks the session to restore them; answering "범위 허용" allows them for that goal. `observe` only records a `scope` event, and `off` skips the check. Fix tasks are recorded but not stopped, because a review or the owner may ask for another file.
+
+## Assumptions and decisions
+
+- The review prompt lists every assumption not judged yet with its `decision_id`. `judgeAssumptions()` stores the verdicts; only listed assumptions can be judged.
+- A rejected assumption turns the review into `changes`, even when the verdict was `pass`, and its reason becomes part of the fix task.
+- `lookup_decisions` returns enabled owner rules and active decisions of the same goal and repository, filtered by topic. Decisions of other repositories are not shown. It used to answer only "recorded".

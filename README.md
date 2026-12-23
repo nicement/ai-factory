@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-286%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-289%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -34,7 +34,7 @@ It is a personal system built for the owner's own use, not a product for other p
 - **Parallel execution**: independent tasks run concurrently in separate worktrees (configurable cap), dependent tasks receive predecessor branches, and the daemon integrates branches before review.
 - **Report goals**: investigate-only goals finish as dashboard reports with no push and no PR, enforced from the goal text itself. Goals that build a report feature stay code goals.
 - **Feedback loop**: comments on runs and diff lines reach the master, which states how the next judgment changes; pausing and commenting steers the next session.
-- **History-based judgment**: decisions, messages, and comments stored in SQLite are injected into plan, task, and review prompts, so agents discuss and resolve blocks among themselves.
+- **History-based judgment**: decisions, messages, and comments stored in SQLite are injected into plan, task, and review prompts, so agents discuss and resolve blocks among themselves. Agents can look up owner rules and past decisions of the repository, and the reviewer judges every assumption; a rejected one is fixed before merge.
 - **Scope check**: the daemon compares changed files with the plan's `owned_paths` and stops when a task touched anything else. Verification commands that always pass, such as `ls`, are rejected.
 - **Budgets**: each goal can have a budget. A goal that uses it up stops and asks the owner; the budget can be changed on the goal screen. Providers that report no price are counted with an estimated token price from settings.
 - **Immediate stop**: pause, cancel, and factory stop end the running session within about a second, and resume continues from the same stage.

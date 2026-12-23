@@ -21,6 +21,7 @@ import { redact } from './redact.ts';
 import { archiveEligibleRuns, transcriptQuota } from './archive.ts';
 import {
   recordAssumption,
+  answerDecisionLookup,
   resolveBlock,
   judgeAssumptions,
   shouldRunBlockBatch,
@@ -284,6 +285,7 @@ export async function runSession(
       allowedTools: guard.allowedTools,
       canUseTool: guard.canUseTool,
       maxBudgetUsd,
+      lookupDecisions: (topic) => redact(answerDecisionLookup(db, input.goalId, topic), knownSecrets).text,
       signal: stopper.signal,
     });
     const info = await handle.accountInfo();

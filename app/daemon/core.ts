@@ -224,7 +224,7 @@ export function buildSessionPrompt(
   if (role === 'Review') {
     lines.push(
       '',
-      'You are the reviewer. This review is pinned to the current HEAD commit; record it with git rev-parse HEAD and judge only that commit. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "changes", findings: [{summary}], assumptions: [] }.',
+      'You are the reviewer. This review is pinned to the current HEAD commit; record it with git rev-parse HEAD and judge only that commit. Inspect the current state, then submit the verdict by calling the submit_review tool: { verdict: "pass" | "changes", findings: [{summary}], assumptions: [{decision_id, verdict: "accepted" | "rejected", reason}] }.',
     );
   }
   if (role === 'implement' || role === 'fix') {

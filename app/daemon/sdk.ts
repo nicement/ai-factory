@@ -54,7 +54,9 @@ const ack = async (): Promise<{ content: Array<{ type: 'text'; text: string }> }
   content: [{ type: 'text', text: 'recorded by factory daemon' }],
 });
 
-export function buildFactoryMcpServer(): ReturnType<typeof createSdkMcpServer> {
+export function buildFactoryMcpServer(
+  lookupDecisions?: (topic?: string) => string,
+): ReturnType<typeof createSdkMcpServer> {
   const record = z.record(z.string(), z.unknown());
   return createSdkMcpServer({
     name: 'factory',
@@ -88,9 +90,11 @@ export function buildFactoryMcpServer(): ReturnType<typeof createSdkMcpServer> {
         title: z.string(),
         body: z.string(),
       }, ack),
-      tool('lookup_decisions', 'Look up past decisions', {
+      tool('lookup_decisions', 'Look up owner rules and past decisions of this goal and repository', {
         topic: z.string().optional(),
-      }, ack),
+      }, async ({ topic }) => ({
+        content: [{ type: 'text', text: lookupDecisions?.(topic) ?? 'No decisions are recorded for this goal or repository.' }],
+      })),
       tool('resolve_blocks', 'Resolve open blocks', {}, ack),
       tool('escalate_to_human', 'Escalate to the owner', {
         reason: z.string().optional(),
@@ -131,7 +135,7 @@ export function createSdkQueryFactory(): SdkQueryFactory {
           ...(request.maxBudgetUsd !== undefined ? { maxBudgetUsd: request.maxBudgetUsd } : {}),
           ...(request.model ? { model: request.model } : {}),
           allowedTools: [...(request.allowedTools ?? guard.allowedTools)],
-          mcpServers: { factory: buildFactoryMcpServer() },
+          mcpServers: { factory: buildFactoryMcpServer(request.lookupDecisions) },
           settingSources: ['project'],
           strictMcpConfig: true,
           disallowedTools: DENIED_READ_PATTERNS.filter((pattern) => !pattern.startsWith('Read(/')),
