@@ -249,6 +249,7 @@ Things changed in dashboard settings:
 - Every record keeps the Claude account, factory, and session. Human actions also record who did them.
 - Session transcripts are redacted before storage. Secret values and secret files such as `.env*`, `*.pem`, and `*.key` are never read.
 - Finished runs are compressed to `data/transcripts/YYYY/MM/run-<id>.jsonl.gz`.
+- Notification signing keys and registered device addresses are stored in the database, so backups contain them too. The private key is never returned by the API.
 - Backups are made daily with VACUUM INTO and kept for 14 days. `~/.claude` and `/private/tmp/claude-*` are excluded from backups.
 - Under branch B (credentials-file authentication), that file is also excluded from backups and blocked from session reads.
 
