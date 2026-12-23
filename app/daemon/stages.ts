@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
 import { transition, dependenciesDone, MAX_FIX_ROUNDS } from './machine.ts';
-import { getSetting, getSettingBoolean } from '../shared/settings.ts';
+import { getSetting, getSettingBoolean, getSettingNumber } from '../shared/settings.ts';
 import type { GoalStatus, TaskStatus, SessionRole, RunTrigger } from '../shared/types.ts';
 import { dispatch } from './dispatcher.ts';
 import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
@@ -15,6 +15,7 @@ import {
   validateReviewSubmission,
   normalizeReviewSubmission,
   goalRequiresReportDeliverable,
+  goalForbidsPr,
 } from './tools.ts';
 import type { PlanSubmissionDraft } from './tools.ts';
 import { branchName, worktreePath, availableWorktreePath, buildFetchCommand, buildWorktreeAddCommand, buildPushCommand, buildPrCreateCommand, buildWorktreeRemoveCommand, ensureModuleBoundary } from './git.ts';
@@ -49,6 +50,7 @@ import {
   applyPendingControls,
   applyPendingFactoryControls,
   extractToolCalls,
+  hasPendingStop,
   LATEST_SCHEMA_VERSION,
   CURRENT_SDK_VERSION,
   LOOP_NOT_CONFIGURED,
@@ -96,6 +98,25 @@ function planDeliverable(db: DatabaseSync, goalId: number): 'code' | 'report' {
   if (!plan) return 'code';
   const parsed = parseJson<{ deliverable?: string }>(plan.body);
   return parsed.ok && parsed.value.deliverable === 'report' ? 'report' : 'code';
+}
+
+function endsAsReport(db: DatabaseSync, goalId: number): boolean {
+  if (planDeliverable(db, goalId) !== 'report') return false;
+  if (getSettingBoolean(db, 'rule_report_no_pr', true)) return true;
+  const goal = getGoal(db, goalId);
+  return goal !== null && goalForbidsPr(`${goal.title}\n${goal.body}`);
+}
+
+function isLowRiskPlan(body: string): boolean {
+  const parsed = parseJson<{ tasks?: Array<{ contract?: { owned_paths?: string[] } }> }>(body);
+  if (!parsed.ok) return false;
+  const tasks = parsed.value.tasks ?? [];
+  return tasks.length <= 1 && tasks.flatMap((task) => task.contract?.owned_paths ?? []).length <= 1;
+}
+
+function planGateMode(db: DatabaseSync): 'enforce' | 'observe' | 'off' {
+  const mode = getSetting(db, 'rule_gate_mode');
+  return mode === 'observe' || mode === 'off' ? mode : 'enforce';
 }
 
 function collectReport(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, runId: number): void {
@@ -191,6 +212,7 @@ export async function runGoalStep(
     const goal = getGoal(db, goalId);
     if (!goal) throw new Error(`goal not found: ${goalId}`);
     const status = goal.status;
+    if (hasPendingStop(db, goalId)) return { goalId, status, prBranch };
     if (
       status === 'done' ||
       status === 'cancelled' ||
@@ -219,7 +241,7 @@ export async function runGoalStep(
     }
     if (status === 'planning') {
       const knowledge = knowledgePrompt(db, goal.repo_id);
-      let prompt = buildSessionPrompt('Plan', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId), getSetting(db, 'global_rules') ?? '', getSetting(db, 'model_strengths') ?? '');
+      let prompt = buildSessionPrompt('Plan', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId), getSetting(db, 'global_rules') ?? '', getSetting(db, 'model_strengths') ?? '', getSettingBoolean(db, 'rule_agent_add_steps', true));
       let outcome: Awaited<ReturnType<typeof runSession>> | null = null;
       let draft: ReturnType<typeof normalizePlanSubmission> | null = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -343,20 +365,23 @@ export async function runGoalStep(
         .get(goalId) as { id: number; body: string } | undefined;
       if (!plan) return { goalId, status, prBranch };
       if (!deps.approvePlan) {
-        if (getSettingBoolean(db, 'rule_auto_approve_low_risk', true)) {
-          try {
-            const draft = JSON.parse(plan.body) as { tasks?: Array<{ contract?: { owned_paths?: string[] } }> };
-            const tasks = draft.tasks ?? [];
-            const paths = tasks.flatMap((task) => task.contract?.owned_paths ?? []);
-            if (tasks.length <= 1 && paths.length <= 1) {
-              const current = getGoal(db, goalId);
-              if (current) {
-                approvePlan(db, plan.id, current.created_by);
-                db.prepare(`UPDATE human_requests SET status = 'answered', answer = '저위험 자동 승인', answered_at = datetime('now') WHERE goal_id = ? AND kind = 'plan_approval' AND status = 'open'`).run(goalId);
-                continue;
-              }
+        const gateMode = planGateMode(db);
+        const lowRisk = getSettingBoolean(db, 'rule_auto_approve_low_risk', true) && isLowRiskPlan(plan.body);
+        const current = getGoal(db, goalId);
+        if (current && (lowRisk || gateMode !== 'enforce')) {
+          const approved = approvePlan(db, plan.id, current.created_by, lowRisk ? '저위험 자동 승인' : '게이트 모드 자동 승인');
+          if (approved.ok) {
+            if (!lowRisk && gateMode === 'observe') {
+              insertEvent(db, {
+                actorType: 'daemon',
+                factoryId: goal.factory_id,
+                goalId,
+                kind: 'gate',
+                message: `gate observe: plan ${plan.id} would have waited for owner approval`,
+              });
             }
-          } catch {}
+            continue;
+          }
         }
         return { goalId, status, prBranch };
       }
@@ -436,6 +461,7 @@ export async function runGoalStep(
             goalId,
             taskId: null,
             role: 'planner',
+            master: true,
             factoryId: goal.factory_id ?? '',
             trigger: 'resume_answer',
             prompt: [
@@ -454,6 +480,14 @@ export async function runGoalStep(
           });
           if (outcome.sessionId) {
             db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(outcome.sessionId, goalId);
+          }
+          if (isDeferredOutcome(outcome)) {
+            return { goalId, status: getGoal(db, goalId)?.status ?? status, prBranch };
+          }
+          if (outcome.limited) {
+            const current = getGoal(db, goalId);
+            if (current) setGoalStatus(db, current, 'limit');
+            return { goalId, status: 'limited', prBranch };
           }
           const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
             | { action?: string; instruction?: string; question?: string }
@@ -490,12 +524,11 @@ export async function runGoalStep(
                VALUES (?, ?, ?, 'fix', '마스터 통합 수정', ?, '[]', 'todo')`,
             ).run(goalId, impl?.plan_id ?? null, nextFixKey(db, goalId, 'FIXM'), JSON.stringify(fixContract));
             const current = getGoal(db, goalId);
-            if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: goal.fix_rounds + 1 });
-            db.prepare(`UPDATE goals SET fix_rounds = ? WHERE id = ?`).run(goal.fix_rounds + 1, goalId);
-            return { goalId, status: 'fixing', prBranch };
+            if (current) setGoalStatus(db, current, 'review_changes');
+            continue;
           }
         }
-        if (planDeliverable(db, goalId) === 'report') {
+        if (endsAsReport(db, goalId)) {
           const current = getGoal(db, goalId);
           if (current) setGoalStatus(db, current, 'all_done_report');
           continue;
@@ -514,7 +547,16 @@ export async function runGoalStep(
       const implTask = db
         .prepare(`SELECT branch FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' AND branch IS NOT NULL ORDER BY id LIMIT 1`)
         .get(goalId) as { branch: string } | undefined;
-      if (implTask?.branch && planDeliverable(db, goalId) !== 'report') {
+      const hasPr = db.prepare(`SELECT id FROM artifacts WHERE goal_id = ? AND kind = 'pr' LIMIT 1`).get(goalId) !== undefined;
+      if (implTask?.branch && !hasPr && !endsAsReport(db, goalId)) {
+        const pr = buildPrPayload(db, deps, goal);
+        if (!pr.ok) {
+          const current = getGoal(db, goalId);
+          if (current) setGoalStatus(db, current, 'escalate', { reason: `PR을 만들지 못했습니다: ${pr.error ?? '알 수 없는 오류'}. 다시 시작하면 PR 단계부터 재시도합니다.` });
+          return { goalId, status: 'waiting_human', prBranch };
+        }
+        prBranch = pr.branch;
+      } else if (implTask?.branch && !endsAsReport(db, goalId)) {
         const repoRow = db
           .prepare(`SELECT local_path FROM repos WHERE id = ?`)
           .get(goal.repo_id) as { local_path: string | null } | undefined;
@@ -604,7 +646,7 @@ export async function runGoalStep(
             return { goalId, status: 'waiting_human', prBranch };
           }
         }
-        if (planDeliverable(db, goalId) !== 'report' && fs.existsSync(path.join(reviewCwd, '.git'))) {
+        if (!endsAsReport(db, goalId) && fs.existsSync(path.join(reviewCwd, '.git'))) {
           try {
             const reviewBranch = implTask.branch;
             const gitOutput = deps.gitOutput ?? (deps.executeGit ? null : defaultGitOutput);
@@ -731,7 +773,7 @@ export async function runGoalStep(
       db.prepare(
         `INSERT INTO artifacts (goal_id, run_id, kind, ref, note) VALUES (?, ?, 'review', ?, ?)`,
       ).run(goalId, outcome.runId, `review:${outcome.runId}`, review.verdict ?? '');
-      const isReport = planDeliverable(db, goalId) === 'report';
+      const isReport = endsAsReport(db, goalId);
       recordGoalMessage(db, {
         goalId,
         author: 'agent',
@@ -768,9 +810,10 @@ export async function runGoalStep(
         );
         return { goalId, status: 'ready_to_merge', prBranch };
       }
-      const rounds = goal.fix_rounds + 1;
-      db.prepare(`UPDATE goals SET fix_rounds = ? WHERE id = ?`).run(rounds, goalId);
-      if (rounds < MAX_FIX_ROUNDS) {
+      const usedRounds = goal.fix_rounds;
+      const maxRounds = getSettingNumber(db, 'rule_max_fix_rounds', MAX_FIX_ROUNDS);
+      if (usedRounds < maxRounds) {
+        db.prepare(`UPDATE goals SET fix_rounds = ? WHERE id = ?`).run(usedRounds + 1, goalId);
         const implTask = db
           .prepare(
             `SELECT plan_id, contract FROM tasks WHERE goal_id = ? ${LATEST_PLAN_TASKS_SQL} AND kind = 'implement' ORDER BY id LIMIT 1`,
@@ -794,19 +837,17 @@ export async function runGoalStep(
           ).run(goalId, implTask.plan_id, nextFixKey(db, goalId, 'FIX'), JSON.stringify(fixContract));
         }
       }
-      if (rounds < MAX_FIX_ROUNDS) {
-      }
       const current = getGoal(db, goalId);
       const reason =
-        rounds >= MAX_FIX_ROUNDS
+        usedRounds >= maxRounds
           ? [
-              `리뷰 수정 라운드 상한에 닿았습니다 (${rounds}/${MAX_FIX_ROUNDS}). 자동 수정은 더 만들지 않습니다.`,
+              `리뷰 수정 라운드 상한에 닿았습니다 (${usedRounds}/${maxRounds}). 자동 수정은 더 만들지 않습니다.`,
               '남은 리뷰 지적:',
               ...(review.findings ?? []).map((finding) => `- ${finding.summary ?? ''}`),
               '결정할 것: PR을 직접 고칠지, 취소할지, 추가 지시를 적고 다시 시작해 리뷰부터 재검토할지입니다.',
             ].join('\n')
           : undefined;
-      if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: rounds, reason });
+      if (current) setGoalStatus(db, current, 'review_changes', { fixRounds: usedRounds, maxFixRounds: maxRounds, reason });
       return { goalId, status: getGoal(db, goalId)?.status ?? 'fixing', prBranch };
     }
     return { goalId, status, prBranch };

@@ -36,7 +36,7 @@ export function createAntigravityQueryFactory(): SdkQueryFactory {
     query(request: QueryRequest): QueryHandle {
       const args = ['-p', request.prompt, '--output-format', 'stream-json', '--sandbox'];
       if (request.sessionId) args.push('--conversation', request.sessionId);
-      return createCliHandle({ bin: 'agy', args, cwd: request.cwd ?? process.cwd(), parse: parseAntigravityEvent });
+      return createCliHandle({ bin: 'agy', args, cwd: request.cwd ?? process.cwd(), signal: request.signal, parse: parseAntigravityEvent });
     },
   };
 }

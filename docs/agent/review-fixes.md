@@ -11,3 +11,30 @@ Behavior changed after the full code review. Each section states the current rul
 3. The request itself ends in writing a report or plan ("보고서를 작성해줘", "분석만 해줘"): a report.
 
 Anything else is left to the planner's `deliverable`, which the owner sees before approval.
+
+## Budgets
+
+- A goal budget counts every run of the goal. When it is used up, no session starts and the goal moves to `waiting_human` with a card. The owner changes the budget on the goal detail screen and restarts. Restarting without raising it brings the same card back, and the master does not auto-resolve that card.
+- Each Claude session also gets `maxBudgetUsd`, the smaller of what is left for the goal and for the factory today. One turn can still exceed it, and parallel tasks each get the full remainder.
+- Codex, Gemini, and Antigravity report tokens but no price. Their cost is estimated with `other_input_usd_per_mtok` (default 3) and `other_output_usd_per_mtok` (default 15); cached input counts at 10%. The defaults are placeholders, not a price list. Set both to 0 for flat subscriptions. These runs keep `cost_source = 'unknown'`.
+- A session stopped by the owner returns no cost, so its spend is missing from the totals.
+
+## Owner controls
+
+- Pause, cancel, and factory stop are checked every second while a session runs. The session is aborted, its run is stored with `result_subtype = 'interrupted'`, and the control is applied right away. Factory pause still only blocks new dispatches.
+- A running `verify_cmd` is not interrupted. The control applies after it ends.
+- Resume sends `resume_to: "auto"`, which returns the goal to the stage it was paused in instead of planning again.
+
+## Rule settings
+
+| Setting | Effect |
+|---|---|
+| `rule_gate_mode` | `enforce` (default) waits for plan approval. `observe` runs at once and records a `gate` event for each plan that would have waited. `off` runs at once without a record. |
+| `rule_max_fix_rounds` | Number of automatic fix rounds after a review asks for changes. Default 2, as in plan chapter 6. Before this fix only one round ran. |
+| `rule_report_no_pr` | When off, report goals push the report files and open a PR. A goal that forbids a PR still gets none. |
+| `rule_agent_add_steps` | When off, the planner is told not to add verification or security tasks on its own. |
+| `provider_master` | Provider for master sessions: comments, blocks, triage, integration check, retrospective. |
+
+These settings were stored but ignored before. Check the stored values before updating: a gate mode saved as `observe` or `off` now takes effect.
+
+A fix the master orders during the integration check now runs before the PR is created and does not use up a review round.

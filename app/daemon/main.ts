@@ -43,7 +43,7 @@ import {
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
 import { runGoalStep, runTaskStage, buildPrPayload } from './stages.ts';
-import { runSession, isDeferredOutcome } from './runsession.ts';
+import { runSession, isDeferredOutcome, GOAL_BUDGET_REASON } from './runsession.ts';
 import type { TaskStageResult } from './stages.ts';
 import { resumeInterrupted, probeLimitedGoals, drainBlocks, checkMergeReadyGoals } from './loopops.ts';
 
@@ -125,6 +125,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       goalId: comment.goal_id,
       taskId: null,
       role: 'planner',
+      master: true,
       factoryId: comment.factory_id,
       trigger: 'resume_answer',
       prompt: [
@@ -144,6 +145,15 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       cwd: comment.local_path ?? deps.repoRoot,
       sessionId: comment.master_session_id ?? undefined,
     });
+    if (outcome.blockedUnit === 'goal_budget') {
+      withTransaction(db, () => {
+        db.prepare(
+          `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, NULL, datetime('now'))`,
+        ).run(comment.goal_id, `${GOAL_BUDGET_REASON}. 예산을 올린 뒤 코멘트를 다시 남겨주세요. 이번 코멘트는 처리하지 못했습니다.`);
+        db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
+      });
+      continue;
+    }
     if (isDeferredOutcome(outcome) || outcome.limited) continue;
     const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
       | { action?: string; instruction?: string }
@@ -233,6 +243,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       goalId: block.goal_id,
       taskId: null,
       role: 'planner',
+      master: true,
       factoryId: block.factory_id,
       trigger: 'resume_answer',
       prompt: [
@@ -296,6 +307,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
           AND g.factory_id IS NOT NULL
           AND hr.prompt NOT LIKE '%리뷰 수정 라운드 상한에 닿았습니다%'
           AND hr.prompt NOT LIKE '%merge 없이 닫혔다%'
+          AND hr.prompt NOT LIKE '%${GOAL_BUDGET_REASON}%'
           AND (SELECT COUNT(*) FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage'
                 AND e.message LIKE 'request %: retry' AND e.ts > datetime('now', '-1 hour')) < 3
           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.goal_id = g.id AND e.kind = 'master_triage' AND e.message LIKE 'request ' || hr.id || ':%')
@@ -316,6 +328,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       goalId: request.goal_id,
       taskId: null,
       role: 'planner',
+      master: true,
       factoryId: request.factory_id,
       trigger: 'resume_answer',
       prompt: [
@@ -401,6 +414,13 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
     }
     try {
       const result = await runGoalStep(db, deps, row.id);
+      applyPendingFactoryControls(db);
+      const stopped = applyPendingControls(db, row.id);
+      if (stopped.cancelled || stopped.paused) {
+        if (stopped.cancelled) summary.failed += 1;
+        else summary.waitingHuman += 1;
+        continue;
+      }
       summary.advanced += 1;
       if (result.status === 'ready_to_merge') summary.readyToMerge += 1;
       else if (result.status === 'waiting_human' || result.status === 'paused')

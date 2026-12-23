@@ -123,7 +123,7 @@ function goalControlsHtml(status, pending) {
     return '<span class="muted">종료된 목표입니다.</span> ';
   }
   if (status === 'paused') {
-    return '<button class="primary" data-control="resume" data-resume-to="queued">재개</button> ' + cancel;
+    return '<button class="primary" data-control="resume" data-resume-to="auto">재개</button> ' + cancel;
   }
   if (status === 'failed' || status === 'waiting_human') {
     return '<button class="primary" data-control="retry" data-resume-to="queued">재시도</button> ' + cancel;
@@ -210,6 +210,7 @@ function goalDetailHtml(d) {
     '<p><span class="kind status-' + esc(g.status) + '">' + esc(statusLabel(g.status)) + '</span> <span class="muted">공장 ' + esc(g.factory_id) + ' · 레포 ' + esc(g.repo_name) +
     ' · 작업 ' + esc(tasksDone) + '/' + esc(d.tasks.length) + ' · 비용 ' + fmtMoney(d.cost_usd) + ' · run ' + esc(d.run_count) + '개</span></p>' +
     goalControlsHtml(g.status, d.pending_controls) +
+    (g.status === 'done' || g.status === 'cancelled' ? '' : '<label>예산($) <input id="goal-budget" aria-label="목표 예산 달러" type="number" min="0" step="0.01" placeholder="제한 없음" value="' + esc(g.budget_usd === null ? '' : g.budget_usd) + '"></label> <button id="goal-budget-save">예산 저장</button> ') +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     '<div class="tabs" role="tablist">' +
     [['작업', d.tasks.length], ['대화', (d.messages || []).length], ['계획', d.plans.length], ['기록', d.artifacts.length]].map(([label, count], i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + ' ' + count + '</button>').join('') +
@@ -676,7 +677,9 @@ const SETTING_LABELS = {
   provider_verify: { label: '검증 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
   provider_master: { label: '마스터 제공자', unit: '', desc: '이 역할을 실행할 AI 서비스입니다. 마스터가 허용 범위 안에서 목적에 맞게 고를 수 있습니다.', options: [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Gemini']] },
   model_strengths: { label: '모델 강점', unit: '', desc: '모델별 강점을 한 줄에 하나씩 적으세요. 마스터가 작업에 맞는 모델을 고를 때 참고합니다.', textarea: true },
-  rule_gate_mode: { label: '게이트 모드', unit: '', desc: '승인 게이트 동작 방식입니다.', options: [['enforce', '강제'], ['observe', '관찰'], ['off', '끔']] },
+  other_input_usd_per_mtok: { label: '다른 제공자 입력 단가', unit: '$/100만 토큰', desc: 'Codex, Gemini, Antigravity는 비용을 알려주지 않아 이 단가로 추정해 예산에 넣습니다. 정액 구독만 쓰면 0으로 두세요.' },
+  other_output_usd_per_mtok: { label: '다른 제공자 출력 단가', unit: '$/100만 토큰', desc: '출력 토큰 추정 단가입니다.' },
+  rule_gate_mode: { label: '게이트 모드', unit: '', desc: '강제: 계획을 승인해야 실행합니다. 관찰: 바로 실행하고 승인이 필요했던 계획을 기록합니다. 끔: 승인 없이 바로 실행합니다.', options: [['enforce', '강제'], ['observe', '관찰'], ['off', '끔']] },
 };
 function settingsHtml(settings, rules, repos, operators) {
   const ruleRows = rules.map(r =>
@@ -766,7 +769,7 @@ async function render() {
           const runs = await api('/api/goals/' + parts[1] + '/runs');
           const heading = document.getElementById('runs-heading');
           if (heading) heading.textContent = 'run (' + runs.runs.length + ')';
-          const resultLabels = { success: '성공', error: '오류' };
+          const resultLabels = { success: '성공', error: '오류', interrupted: '중단', error_max_budget_usd: '예산 도달' };
           const transcriptLabels = { live: '기록 중', hot: '최근 기록', archived: '보관됨', missing: '기록 없음' };
           el.innerHTML = runs.runs.map(r =>
             '<div><a href="#/runs/' + r.id + '">run ' + r.id + ' ' + esc(roleLabel[r.role] || r.role) + '</a> ' + esc(resultLabels[r.result_subtype] || r.result_subtype || '') + ' ' + fmtMoney(r.cost_usd) + ' ' + esc(transcriptLabels[r.transcript_state] || r.transcript_state || '') + '</div>').join('') || '<p class="muted">run이 없습니다.</p>';
@@ -936,6 +939,18 @@ async function render() {
           if (!text) return;
           await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
           render();
+        };
+      }
+      const budgetSave = document.getElementById('goal-budget-save');
+      if (budgetSave) {
+        budgetSave.onclick = async () => {
+          const value = document.getElementById('goal-budget').value;
+          try {
+            await api('/api/goals/' + parts[1], { method: 'PATCH', body: JSON.stringify({ budget_usd: value === '' ? null : Number(value) }) });
+            document.getElementById('ctl-msg').textContent = '예산을 저장했습니다. 멈춘 목표는 다시 시작하세요.';
+          } catch (e) {
+            document.getElementById('ctl-msg').textContent = e.message;
+          }
         };
       }
       app.querySelectorAll('[data-control]').forEach(btn => {

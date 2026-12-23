@@ -32,7 +32,7 @@ export function createCodexQueryFactory(): SdkQueryFactory {
       const args = ['exec', '--json', '--sandbox', 'workspace-write'];
       if (request.model && !['opus', 'sonnet', 'haiku'].includes(request.model)) args.push('--model', request.model);
       args.push(request.prompt);
-      return createCliHandle({ bin: 'codex', args, cwd: request.cwd ?? process.cwd(), parse: parseCodexEvent });
+      return createCliHandle({ bin: 'codex', args, cwd: request.cwd ?? process.cwd(), signal: request.signal, parse: parseCodexEvent });
     },
   };
 }

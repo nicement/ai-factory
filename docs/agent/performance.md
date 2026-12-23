@@ -45,7 +45,7 @@ Small is fast. Below are the items taken from the plan that raise performance wi
   2. Otherwise use the difference from the same session's previous run's recorded `session_cost_cum_usd` (`'delta'`). For the first run, use the value as-is (`'first'`).
   3. A run aborted with no result is `cost_source='unknown'`, `cost_usd=NULL`. The screen notes that this share may be caught in the next resume run's difference.
 - Token columns are filled from `modelUsage` (this run's share), not from `usage` (the main loop only). With a subscription login, this amount is a usage indicator, not the actual billed amount.
-- The daily budget is not left to the SDK. The daemon sums `runs.cost_usd` itself and does not start a new run once a factory's `daily_budget_usd` is exceeded.
+- The daily budget is not left to the SDK. The daemon sums `runs.cost_usd` itself and does not start a new run once a factory's `daily_budget_usd` or the goal's `budget_usd` is used up.
 - A task budget (`maxBudgetUsd`) can be exceeded by one turn. The check happens after the API call finishes, so that turn's tools already ran. Set task budgets with room to spare.
 
 ## 6. Do not trust "done". Verify with verify_cmd

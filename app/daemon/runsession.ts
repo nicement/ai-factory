@@ -9,10 +9,10 @@ import {
   checkRunAccount,
   buildSdkToolGuard,
 } from './sessions.ts';
-import type { SdkQueryFactory, ResultLike, LoopDeps } from './sessions.ts';
+import type { SdkQueryFactory, ResultLike, LoopDeps, RunCost } from './sessions.ts';
 import { detectLimitSignal, canStartRun, canAutoResume, probeDelayMs, MAX_AUTO_RESUME_PROBES } from './limits.ts';
 import { resolveModel } from './models.ts';
-import { getSetting } from '../shared/settings.ts';
+import { getSetting, getSettingNumber } from '../shared/settings.ts';
 import { createCodexQueryFactory } from './providers/codex.ts';
 import { createGeminiQueryFactory } from './providers/gemini.ts';
 import { createAntigravityQueryFactory } from './providers/antigravity.ts';
@@ -46,6 +46,7 @@ import {
   applyPendingControls,
   applyPendingFactoryControls,
   extractToolCalls,
+  hasPendingStop,
   LATEST_SCHEMA_VERSION,
   CURRENT_SDK_VERSION,
   LOOP_NOT_CONFIGURED,
@@ -69,18 +70,24 @@ export interface RunSessionInput {
   prompt: string;
   cwd?: string;
   sessionId?: string;
+  master?: boolean;
+  skipGoalBudget?: boolean;
   toolResultFiles?: Array<{ toolUseId: string; content: string }>;
 }
 
 export type BlockedUnit =
   | 'account_rate_limit'
   | 'factory_daily_budget'
+  | 'goal_budget'
+  | 'interrupted'
   | 'transcript_quota'
   | 'concurrency';
 
 export function isDeferredOutcome(outcome: RunSessionOutcome): boolean {
   return (
     outcome.blockedUnit === 'factory_daily_budget' ||
+    outcome.blockedUnit === 'goal_budget' ||
+    outcome.blockedUnit === 'interrupted' ||
     outcome.blockedUnit === 'transcript_quota' ||
     outcome.blockedUnit === 'concurrency'
   );
@@ -99,6 +106,85 @@ export interface RunSessionOutcome {
   concurrencyBlocked: boolean;
   blockedUnit: BlockedUnit | null;
   error?: string;
+}
+
+export const STOP_POLL_MS = 1000;
+export const GOAL_BUDGET_REASON = '목표 예산에 닿았습니다';
+
+function blockedOutcome(unit: BlockedUnit): RunSessionOutcome {
+  return {
+    runId: 0,
+    sessionId: null,
+    result: null,
+    toolCalls: [],
+    limited: false,
+    accountOk: true,
+    accountReason: 'ok',
+    costUsd: null,
+    quotaBlocked: unit === 'transcript_quota',
+    concurrencyBlocked: unit === 'concurrency',
+    blockedUnit: unit,
+  };
+}
+
+export function goalBudget(db: DatabaseSync, goalId: number): { budgetUsd: number | null; spentUsd: number } {
+  const row = db
+    .prepare(
+      `SELECT budget_usd, (SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE goal_id = goals.id) AS spent
+         FROM goals WHERE id = ?`,
+    )
+    .get(goalId) as { budget_usd: number | null; spent: number } | undefined;
+  return { budgetUsd: row?.budget_usd ?? null, spentUsd: row?.spent ?? 0 };
+}
+
+function stopForGoalBudget(db: DatabaseSync, input: RunSessionInput): void {
+  const { budgetUsd, spentUsd } = goalBudget(db, input.goalId);
+  const goal = getGoal(db, input.goalId);
+  if (!goal) return;
+  const moved = setGoalStatus(db, goal, 'escalate', {
+    reason: [
+      `${GOAL_BUDGET_REASON} (사용 $${spentUsd.toFixed(2)} / 예산 $${(budgetUsd ?? 0).toFixed(2)}).`,
+      '결정할 것: 목표 상세에서 예산을 올린 뒤 다시 시작할지, 취소할지입니다. 예산을 올리지 않고 다시 시작하면 같은 카드가 돌아옵니다.',
+    ].join('\n'),
+  });
+  if (!moved.ok) return;
+  insertEvent(db, {
+    actorType: 'daemon',
+    factoryId: input.factoryId,
+    goalId: input.goalId,
+    taskId: input.taskId,
+    kind: 'limit',
+    message: 'goal budget reached',
+    data: { spent_usd: spentUsd, budget_usd: budgetUsd },
+  });
+}
+
+export function estimateProviderCost(
+  usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number } | undefined,
+  inputUsdPerMtok: number,
+  outputUsdPerMtok: number,
+): number | null {
+  if (!usage) return null;
+  const cached = usage.cacheReadTokens ?? 0;
+  const fresh = Math.max(0, (usage.inputTokens ?? 0) - cached);
+  return (
+    (fresh * inputUsdPerMtok + cached * inputUsdPerMtok * 0.1 + (usage.outputTokens ?? 0) * outputUsdPerMtok) / 1_000_000
+  );
+}
+
+function providerRunCost(db: DatabaseSync, result: ResultLike | null): RunCost {
+  const usage = result?.modelUsage;
+  return {
+    ...computeRunCost(null, null),
+    costUsd: estimateProviderCost(
+      usage,
+      getSettingNumber(db, 'other_input_usd_per_mtok', 3),
+      getSettingNumber(db, 'other_output_usd_per_mtok', 15),
+    ),
+    inputTokens: usage?.inputTokens ?? null,
+    outputTokens: usage?.outputTokens ?? null,
+    cacheReadTokens: usage?.cacheReadTokens ?? null,
+  };
 }
 
 export async function runSession(
@@ -122,19 +208,7 @@ export async function runSession(
         message: 'transcript quota reached, new runs blocked',
         data: { used_bytes: quota.usedBytes, quota_bytes: quota.quotaBytes },
       });
-      return {
-        runId: 0,
-        sessionId: null,
-        result: null,
-        toolCalls: [],
-        limited: false,
-        accountOk: true,
-        accountReason: 'ok',
-        costUsd: null,
-        quotaBlocked: true,
-        concurrencyBlocked: false,
-        blockedUnit: 'transcript_quota',
-      };
+      return blockedOutcome('transcript_quota');
     }
   }
   if (!canStartRun(spent, factory?.daily_budget_usd ?? null)) {
@@ -146,19 +220,7 @@ export async function runSession(
       kind: 'limit',
       message: 'daily budget reached',
     });
-    return {
-      runId: 0,
-      sessionId: null,
-      result: null,
-      toolCalls: [],
-      limited: false,
-      accountOk: true,
-      accountReason: 'ok',
-      costUsd: null,
-      quotaBlocked: false,
-      concurrencyBlocked: false,
-      blockedUnit: 'factory_daily_budget',
-    };
+    return blockedOutcome('factory_daily_budget');
   }
   if (!canStartRunAccountWide(db) || !canStartRunInFactory(db, input.factoryId)) {
     insertEvent(db, {
@@ -169,23 +231,21 @@ export async function runSession(
       kind: 'concurrency',
       message: 'concurrency cap reached, run deferred to next loop',
     });
-    return {
-      runId: 0,
-      sessionId: null,
-      result: null,
-      toolCalls: [],
-      limited: false,
-      accountOk: true,
-      accountReason: 'ok',
-      costUsd: null,
-      quotaBlocked: false,
-      concurrencyBlocked: true,
-      blockedUnit: 'concurrency',
-    };
+    return blockedOutcome('concurrency');
   }
+  if (hasPendingStop(db, input.goalId)) return blockedOutcome('interrupted');
+  const budget = goalBudget(db, input.goalId);
+  const goalLeft = budget.budgetUsd === null || input.skipGoalBudget ? null : budget.budgetUsd - budget.spentUsd;
+  if (goalLeft !== null && goalLeft <= 0) {
+    stopForGoalBudget(db, input);
+    return blockedOutcome('goal_budget');
+  }
+  const factoryLeft = factory?.daily_budget_usd == null ? null : factory.daily_budget_usd - spent;
+  const budgetsLeft = [goalLeft, factoryLeft].filter((left): left is number => left !== null);
+  const maxBudgetUsd = budgetsLeft.length > 0 ? Math.min(...budgetsLeft) : undefined;
   const knownSecrets = deps.knownSecrets ?? [];
   const model = resolveModel(input.role, input.trigger, db);
-  let provider = getSetting(db, 'provider_' + input.role) ?? 'claude';
+  let provider = getSetting(db, 'provider_' + (input.master ? 'master' : input.role)) ?? 'claude';
   if (input.taskId) {
     const row = db.prepare(`SELECT contract FROM tasks WHERE id = ?`).get(input.taskId) as { contract: string | null } | undefined;
     if (row?.contract) {
@@ -212,6 +272,7 @@ export async function runSession(
   });
   const cwd = input.cwd ?? deps.repoRoot;
   const guard = buildSdkToolGuard(cwd);
+  const stopper = new AbortController();
   let handle: ReturnType<SdkQueryFactory['query']>;
   try {
     const factory = provider === 'codex' ? createCodexQueryFactory() : provider === 'gemini' ? createGeminiQueryFactory() : provider === 'antigravity' ? createAntigravityQueryFactory() : deps.sdk;
@@ -222,6 +283,8 @@ export async function runSession(
       cwd,
       allowedTools: guard.allowedTools,
       canUseTool: guard.canUseTool,
+      maxBudgetUsd,
+      signal: stopper.signal,
     });
     const info = await handle.accountInfo();
     const account = provider === 'claude' ? checkRunAccount(info, {
@@ -298,6 +361,9 @@ export async function runSession(
   let limited = false;
   const toolCalls: ToolCall[] = [];
   let seq = 0;
+  const stopTimer = setInterval(() => {
+    if (hasPendingStop(db, input.goalId)) stopper.abort();
+  }, STOP_POLL_MS);
   const outcome = await drainQuery(handle, (message) => {
     const signal = detectLimitSignal(message);
     if (signal.limited) {
@@ -319,8 +385,12 @@ export async function runSession(
       body: message,
     }, knownSecrets);
     seq += 1;
-  });
-  const sessionError = outcome.error
+  }, stopper.signal).finally(() => clearInterval(stopTimer));
+  const interrupted = stopper.signal.aborted;
+  const budgetStopped = maxBudgetUsd !== undefined && outcome.result?.subtype === 'error_max_budget_usd';
+  const sessionError = interrupted || budgetStopped
+    ? null
+    : outcome.error
     ? outcome.error instanceof Error
       ? outcome.error.message
       : String(outcome.error)
@@ -404,27 +474,44 @@ export async function runSession(
     seq += 1;
   }
   const prev = outcome.sessionId ? prevSessionCumUsd(db, outcome.sessionId) : null;
-  const cost = computeRunCost(outcome.result, prev);
+  const cost = provider === 'claude' ? computeRunCost(outcome.result, prev) : providerRunCost(db, outcome.result);
   finishRun(db, runId, {
     sessionId: outcome.sessionId,
     claudeAccountId: deps.expectedAccount.claudeAccountId,
     accountVerified: true,
     cost,
-    result: outcome.result,
+    result: interrupted ? { ...outcome.result, subtype: 'interrupted', is_error: false } : outcome.result,
   });
   markRunHot(db, runId);
+  let blockedUnit: BlockedUnit | null = limited ? 'account_rate_limit' : null;
+  if (interrupted) {
+    blockedUnit = 'interrupted';
+    insertEvent(db, {
+      actorType: 'daemon',
+      runId,
+      factoryId: input.factoryId,
+      goalId: input.goalId,
+      taskId: input.taskId,
+      kind: 'interrupt',
+      message: `session stopped by owner control: ${input.role}`,
+    });
+  } else if (budgetStopped) {
+    const goalFirst = goalLeft !== null && (factoryLeft === null || goalLeft <= factoryLeft);
+    blockedUnit = goalFirst ? 'goal_budget' : 'factory_daily_budget';
+    if (goalFirst) stopForGoalBudget(db, input);
+  }
   return {
     runId,
     sessionId: outcome.sessionId,
     result: outcome.result,
     toolCalls,
-    limited,
+    limited: limited && !interrupted,
     accountOk: true,
     accountReason: 'ok',
     costUsd: cost.costUsd,
     quotaBlocked: false,
     concurrencyBlocked: false,
-    blockedUnit: limited ? 'account_rate_limit' : null,
+    blockedUnit,
     error: sessionError ?? undefined,
   };
 }

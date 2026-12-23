@@ -47,6 +47,8 @@ export interface TransitionOptions {
 
   fixRounds?: number;
 
+  maxFixRounds?: number;
+
   resumeTo?: GoalStatus;
 }
 
@@ -173,6 +175,7 @@ export function transition(
       if (event === 'reject') return { ok: true, to: 'planning' };
       return { ok: false, to: from, reason: 'invalid' };
     case 'running':
+      if (event === 'review_changes') return { ok: true, to: 'fixing' };
       return event === 'all_done_pr' || event === 'all_done_report'
         ? { ok: true, to: 'reviewing' }
         : { ok: false, to: from, reason: 'invalid' };
@@ -180,7 +183,7 @@ export function transition(
       if (event === 'report_done') return { ok: true, to: 'done' };
       if (event === 'review_pass') return { ok: true, to: 'ready_to_merge' };
       if (event === 'review_changes') {
-        return (opts.fixRounds ?? 0) >= MAX_FIX_ROUNDS
+        return (opts.fixRounds ?? 0) >= (opts.maxFixRounds ?? MAX_FIX_ROUNDS)
           ? { ok: true, to: 'waiting_human' }
           : { ok: true, to: 'fixing' };
       }

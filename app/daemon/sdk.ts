@@ -118,12 +118,17 @@ export function createSdkQueryFactory(): SdkQueryFactory {
       const cwd = request.cwd ?? process.cwd();
       const guard = buildSdkToolGuard(cwd);
       const canUseTool = request.canUseTool ?? guard.canUseTool;
+      const abortController = new AbortController();
+      if (request.signal?.aborted) abortController.abort();
+      request.signal?.addEventListener('abort', () => abortController.abort(), { once: true });
       const sdkHandle = sdkQuery({
         prompt: request.prompt,
         options: {
           cwd,
           env: sessionEnv(),
           resume: request.sessionId,
+          abortController,
+          ...(request.maxBudgetUsd !== undefined ? { maxBudgetUsd: request.maxBudgetUsd } : {}),
           ...(request.model ? { model: request.model } : {}),
           allowedTools: [...(request.allowedTools ?? guard.allowedTools)],
           mcpServers: { factory: buildFactoryMcpServer() },

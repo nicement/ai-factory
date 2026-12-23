@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-266%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-277%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -28,14 +28,16 @@ It is a personal system built for the owner's own use, not a product for other p
 
 ## Features
 
-- **Approval gate**: nothing runs without the owner's approval. A goal is planned, reviewed, and only then executed. The gate is enforced by a deterministic daemon, not by prompting the model to behave.
+- **Approval gate**: with the default gate mode, only low-risk plans run without the owner's approval. A goal is planned, reviewed, and only then executed. The gate is enforced by a deterministic daemon, not by prompting the model to behave.
 - **Master session per goal**: a master coordinates subagent sessions, pre-judges questions it can resolve itself, and escalates only real decisions (preference, cost, irreversible) to the owner. Intervention counts are visible per goal.
 - **Fleet view**: every goal as a row with stage progress (plan, approval, execution, review, done), running agent, task progress, cost, gate state, and the latest master/agent message. Selecting a goal shows its flow and a feedback box without leaving the page.
 - **Parallel execution**: independent tasks run concurrently in separate worktrees (configurable cap), dependent tasks receive predecessor branches, and the daemon integrates branches before review.
 - **Report goals**: investigate-only goals finish as dashboard reports with no push and no PR, enforced from the goal text itself. Goals that build a report feature stay code goals.
 - **Feedback loop**: comments on runs and diff lines reach the master, which states how the next judgment changes; pausing and commenting steers the next session.
 - **History-based judgment**: decisions, messages, and comments stored in SQLite are injected into plan, task, and review prompts, so agents discuss and resolve blocks among themselves.
-- **Rule settings**: master auto-resolution, report no-PR, fix-round cap, agent-added steps, and gate mode are owner settings, not code changes. Global rules are edited as plain text, one per line, and injected into plan and review prompts.
+- **Budgets**: each goal can have a budget. A goal that uses it up stops and asks the owner; the budget can be changed on the goal screen. Providers that report no price are counted with an estimated token price from settings.
+- **Immediate stop**: pause, cancel, and factory stop end the running session within about a second, and resume continues from the same stage.
+- **Rule settings**: master auto-resolution, report no-PR, fix-round cap, agent-added steps, and gate mode are owner settings, not code changes. Gate mode `observe` and `off` run plans without waiting for approval; the default is `enforce`. Global rules are edited as plain text, one per line, and injected into plan and review prompts.
 - **Minimal intervention**: low-risk plans (one task, one file) auto-approve, routine failures self-recover, and usage-limit waits probe and resume automatically.
 - **Multiple providers**: Claude, Codex, Gemini, and Antigravity CLIs can be connected from settings, which shows install and login state for each. The master session picks a provider per task from the owner's guidance text, and each run records the provider that executed it. The daemon commits changes a sandboxed worker could not commit itself.
 - **Safety internals**: state-transition CAS, first-answer-wins gates, worktree removal without force, idempotent worktree creation, dependency cycle checks, stale/unverifiable agent states, lazy diff loading, and cleanup candidate scanning.

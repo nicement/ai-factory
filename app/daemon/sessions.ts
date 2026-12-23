@@ -288,6 +288,7 @@ export interface QueryRequest {
   prompt: string;
   sessionId?: string;
   maxBudgetUsd?: number;
+  signal?: AbortSignal;
   model?: string;
   cwd?: string;
   allowedTools?: readonly string[];
@@ -324,15 +325,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+async function* untilAborted(handle: QueryHandle, signal?: AbortSignal): AsyncGenerator<unknown> {
+  const iterator = handle[Symbol.asyncIterator]();
+  if (!signal) {
+    yield* { [Symbol.asyncIterator]: () => iterator };
+    return;
+  }
+  let onAbort = (): void => {};
+  const aborted = new Promise<null>((resolve) => {
+    onAbort = () => resolve(null);
+    if (signal.aborted) resolve(null);
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    for (;;) {
+      const pending = iterator.next();
+      pending.catch(() => {});
+      const next = await Promise.race([pending, aborted]);
+      if (next === null || next.done) return;
+      yield next.value;
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 export async function drainQuery(
   handle: QueryHandle,
   onMessage?: (message: unknown) => void,
+  signal?: AbortSignal,
 ): Promise<RunOutcome> {
   const messages: unknown[] = [];
   let sessionId: string | null = null;
   let result: ResultLike | null = null;
   try {
-    for await (const message of handle) {
+    for await (const message of untilAborted(handle, signal)) {
       messages.push(message);
       if (onMessage) onMessage(message);
       if (!isRecord(message)) continue;

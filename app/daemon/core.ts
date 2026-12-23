@@ -195,6 +195,7 @@ export function buildSessionPrompt(
   history = '',
   globalRules = '',
   modelStrengths = '',
+  agentAddSteps = true,
 ): string {
   const lines = [
     `${role} goal ${goal.id}: ${goal.title}`,
@@ -206,7 +207,11 @@ export function buildSessionPrompt(
   if (role === 'Plan') {
     lines.push(
       '',
-      'You are the master session for this goal. You coordinate the work: submit a plan that splits it into tasks that subagent sessions can complete independently, with clear contracts and no hidden dependencies. The daemon runs each task as its own subagent session after the owner approves the plan. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything yourself. Stages are not fixed: judge from the goal and history which steps are needed, including extra verification or security steps, and express them as tasks. Prefer E2E execution checks and property-based tests where they fit; do not rely on unit tests alone.',
+      'You are the master session for this goal. You coordinate the work: submit a plan that splits it into tasks that subagent sessions can complete independently, with clear contracts and no hidden dependencies. The daemon runs each task as its own subagent session after the owner approves the plan. Inspect the repository in the current directory, then submit the plan by calling the submit_plan tool. Do not implement anything yourself. ' +
+        (agentAddSteps
+          ? 'Stages are not fixed: judge from the goal and history which steps are needed, including extra verification or security steps, and express them as tasks.'
+          : 'Plan only the steps the goal asks for. Do not add extra verification or security tasks on your own.') +
+        ' Prefer E2E execution checks and property-based tests where they fit; do not rely on unit tests alone.',
       'submit_plan input: { deliverable: "code" | "report", summary, decisions: [{topic, choice, rationale}], tasks: [{key, kind: "implement", title, depends_on: [], contract: {spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics}}] }.',
       'Set deliverable to "report" when the goal only asks to investigate, analyze, audit, or report findings and does not ask to change code. Report tasks write markdown report files only, owned_paths are those report files, and scope_out excludes code changes. A report goal ends in the dashboard without push or PR. Otherwise set deliverable to "code".',
       'An explicit instruction such as "PR 만들지 마", "계획만", "파악만", or "코드 수정하지 마" always means deliverable "report", even when the report describes an improvement plan. Never reinterpret it as fixing code locally without a PR.',
@@ -368,7 +373,7 @@ export function setGoalStatus(
   db: DatabaseSync,
   goal: GoalRow,
   event: Parameters<typeof transition>[1],
-  opts: { fixRounds?: number; resumeTo?: GoalStatus; reason?: string } = {},
+  opts: { fixRounds?: number; maxFixRounds?: number; resumeTo?: GoalStatus; reason?: string } = {},
 ): TransitionResult {
   const result = transition(goal.status, event, opts);
   if (!result.ok) return result;
@@ -566,6 +571,31 @@ export function deriveRetryTarget(
   return goal.factory_id ? 'planning' : 'queued';
 }
 
+export function hasPendingStop(db: DatabaseSync, goalId: number): boolean {
+  const row = db
+    .prepare(
+      `SELECT c.id FROM controls c JOIN goals g ON g.id = ?
+        WHERE c.applied_at IS NULL
+          AND ((c.goal_id = g.id AND c.action IN ('pause', 'cancel'))
+            OR (c.goal_id IS NULL AND c.factory_id = g.factory_id AND c.action = 'stop'))
+        LIMIT 1`,
+    )
+    .get(goalId);
+  return row !== undefined;
+}
+
+export function pausedFromStatus(db: DatabaseSync, goal: GoalRow): GoalStatus {
+  const row = db
+    .prepare(
+      `SELECT message FROM events WHERE goal_id = ? AND kind = 'state' AND message LIKE '% -> paused (%'
+        ORDER BY id DESC LIMIT 1`,
+    )
+    .get(goal.id) as { message: string } | undefined;
+  const from = row?.message.split(' -> ')[0];
+  const resumable: GoalStatus[] = ['queued', 'planning', 'plan_review', 'running', 'reviewing', 'fixing', 'ready_to_merge'];
+  return resumable.find((status) => status === from) ?? deriveRetryTarget(db, goal, {});
+}
+
 export function applyPendingControls(
   db: DatabaseSync,
   goalId: number,
@@ -616,7 +646,8 @@ export function applyPendingControls(
         result = 'retried';
       }
     } else if (control.action === 'resume') {
-      const resumeTo = typeof payload['resume_to'] === 'string' ? (payload['resume_to'] as GoalStatus) : undefined;
+      const requested = typeof payload['resume_to'] === 'string' ? payload['resume_to'] : undefined;
+      const resumeTo = requested === 'auto' ? pausedFromStatus(db, current) : (requested as GoalStatus | undefined);
       if (!resumeTo) {
         result = 'ignored: resume_to missing';
       } else {
@@ -764,6 +795,7 @@ export function approvePlan(
   db: DatabaseSync,
   planId: number,
   operatorId: number,
+  answer = 'approved',
 ): { ok: boolean; reason?: string } {
   const plan = db
     .prepare(`SELECT id, goal_id, body, status FROM plans WHERE id = ?`)
@@ -788,8 +820,8 @@ export function approvePlan(
       `UPDATE plans SET status = 'approved', decided_by = ?, decided_at = datetime('now') WHERE id = ?`,
     ).run(operatorId, planId);
     db.prepare(
-      `UPDATE human_requests SET status = 'answered', answer = 'approved', answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
-    ).run(operatorId, planId);
+      `UPDATE human_requests SET status = 'answered', answer = ?, answered_by = ?, answered_at = datetime('now') WHERE plan_id = ? AND status = 'open'`,
+    ).run(answer, operatorId, planId);
     db.prepare(
       `UPDATE tasks SET status = 'cancelled', version = version + 1
         WHERE goal_id = ? AND (plan_id IS NULL OR plan_id != ?)
@@ -818,11 +850,11 @@ export function approvePlan(
     return setGoalStatus(db, goal, 'approve');
   });
   insertEvent(db, {
-    actorType: 'human',
-    operatorId,
+    actorType: answer === 'approved' ? 'human' : 'daemon',
+    operatorId: answer === 'approved' ? operatorId : null,
     goalId: plan.goal_id,
     kind: 'plan_approve',
-    message: `plan ${planId} approved`,
+    message: `plan ${planId} approved${answer === 'approved' ? '' : ` (${answer})`}`,
   });
   return { ok: result.ok, reason: result.reason };
 }

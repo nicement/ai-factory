@@ -187,7 +187,7 @@ test('B3: runSession treats result is_error as a session failure', async () => {
     const sdk: SdkQueryFactory = {
       query() {
         return fakeHandle([
-          { type: 'result', subtype: 'error_max_budget_usd', is_error: true, total_cost_usd: 0.02, session_id: 'fake-err' },
+          { type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0.02, session_id: 'fake-err' },
         ]);
       },
     };
