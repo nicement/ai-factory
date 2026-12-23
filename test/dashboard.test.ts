@@ -643,7 +643,7 @@ test('auth 상태는 쿠키 없으면 logged_in false, 있으면 true와 login�
   }
 });
 
-test('viewer는 settings·operators·백업·원문 정리를 못 하고 owner만 된다', async () => {
+test('viewer는 읽기만 되고 쓰기는 모두 owner만 된다', async () => {
   const t = await makeServer();
   try {
     const created = await authed(t, '/api/operators', 'POST', {
@@ -679,9 +679,16 @@ test('viewer는 settings·operators·백업·원문 정리를 못 하고 owner�
     );
     assert.equal(await asViewer('/api/ops/backup', 'POST', {}), 403);
     assert.equal(await asViewer('/api/transcripts/purge', 'POST', { before: '2026-01-01' }), 403);
-    assert.equal(await asViewer('/api/rules/1', 'PATCH', { enabled: false }), 200);
+    assert.equal(await asViewer('/api/rules/1', 'PATCH', { enabled: false }), 403);
+    assert.equal(await asViewer('/api/plans/1/approve', 'POST', {}), 403);
+    assert.equal(await asViewer('/api/goals', 'POST', { title: 't', body: 'b', repo_id: 1 }), 403);
+    assert.equal(await asViewer('/api/update', 'POST', {}), 403);
+    assert.equal(await asViewer('/api/goals', 'GET'), 200);
     const loggedIn = await loginAs(t, 'viewer1', viewerToken);
     assert.equal(loggedIn.status, 200);
+    t.db.prepare(`UPDATE operators SET token_set_at = datetime('now', '-31 days') WHERE id = ?`).run(viewerId);
+    assert.equal(await asViewer('/api/goals', 'GET'), 401);
+    assert.equal((await loginAs(t, 'viewer1', viewerToken)).status, 401);
   } finally {
     await t.close();
   }
