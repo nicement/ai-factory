@@ -22,7 +22,7 @@ Anything else is left to the planner's `deliverable`, which the owner sees befor
 ## Owner controls
 
 - Pause, cancel, and factory stop are checked every second while a session runs. The session is aborted, its run is stored with `result_subtype = 'interrupted'`, and the control is applied right away. Factory pause still only blocks new dispatches.
-- A running `verify_cmd` is not interrupted. The control applies after it ends.
+- A running `verify_cmd` is stopped as well, and the task goes back to `todo`.
 - Resume sends `resume_to: "auto"`, which returns the goal to the stage it was paused in instead of planning again.
 
 ## Rule settings
@@ -60,3 +60,18 @@ A fix the master orders during the integration check now runs before the PR is c
 - The review prompt lists every assumption not judged yet with its `decision_id`. `judgeAssumptions()` stores the verdicts; only listed assumptions can be judged.
 - A rejected assumption turns the review into `changes`, even when the verdict was `pass`, and its reason becomes part of the fix task.
 - `lookup_decisions` returns enabled owner rules and active decisions of the same goal and repository, filtered by topic. Decisions of other repositories are not shown. It used to answer only "recorded".
+
+## Goals in parallel
+
+- The daemon loop advances all active goals at the same time. `max_parallel` still caps sessions across the account and per factory; a session over the cap is retried within about 30 seconds.
+- While goals run, the loop looks every 5 seconds for newly queued, approved, or resumed goals and starts them. After 30 minutes it stops admitting so the loop can end.
+- Comments, blocks, triage, limit probes, and merge checks still run once per loop, before or after the goals. They wait for the running goals to finish.
+- `verify_cmd` and its `npm ci` run asynchronously, so one goal's tests no longer freeze the others.
+
+## Codex sessions
+
+- Codex gets the factory tools through `app/daemon/factory-mcp-stdio.ts`, passed with `-c mcp_servers.factory.*`. Only that server is auto-approved; other approvals are refused. Tool names and schemas come from `app/daemon/factory_tools.ts`, shared with the Claude SDK server.
+- Only tool calls that completed count as submissions. The planner runs with the read-only Codex sandbox, other roles with `workspace-write`.
+- Sessions resume with `codex exec resume`. Resumed usage is a running total, so the daemon stores the difference. A session id is reused only by the provider that created it.
+- Gemini and Antigravity have no factory tools here, so they cannot submit plans or reviews. When one is chosen for the planner, master, or review role, Claude runs instead and a `provider` event is recorded. They still work for implement, fix, and verify.
+- Checked with codex-cli 0.180.0 against a mock model, not with a real OpenAI account.

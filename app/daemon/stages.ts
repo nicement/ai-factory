@@ -67,7 +67,7 @@ import {
   collectDaemonKnownSecrets,
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
-import { runSession, isDeferredOutcome } from './runsession.ts';
+import { runSession, isDeferredOutcome, stopRequested, STOP_POLL_MS } from './runsession.ts';
 import type { RunSessionInput, RunSessionOutcome } from './runsession.ts';
 
 
@@ -279,6 +279,7 @@ export async function runGoalStep(
     if (status === 'planning') {
       const knowledge = knowledgePrompt(db, goal.repo_id);
       let prompt = buildSessionPrompt('Plan', goal, knowledge, restartInstructionPrompt(db, goalId), goalHistorySummary(db, goalId), getSetting(db, 'global_rules') ?? '', getSetting(db, 'model_strengths') ?? '', getSettingBoolean(db, 'rule_agent_add_steps', true));
+      const firstPrompt = prompt;
       let outcome: Awaited<ReturnType<typeof runSession>> | null = null;
       let draft: ReturnType<typeof normalizePlanSubmission> | null = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -331,7 +332,7 @@ export async function runGoalStep(
             kind: 'error',
             message: 'planner finished without submit_plan',
           });
-          prompt =
+          prompt = (outcome.sessionId ? '' : `${firstPrompt}\n\n`) +
             'You finished without calling submit_plan. Call submit_plan now with the full plan. Every contract field is required: spec, acceptance, scope_in, scope_out, owned_paths, defaults, verify_cmd, topics.';
           continue;
         }
@@ -347,7 +348,7 @@ export async function runGoalStep(
           message: `plan validation failed: ${errors.join('; ')}`,
         });
         draft = null;
-        prompt =
+        prompt = (outcome.sessionId ? '' : `${firstPrompt}\n\nThe plan submitted last time: ${JSON.stringify(call.input)}\n\n`) +
           'Your submitted plan failed validation:\n' +
           errors.map((e) => '- ' + e).join('\n') +
           '\nFix every item and call submit_plan again with the complete corrected plan.';
@@ -790,7 +791,7 @@ export async function runGoalStep(
         }
         const call = outcome.toolCalls.find((c) => c.name === 'submit_review');
         if (!call) {
-          prompt = 'You finished without calling submit_review. Call submit_review now: verdict "pass" or "changes", findings as objects with a summary each (required when changes), assumptions with verdict accepted or rejected.';
+          prompt = (outcome.sessionId ? '' : `${reviewPrompt}\n\n`) + 'You finished without calling submit_review. Call submit_review now: verdict "pass" or "changes", findings as objects with a summary each (required when changes), assumptions with verdict accepted or rejected.';
           continue;
         }
         review = normalizeReviewSubmission(call.input);
@@ -805,7 +806,7 @@ export async function runGoalStep(
           message: `review validation failed: ${errors.join('; ')}`,
         });
         review = null;
-        prompt =
+        prompt = (outcome.sessionId ? '' : `${reviewPrompt}\n\nThe review submitted last time: ${JSON.stringify(call.input)}\n\n`) +
           'Your submitted review failed validation:\n' +
           errors.map((e) => '- ' + e).join('\n') +
           '\nFix every item and call submit_review again. verdict is "pass" or "changes"; each finding needs a summary; each assumption verdict is "accepted" or "rejected".';
@@ -1177,7 +1178,21 @@ export async function runTaskStage(
       });
       return { ok: false };
     }
-    const verified = verify(contract.verify_cmd, worktreeAbs);
+    const statusAtVerify = getGoal(db, goal.id)?.status;
+    const verifyStopper = new AbortController();
+    const verifyTimer = setInterval(() => {
+      if (stopRequested(db, goal.id, statusAtVerify)) verifyStopper.abort();
+    }, STOP_POLL_MS);
+    const verified = await Promise.resolve(verify(contract.verify_cmd, worktreeAbs, verifyStopper.signal)).finally(() =>
+      clearInterval(verifyTimer),
+    );
+    if (verifyStopper.signal.aborted) {
+      db.prepare(
+        `UPDATE tasks SET status = 'todo', attempts = MAX(attempts - 1, 0), version = version + 1 WHERE id = ? AND status = 'running'`,
+      ).run(task.id);
+      task.status = 'todo';
+      return { ok: false };
+    }
     let headOk = false;
     try {
       executeGit(['git', '-C', worktreeAbs, 'rev-parse', 'HEAD']);

@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-289%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-298%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -31,7 +31,7 @@ It is a personal system built for the owner's own use, not a product for other p
 - **Approval gate**: with the default gate mode, only low-risk plans run without the owner's approval. A goal is planned, reviewed, and only then executed. The gate is enforced by a deterministic daemon, not by prompting the model to behave.
 - **Master session per goal**: a master coordinates subagent sessions, pre-judges questions it can resolve itself, and escalates only real decisions (preference, cost, irreversible) to the owner. Intervention counts are visible per goal.
 - **Fleet view**: every goal as a row with stage progress (plan, approval, execution, review, done), running agent, task progress, cost, gate state, and the latest master/agent message. Selecting a goal shows its flow and a feedback box without leaving the page.
-- **Parallel execution**: independent tasks run concurrently in separate worktrees (configurable cap), dependent tasks receive predecessor branches, and the daemon integrates branches before review.
+- **Parallel execution**: goals run side by side, and inside a goal independent tasks run concurrently in separate worktrees (configurable cap), dependent tasks receive predecessor branches, and the daemon integrates branches before review.
 - **Report goals**: investigate-only goals finish as dashboard reports with no push and no PR, enforced from the goal text itself. Goals that build a report feature stay code goals.
 - **Feedback loop**: comments on runs and diff lines reach the master, which states how the next judgment changes; pausing and commenting steers the next session.
 - **History-based judgment**: decisions, messages, and comments stored in SQLite are injected into plan, task, and review prompts, so agents discuss and resolve blocks among themselves. Agents can look up owner rules and past decisions of the repository, and the reviewer judges every assumption; a rejected one is fixed before merge.
@@ -40,7 +40,7 @@ It is a personal system built for the owner's own use, not a product for other p
 - **Immediate stop**: pause, cancel, and factory stop end the running session within about a second, and resume continues from the same stage.
 - **Rule settings**: master auto-resolution, report no-PR, fix-round cap, agent-added steps, and gate mode are owner settings, not code changes. Gate mode `observe` and `off` run plans without waiting for approval; the default is `enforce`. Global rules are edited as plain text, one per line, and injected into plan and review prompts.
 - **Minimal intervention**: low-risk plans (one task, one ordinary file; never a folder, config, or migration) auto-approve, routine failures self-recover, and usage-limit waits probe and resume automatically.
-- **Multiple providers**: Claude, Codex, Gemini, and Antigravity CLIs can be connected from settings, which shows install and login state for each. The master session picks a provider per task from the owner's guidance text, and each run records the provider that executed it. The daemon commits changes a sandboxed worker could not commit itself.
+- **Multiple providers**: Claude and Codex can take every role; Gemini and Antigravity can implement, fix, and verify. The CLIs can be connected from settings, which shows install and login state for each. The master session picks a provider per task from the owner's guidance text, and each run records the provider that executed it. The daemon commits changes a sandboxed worker could not commit itself.
 - **Safety internals**: state-transition CAS, first-answer-wins gates, worktree removal without force, idempotent worktree creation, dependency cycle checks, stale/unverifiable agent states, lazy diff loading, and cleanup candidate scanning.
 - Goal registration, plan drafting and approval, implementation, review, and retrospectives.
 - Work branch pushes and PR creation; merging stays with the owner on GitHub.
@@ -268,7 +268,8 @@ app/
            machine.ts, dispatcher.ts, sessions.ts, tools.ts,
            git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts,
            archive.ts, merge.ts, questions.ts, backup.ts, launchd.ts,
-           expansion.ts, ops.ts
+           expansion.ts, ops.ts, guard.ts, factory_tools.ts,
+           factory-mcp-stdio.ts, providers/
   web/     server.ts, api.ts, helpers.ts, goals.ts, plans.ts, usage.ts,
            catalog.ts, kanban.ts, ops.ts, sse.ts, auth.ts,
            public/index.html, public/app.js
@@ -277,13 +278,14 @@ test/      machine, redact, migration, sessions, tools, limits, git, cleanup,
            ops, resume, dispatcher, expansion, m5, phase-b tests
 docs/
   agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md,
-           models.md, advancement-a.md, advancement-b.md, advancement-c.md
+           models.md, advancement-a.md, advancement-b.md, advancement-c.md,
+           review-fixes.md
   ai-factory-plan.md
 ```
 
 ## Status and roadmap
 
-- M0–M5 code is complete and 251 tests pass. Live runs on the owner's MacBook completed goals end to end, including parallel agents and real PRs.
+- M0–M5 code is complete and 298 tests pass. Live runs on the owner's MacBook completed goals end to end, including parallel agents and real PRs.
 - Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: daemon kill-resume verification and the iMac always-on install.

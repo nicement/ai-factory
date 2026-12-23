@@ -203,6 +203,8 @@ export interface ResultLike {
   total_cost_usd?: number;
   modelUsage?: ModelUsageLike;
 
+  usage_is_cumulative?: boolean;
+
   model_usage_since_last_result?: ModelUsageLike;
   terminal_reason?: string;
   result?: string;
@@ -284,11 +286,18 @@ export interface QueryHandle {
   [Symbol.asyncIterator](): AsyncIterator<unknown>;
 }
 
+export interface FactoryContext {
+  dbPath: string;
+  goalId: number;
+}
+
 export interface QueryRequest {
   prompt: string;
   sessionId?: string;
   maxBudgetUsd?: number;
   lookupDecisions?: (topic?: string) => string;
+  factoryContext?: FactoryContext;
+  readOnly?: boolean;
   signal?: AbortSignal;
   model?: string;
   cwd?: string;
@@ -310,7 +319,7 @@ export interface LoopDeps {
   approvePlan?: (goalId: number, planId: number) => boolean;
   executeGit?: (argv: string[]) => void;
   gitOutput?: (argv: string[]) => string;
-  verify?: (cmd: string, cwd: string) => boolean;
+  verify?: (cmd: string, cwd: string, signal?: AbortSignal) => boolean | Promise<boolean>;
   knownSecrets?: ReadonlyArray<{ name: string; value: string }>;
 }
 

@@ -173,8 +173,38 @@ export function estimateProviderCost(
   );
 }
 
-function providerRunCost(db: DatabaseSync, result: ResultLike | null): RunCost {
+function sessionProvider(db: DatabaseSync, sessionId: string): string | null {
+  const row = db
+    .prepare(`SELECT provider FROM runs WHERE session_id = ? ORDER BY id DESC LIMIT 1`)
+    .get(sessionId) as { provider: string | null } | undefined;
+  return row ? (row.provider ?? 'claude') : null;
+}
+
+function databasePath(db: DatabaseSync): string {
+  const row = db.prepare('PRAGMA database_list').get() as { file: string } | undefined;
+  return row?.file ?? '';
+}
+
+function runUsage(db: DatabaseSync, result: ResultLike | null, sessionId: string | null): ResultLike['modelUsage'] {
   const usage = result?.modelUsage;
+  if (!usage || !result?.usage_is_cumulative || !sessionId) return usage;
+  const before = db
+    .prepare(
+      `SELECT COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output,
+              COALESCE(SUM(cache_read_tokens), 0) AS cached
+         FROM runs WHERE session_id = ? AND ended_at IS NOT NULL`,
+    )
+    .get(sessionId) as { input: number; output: number; cached: number };
+  return {
+    ...usage,
+    inputTokens: Math.max(0, (usage.inputTokens ?? 0) - before.input),
+    outputTokens: Math.max(0, (usage.outputTokens ?? 0) - before.output),
+    cacheReadTokens: Math.max(0, (usage.cacheReadTokens ?? 0) - before.cached),
+  };
+}
+
+function providerRunCost(db: DatabaseSync, result: ResultLike | null, sessionId: string | null): RunCost {
+  const usage = runUsage(db, result, sessionId);
   return {
     ...computeRunCost(null, null),
     costUsd: estimateProviderCost(
@@ -186,6 +216,12 @@ function providerRunCost(db: DatabaseSync, result: ResultLike | null): RunCost {
     outputTokens: usage?.outputTokens ?? null,
     cacheReadTokens: usage?.cacheReadTokens ?? null,
   };
+}
+
+export function stopRequested(db: DatabaseSync, goalId: number, statusAtStart: GoalStatus | undefined): boolean {
+  if (hasPendingStop(db, goalId)) return true;
+  const status = getGoal(db, goalId)?.status;
+  return (status === 'cancelled' || status === 'paused') && status !== statusAtStart;
 }
 
 export async function runSession(
@@ -259,13 +295,26 @@ export async function runSession(
       } catch {}
     }
   }
+  if ((provider === 'gemini' || provider === 'antigravity') && (input.role === 'planner' || input.role === 'review')) {
+    insertEvent(db, {
+      actorType: 'daemon',
+      factoryId: input.factoryId,
+      goalId: input.goalId,
+      taskId: input.taskId,
+      kind: 'provider',
+      message: `${provider} cannot submit plans or reviews, claude is used for ${input.role}`,
+    });
+    provider = 'claude';
+  }
+  const known = input.sessionId ? sessionProvider(db, input.sessionId) : null;
+  const sessionId = (known ?? 'claude') === provider ? input.sessionId : undefined;
   const runId = insertRun(db, {
     goalId: input.goalId,
     taskId: input.taskId,
     role: input.role,
     factoryId: input.factoryId,
     trigger: input.trigger,
-    sessionId: input.sessionId ?? null,
+    sessionId: sessionId ?? null,
     model,
     provider,
     sdkVersion: CURRENT_SDK_VERSION,
@@ -279,12 +328,14 @@ export async function runSession(
     const factory = provider === 'codex' ? createCodexQueryFactory() : provider === 'gemini' ? createGeminiQueryFactory() : provider === 'antigravity' ? createAntigravityQueryFactory() : deps.sdk;
     handle = factory.query({
       prompt: input.prompt,
-      sessionId: input.sessionId,
+      sessionId,
       model,
       cwd,
       allowedTools: guard.allowedTools,
       canUseTool: guard.canUseTool,
       maxBudgetUsd,
+      factoryContext: { dbPath: databasePath(db), goalId: input.goalId },
+      readOnly: input.role === 'planner',
       lookupDecisions: (topic) => redact(answerDecisionLookup(db, input.goalId, topic), knownSecrets).text,
       signal: stopper.signal,
     });
@@ -363,8 +414,9 @@ export async function runSession(
   let limited = false;
   const toolCalls: ToolCall[] = [];
   let seq = 0;
+  const statusAtStart = getGoal(db, input.goalId)?.status;
   const stopTimer = setInterval(() => {
-    if (hasPendingStop(db, input.goalId)) stopper.abort();
+    if (stopRequested(db, input.goalId, statusAtStart)) stopper.abort();
   }, STOP_POLL_MS);
   const outcome = await drainQuery(handle, (message) => {
     const signal = detectLimitSignal(message);
@@ -476,7 +528,7 @@ export async function runSession(
     seq += 1;
   }
   const prev = outcome.sessionId ? prevSessionCumUsd(db, outcome.sessionId) : null;
-  const cost = provider === 'claude' ? computeRunCost(outcome.result, prev) : providerRunCost(db, outcome.result);
+  const cost = provider === 'claude' ? computeRunCost(outcome.result, prev) : providerRunCost(db, outcome.result, outcome.sessionId);
   finishRun(db, runId, {
     sessionId: outcome.sessionId,
     claudeAccountId: deps.expectedAccount.claudeAccountId,

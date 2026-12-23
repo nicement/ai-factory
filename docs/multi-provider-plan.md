@@ -14,6 +14,8 @@ side, without weakening the approval gate or cost tracking.
 - The daemon runs each task on the provider the master picked. Every run
   record names the provider that executed it.
 - Adapters live in `app/daemon/providers/` (codex, gemini, antigravity).
+- Codex can plan and review through the factory tool server; Gemini and
+  Antigravity cannot. Current rules: `docs/agent/review-fixes.md`.
   Claude runs through the Agent SDK in `app/daemon/sdk.ts`. All of them
   implement the same `SdkQueryFactory` seam in `app/daemon/sessions.ts`.
 - Sandboxed workers cannot commit, because the git directory sits outside
@@ -27,8 +29,8 @@ side, without weakening the approval gate or cost tracking.
   Provider choice never bypasses them.
 - Non-Claude providers run in their own sandbox modes, which is weaker
   than Claude's per-tool guard. The worktree boundary is the main defense.
-- Cost for non-Claude providers is token usage without a USD figure until
-  a price table exists. Usage views must not present estimates as exact.
+- Cost for non-Claude providers is estimated from tokens with the prices in
+  settings, so budgets apply to them. It is an estimate, not a bill.
 
 ## Verified
 

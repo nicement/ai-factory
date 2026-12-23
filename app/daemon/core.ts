@@ -1,7 +1,8 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, getSchemaVersion, withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL, applyPendingMigrations } from '../shared/db.ts';
 import { transition, dependenciesDone, MAX_FIX_ROUNDS } from './machine.ts';
@@ -119,42 +120,55 @@ export function scrubbedVerifyEnv(
   return out;
 }
 
-export function ensureWorktreeDeps(cwd: string): void {
+const execFileAsync = promisify(execFile);
+const VERIFY_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
+
+export async function ensureWorktreeDeps(cwd: string, signal?: AbortSignal): Promise<void> {
   try {
     if (!fs.existsSync(path.join(cwd, 'package.json'))) return;
     if (fs.existsSync(path.join(cwd, 'node_modules'))) return;
     const hasLock = fs.existsSync(path.join(cwd, 'package-lock.json'));
     const argv = hasLock ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'];
     console.log(`verify: installing dependencies in ${cwd} (npm ${argv[0]})`);
-    execFileSync('npm', argv, { cwd, stdio: 'pipe', timeout: 600000, env: scrubbedVerifyEnv() });
+    await execFileAsync('npm', argv, {
+      cwd,
+      timeout: 600000,
+      env: scrubbedVerifyEnv() as NodeJS.ProcessEnv,
+      maxBuffer: VERIFY_OUTPUT_MAX_BYTES,
+      signal,
+    });
   } catch (err) {
     console.log(`verify: dependency install failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-export function runVerifyCommand(
+export async function runVerifyCommand(
   cmd: string,
   cwd: string,
-): { ok: boolean; exitCode: number | null; argv: string[] } {
-  ensureWorktreeDeps(cwd);
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; exitCode: number | null; argv: string[] }> {
+  await ensureWorktreeDeps(cwd, signal);
   const parsed = parseVerifyCommand(cmd);
   if (!parsed.ok) {
     console.log(`verify rejected: ${cmd} (${parsed.reason})`);
     return { ok: false, exitCode: null, argv: [] };
   }
   try {
-    execFileSync(parsed.argv[0], parsed.argv.slice(1), {
+    const running = execFileAsync(parsed.argv[0] as string, parsed.argv.slice(1), {
       cwd,
-      stdio: 'pipe',
       timeout: VERIFY_TIMEOUT_MS,
-      env: scrubbedVerifyEnv(),
+      env: scrubbedVerifyEnv() as NodeJS.ProcessEnv,
+      maxBuffer: VERIFY_OUTPUT_MAX_BYTES,
+      signal,
     });
+    running.child.stdin?.end();
+    await running;
     console.log(`verify: ${parsed.argv.join(' ')} exit=0`);
     return { ok: true, exitCode: 0, argv: parsed.argv };
   } catch (err) {
     const status =
-      typeof err === 'object' && err !== null && 'status' in err
-        ? (err as { status: unknown }).status
+      typeof err === 'object' && err !== null && 'code' in err
+        ? (err as { code: unknown }).code
         : null;
     const exitCode = typeof status === 'number' ? status : null;
     console.log(`verify: ${parsed.argv.join(' ')} exit=${exitCode ?? 'signal/timeout'}`);
@@ -162,8 +176,8 @@ export function runVerifyCommand(
   }
 }
 
-export function defaultVerify(cmd: string, cwd: string): boolean {
-  return runVerifyCommand(cmd, cwd).ok;
+export async function defaultVerify(cmd: string, cwd: string, signal?: AbortSignal): Promise<boolean> {
+  return (await runVerifyCommand(cmd, cwd, signal)).ok;
 }
 
 export function restartInstructionPrompt(db: DatabaseSync, goalId: number): string {
@@ -499,13 +513,18 @@ export function dispatchQueuedGoals(db: DatabaseSync): { dispatched: number; ski
     }
     if (!picked) {
       skipped += 1;
-      insertEvent(db, {
-        actorType: 'daemon',
-        goalId: goal.id,
-        kind: 'dispatch',
-        message: 'no factory available',
-        data: { repo_id: goal.repo_id },
-      });
+      const last = db
+        .prepare(`SELECT message FROM events WHERE goal_id = ? AND kind = 'dispatch' ORDER BY id DESC LIMIT 1`)
+        .get(goal.id) as { message: string } | undefined;
+      if (last?.message !== 'no factory available') {
+        insertEvent(db, {
+          actorType: 'daemon',
+          goalId: goal.id,
+          kind: 'dispatch',
+          message: 'no factory available',
+          data: { repo_id: goal.repo_id },
+        });
+      }
       continue;
     }
     db.prepare(`UPDATE goals SET factory_id = ? WHERE id = ?`).run(picked.factoryId, goal.id);

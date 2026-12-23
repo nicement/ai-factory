@@ -44,7 +44,8 @@ app/
            machine.ts, dispatcher.ts, sessions.ts, tools.ts, models.ts,
            git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts,
            archive.ts, merge.ts, questions.ts, backup.ts, launchd.ts,
-           expansion.ts, ops.ts
+           expansion.ts, ops.ts, guard.ts, factory_tools.ts, factory-mcp-stdio.ts,
+           providers/
   web/     server.ts, api.ts, helpers.ts, goals.ts, plans.ts, usage.ts,
            catalog.ts, kanban.ts, ops.ts, sse.ts, auth.ts,
            public/index.html, public/app.js

@@ -1,18 +1,37 @@
 import readline from 'node:readline';
+import { z } from 'zod';
+import { openDatabase } from '../shared/db.ts';
+import {
+  FACTORY_TOOL_ACK,
+  FACTORY_TOOL_DEFINITIONS,
+  FACTORY_TOOL_INSTRUCTIONS,
+  NO_DECISIONS_TEXT,
+} from './factory_tools.ts';
+import { answerDecisionLookup } from './questions.ts';
+import { redact } from './redact.ts';
 
-const tools = [
-  'submit_plan',
-  'submit_review',
-  'record_assumption',
-  'block',
-  'propose_knowledge',
-  'lookup_decisions',
-  'resolve_blocks',
-  'escalate_to_human',
-  'master_decision',
-  'report_progress',
-  'attach_artifact',
-];
+const dbPath = process.env['FACTORY_DB_PATH'];
+const goalId = Number(process.env['FACTORY_GOAL_ID']);
+
+function lookup(topic: string | undefined): string {
+  if (!dbPath || !Number.isInteger(goalId)) return NO_DECISIONS_TEXT;
+  const db = openDatabase(dbPath);
+  try {
+    return redact(answerDecisionLookup(db, goalId, topic)).text;
+  } finally {
+    db.close();
+  }
+}
+
+function callTool(params: Record<string, unknown>): { text: string; isError: boolean } {
+  const definition = FACTORY_TOOL_DEFINITIONS.find((tool) => tool.name === params['name']);
+  if (!definition) return { text: `unknown tool: ${String(params['name'])}`, isError: true };
+  const parsed = z.object(definition.shape).safeParse(params['arguments'] ?? {});
+  if (!parsed.success) return { text: `invalid input: ${z.prettifyError(parsed.error)}`, isError: true };
+  if (definition.name !== 'lookup_decisions') return { text: FACTORY_TOOL_ACK, isError: false };
+  const topic = parsed.data['topic'];
+  return { text: lookup(typeof topic === 'string' ? topic : undefined), isError: false };
+}
 
 const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', (line) => {
@@ -22,28 +41,36 @@ rl.on('line', (line) => {
   } catch {
     return;
   }
-  const id = msg['id'] ?? null;
-  const method = String(msg['method'] ?? '');
-  const reply = (result: unknown) => {
+  const id = msg['id'];
+  if (id === undefined || id === null) return;
+  const params = (msg['params'] ?? {}) as Record<string, unknown>;
+  const reply = (result: unknown): void => {
     process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
   };
-  if (method === 'initialize') {
+  if (msg['method'] === 'initialize') {
     reply({
-      protocolVersion: '2024-11-05',
+      protocolVersion: typeof params['protocolVersion'] === 'string' ? params['protocolVersion'] : '2024-11-05',
       capabilities: { tools: {} },
       serverInfo: { name: 'factory', version: '1.0.0' },
+      instructions: FACTORY_TOOL_INSTRUCTIONS,
     });
-  } else if (method === 'tools/list') {
+  } else if (msg['method'] === 'tools/list') {
     reply({
-      tools: tools.map((name) => ({
-        name,
-        description: 'Factory tool ' + name,
-        inputSchema: { type: 'object', properties: {}, additionalProperties: true },
+      tools: FACTORY_TOOL_DEFINITIONS.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: z.toJSONSchema(z.object(tool.shape), { io: 'input' }),
       })),
     });
-  } else if (method === 'tools/call') {
-    reply({ content: [{ type: 'text', text: 'recorded by factory daemon' }] });
-  } else if (id !== null) {
+  } else if (msg['method'] === 'tools/call') {
+    let result: { text: string; isError: boolean };
+    try {
+      result = callTool(params);
+    } catch (err) {
+      result = { text: err instanceof Error ? err.message : 'tool failed', isError: true };
+    }
+    reply({ content: [{ type: 'text', text: result.text }], isError: result.isError });
+  } else {
     reply({});
   }
 });
