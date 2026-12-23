@@ -300,7 +300,7 @@ Phase D is not optional polish: several Phase A/B fixes can only be proven here.
 
 - **Deployment:** ai-factory deploys nothing. Out of scope, unchanged.
 - **Merge automation:** merge stays a manual owner action on GitHub. The daemon stops at PR creation.
-- **External notifications:** no Slack, ntfy, email, or web push. Dashboard attention signals only (badges, tab-title count, favicon dot).
+- **External notifications:** no Slack, ntfy, or email. Web push was out of scope here too; the owner added it on 2026-12-23 (see `docs/ux-improvement-plan.md`).
 - **Public exposure:** the dashboard stays bound to 127.0.0.1; external access is via Tailscale only. No `0.0.0.0` binding, no UPnP, no public URL.
 - **Per-goal parallel tasks:** plan chapter 7 says parallel tasks come after M4; still out of scope for this plan.
 - **CI status in the dashboard:** the dashboard cannot see a real GitHub PR's CI; the PR card keeps "CI status is checked on GitHub".

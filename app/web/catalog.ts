@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { withTransaction, parseJson, ACTIVE_GOAL_STATUS_SQL } from '../shared/db.ts';
 import { validateSettingValue, SETTING_REGISTRY } from '../shared/settings.ts';
@@ -147,8 +148,55 @@ export function knowledgeAction(
 }
 
 export function listRepos(db: DatabaseSync): ApiResult {
-  const rows = db.prepare(`SELECT id, name, default_branch, owner_factory_id, enabled, local_path FROM repos ORDER BY id`).all();
+  const rows = db.prepare(`SELECT id, name, default_branch, owner_factory_id, enabled, local_path,
+              (SELECT MAX(created_at) FROM goals WHERE goals.repo_id = repos.id) AS last_goal_at
+         FROM repos ORDER BY id`).all();
   return ok({ repos: rows });
+}
+
+const ISSUE_LIMIT = 50;
+const ISSUE_BODY_MAX = 20000;
+const execFileAsync = promisify(execFile);
+
+async function defaultGh(args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('gh', args, { timeout: 20000, maxBuffer: 32 * 1024 * 1024 });
+  return stdout;
+}
+
+export async function listRepoIssues(
+  db: DatabaseSync,
+  repoId: number,
+  gh: (args: string[]) => Promise<string> = defaultGh,
+): Promise<ApiResult> {
+  const repo = db.prepare(`SELECT name FROM repos WHERE id = ?`).get(repoId) as { name: string } | undefined;
+  if (!repo) return fail(404, 'repo not found');
+  if (!REPO_NAME_PATTERN.test(repo.name) || !repo.name.includes('/')) return fail(400, 'GitHub 레포가 아닙니다.');
+  try {
+    const [list, login] = await Promise.all([
+      gh(['issue', 'list', '-R', repo.name, '--state', 'open', '--limit', String(ISSUE_LIMIT), '--json', 'number,title,body,url,author']),
+      gh(['api', 'user', '--jq', '.login']),
+    ]);
+    const rows = JSON.parse(list) as Array<{
+      number: number;
+      title: string;
+      body: string | null;
+      url: string;
+      author: { login: string } | null;
+    }>;
+    return ok({
+      issues: rows.map((row) => ({
+        number: row.number,
+        title: row.title,
+        body: (row.body ?? '').slice(0, ISSUE_BODY_MAX),
+        url: row.url,
+        author: row.author?.login ?? '',
+        own: Boolean(row.author?.login) && row.author?.login === login.trim(),
+      })),
+    });
+  } catch (err) {
+    console.error(`issue list failed for ${repo.name}: ${err instanceof Error ? err.message : String(err)}`);
+    return fail(502, 'GitHub 이슈를 가져오지 못했습니다. gh 로그인과 레포 권한을 확인하세요.');
+  }
 }
 
 export interface RepoDeps {

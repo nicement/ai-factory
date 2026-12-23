@@ -102,11 +102,19 @@ function seed(dbPath: string): void {
     db.prepare(
       `INSERT INTO human_requests (goal_id, kind, prompt) VALUES (3, 'question', '새 의존성을 추가해도 되나요?')`,
     ).run();
+    const runningPlanId = Number(
+      db
+        .prepare(
+          `INSERT INTO plans (goal_id, version, summary, body, run_id, status)
+           VALUES (3, 1, '인박스 항목을 묶어서 처리한다', ?, ?, 'approved')`,
+        )
+        .run(JSON.stringify(PLAN_BODY), runId).lastInsertRowid,
+    );
     const taskRow = db
       .prepare(
-        `INSERT INTO tasks (goal_id, plan_id, key, kind, title, status, contract) VALUES (1, ?, 'readme-line', 'implement', 'README 한 줄 추가', 'todo', ?)`,
+        `INSERT INTO tasks (goal_id, plan_id, key, kind, title, status, contract) VALUES (3, ?, 'inbox-batch', 'implement', '인박스 묶음 처리', 'blocked', ?)`,
       )
-      .run(planId, JSON.stringify(PLAN_BODY.tasks[0]?.contract ?? {}));
+      .run(runningPlanId, JSON.stringify(PLAN_BODY.tasks[0]?.contract ?? {}));
     const taskId = Number(taskRow.lastInsertRowid);
     db.prepare(
       `INSERT INTO blocks (task_id, goal_id, topic, detail, run_id) VALUES (?, 3, 'dependency', '새 의존성이 필요합니다', ?)`,

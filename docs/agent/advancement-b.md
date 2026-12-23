@@ -21,7 +21,8 @@ working directory is the factory app, not the target repo.
 ## B2 — Real daemon loop with back-off and graceful shutdown
 
 `startDaemon` now loops `while (!shutdown)`: it runs `runLoop`, waits `pollMs`,
-and repeats. `pollMs` resolves in this order: explicit `maxLoops`/`pollMs`
+and repeats. An owner action ends the wait early (`ownerActedSince`).
+`pollMs` resolves in this order: explicit `maxLoops`/`pollMs`
 option, the `daemon_poll_ms` setting, `FACTORY_DAEMON_POLL_MS`, then the
 30-second default. SIGINT/SIGTERM set the shutdown flag; the wait is checked
 every second so shutdown lands promptly. `maxLoops` bounds the loop for tests.

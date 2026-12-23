@@ -73,6 +73,21 @@ test('restart target: 남은 수정 작업이 있으면 수정 단계부터 재�
   }
 });
 
+test('restart instruction: 계획을 반려하며 적은 의견이 다음 계획에 전달된다', () => {
+  const { db, dir } = setup();
+  try {
+    db.prepare(`UPDATE plans SET status = 'rejected', decided_note = '모바일만 고치세요' WHERE id = 1`).run();
+    assert.match(restartInstructionPrompt(db, 1), /rejected the last plan and wants this changed: 모바일만 고치세요/);
+    db.prepare(
+      `INSERT INTO plans (goal_id, version, summary, body, run_id, status) VALUES (1, 2, 's', '{}', 1, 'approved')`,
+    ).run();
+    assert.equal(restartInstructionPrompt(db, 1), '');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('restart instruction: 마스터 지시는 다음 세션 프롬프트에 남고 단순 재시작은 제외한다', () => {
   const { db, dir } = setup();
   try {

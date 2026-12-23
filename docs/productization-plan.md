@@ -8,8 +8,8 @@ Shareable quality, not necessarily paid. Another developer can install it, run a
 
 A self-hosted AI agent factory for a single operator. Bring your own Claude
 subscription. The daemon enforces the approval gate, parallel execution, and
-PR creation; merging stays with the owner. No deployment, no external
-notifications, no telemetry.
+PR creation; merging stays with the owner. No deployment, no telemetry.
+The only outside notification is opt-in web push to the owner's devices.
 
 Differentiation: safety and judgment structure, not scale. Master sessions
 pre-judge questions, decision cache and history prevent repeat questions,

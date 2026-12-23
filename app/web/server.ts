@@ -27,6 +27,8 @@ import {
 } from './auth.ts';
 import { handleStream } from './sse.ts';
 import * as api from './api.ts';
+import { getGoalTimeline } from './timeline.ts';
+import { createPushSubscription, deletePushSubscription, getPush, startPushNotifier, testPush } from './push.ts';
 
 export const SECURITY_HEADERS: Record<string, string> = {
   'X-Frame-Options': 'DENY',
@@ -34,6 +36,13 @@ export const SECURITY_HEADERS: Record<string, string> = {
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
 };
+
+const STATIC_ASSETS: Record<string, { file: string; type: string }> = Object.assign(Object.create(null), {
+  '/manifest.webmanifest': { file: 'manifest.webmanifest', type: 'application/manifest+json' },
+  '/sw.js': { file: 'sw.js', type: 'text/javascript; charset=utf-8' },
+  '/icon-180.png': { file: 'icon-180.png', type: 'image/png' },
+  '/icon-512.png': { file: 'icon-512.png', type: 'image/png' },
+});
 
 export const DEFAULT_WEB_PORT = 8787;
 export const DEFAULT_WEB_HOST = '127.0.0.1';
@@ -213,6 +222,18 @@ async function handleRequest(
     res.end(appJs);
     return;
   }
+  const asset = method === 'GET' ? STATIC_ASSETS[pathname] : undefined;
+  if (asset) {
+    const content = fs.readFileSync(path.join(publicDir(), asset.file));
+    res.writeHead(200, {
+      'Content-Type': asset.type,
+      'Cache-Control': 'no-cache',
+      'Content-Length': String(content.length),
+      ...SECURITY_HEADERS,
+    });
+    res.end(content);
+    return;
+  }
   if (method === 'GET' && pathname === '/favicon.ico') {
     res.writeHead(204);
     res.end();
@@ -312,6 +333,15 @@ async function handleRequest(
       sendJson(res, { status: 401, body: { error: 'operator login required' } });
       return;
     }
+    if (segments[1] === 'push' && segments.length === 2) {
+      sendJson(res, getPush(db, reader.id));
+      return;
+    }
+  }
+  if (method === 'GET' && segments[1] === 'repos' && segments.length === 4 && segments[3] === 'issues') {
+    const id = parseId(segments[2]);
+    sendJson(res, id === null ? { status: 400, body: { error: 'invalid repo id' } } : await api.listRepoIssues(db, id));
+    return;
   }
   sendJson(res, routeRead(db, method, segments, query, dirs));
 }
@@ -345,6 +375,11 @@ function routeRead(
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
     return api.getGoalDetail(db, id);
+  }
+  if (segments[1] === 'goals' && segments.length === 4 && segments[3] === 'timeline') {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid goal id' } };
+    return getGoalTimeline(db, id, query['rev']);
   }
   if (segments[1] === 'goals' && segments.length === 4 && segments[3] === 'runs') {
     const id = parseId(segments[2]);
@@ -438,6 +473,15 @@ async function routeWrite(
     const child = spawn('bash', ['scripts/update.sh'], { cwd: root, detached: true, stdio: 'ignore' });
     child.unref();
     return { status: 202, body: { started: true } };
+  }
+  if (segments[1] === 'push' && method === 'POST' && segments.length === 2) {
+    return createPushSubscription(db, body, operatorId);
+  }
+  if (segments[1] === 'push' && segments.length >= 3) {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid device id' } };
+    if (method === 'DELETE' && segments.length === 3) return deletePushSubscription(db, id, operatorId);
+    if (method === 'POST' && segments.length === 4 && segments[3] === 'test') return testPush(db, id, operatorId);
   }
   if (segments[1] === 'plans' && method === 'PATCH' && segments.length === 3) {
     const id = parseId(segments[2]);
@@ -606,6 +650,7 @@ export async function startWeb(options: WebOptions = {}): Promise<http.Server> {
     });
     server.listen({ port, host, reusePort }, () => resolve());
   });
+  startPushNotifier(db);
   console.log(`factory-web ready: db=${dbPath} schema=${version} http://${host}:${port}`);
   const shutdown = (): void => {
     server.close(() => process.exit(0));

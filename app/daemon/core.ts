@@ -32,7 +32,7 @@ import {
   knowledgePrompt,
 } from './expansion.ts';
 
-export const LATEST_SCHEMA_VERSION = 13;
+export const LATEST_SCHEMA_VERSION = 14;
 export const CURRENT_SDK_VERSION = '0.3.337';
 export const LOOP_NOT_CONFIGURED = 'not_configured';
 export const MAX_GOAL_STEPS = 12;
@@ -194,7 +194,12 @@ export function restartInstructionPrompt(db: DatabaseSync, goalId: number): stri
     .prepare(`SELECT body FROM goal_comments WHERE goal_id = ? AND author = 'human' ORDER BY id DESC LIMIT 1`)
     .get(goalId) as { body: string } | undefined;
   const steering = comment?.body.trim() ?? '';
+  const rejected = db
+    .prepare(`SELECT status, decided_note FROM plans WHERE goal_id = ? ORDER BY version DESC LIMIT 1`)
+    .get(goalId) as { status: string; decided_note: string | null } | undefined;
+  const rejection = rejected?.status === 'rejected' ? (rejected.decided_note?.trim() ?? '') : '';
   const parts: string[] = [];
+  if (rejection) parts.push(`The owner rejected the last plan and wants this changed: ${rejection}`);
   if (answer && answer !== '다시 시작' && answer !== 'merged') parts.push(answer);
   if (steering) parts.push(`Owner steering comment (may have been left while paused; apply it from now on): ${steering}`);
   if (!parts.length) return '';

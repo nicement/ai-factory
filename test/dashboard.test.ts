@@ -298,11 +298,16 @@ test('로그인 없이 쓰면 401, 로그인하면 목표를 등록하고 queued
   }
 });
 
-test('목표 등록에 제목이 없으면 400, 없는 레포면 400', async () => {
+test('목표 등록에 본문이 없으면 400, 제목이 없으면 첫 줄로 정하고, 없는 레포면 400', async () => {
   const t = await makeServer();
   try {
-    const missing = await authed(t, '/api/goals', 'POST', { body: 'x', repo_id: 1 });
+    const missing = await authed(t, '/api/goals', 'POST', { title: 'x', repo_id: 1 });
     assert.equal(missing.status, 400);
+    const untitled = await authed(t, '/api/goals', 'POST', { body: '검색을 빠르게 해줘. 결과는 같아야 해.\n자세한 설명', repo_id: 1 });
+    assert.equal(untitled.status, 201);
+    assert.equal(untitled.data['title'], '검색을 빠르게 해줘');
+    const repos = (await get(t, '/api/repos')).data['repos'] as Array<{ id: number; last_goal_at: string | null }>;
+    assert.ok(repos.find((repo) => repo.id === 1)?.last_goal_at);
     const badRepo = await authed(t, '/api/goals', 'POST', { title: 'x', body: 'y', repo_id: 99 });
     assert.equal(badRepo.status, 400);
   } finally {

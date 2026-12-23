@@ -39,7 +39,7 @@
 ```text
 app/
   shared/  db.ts, account.ts, types.ts, settings.ts,
-           schema/migrations/001_init.sql, 002_init.sql, 003_init.sql, 004_init.sql
+           schema/migrations/001_init.sql … 014_init.sql
   daemon/  main.ts, core.ts, runsession.ts, stages.ts, loopops.ts, sdk.ts,
            machine.ts, dispatcher.ts, sessions.ts, tools.ts, models.ts,
            git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts,
@@ -48,13 +48,14 @@ app/
            providers/
   web/     server.ts, api.ts, helpers.ts, goals.ts, plans.ts, usage.ts,
            catalog.ts, kanban.ts, ops.ts, sse.ts, auth.ts,
-           public/index.html, public/app.js
+           timeline.ts, push.ts, public/index.html, public/util.js,
+           public/app.js, public/sw.js
 test/      machine.test.ts, redact.test.ts, migration.test.ts, sessions.test.ts,
            tools.test.ts, limits.test.ts, git.test.ts, cleanup.test.ts,
            run_messages.test.ts, main.test.ts, loop.test.ts, dashboard.test.ts,
            archive.test.ts, merge.test.ts, questions.test.ts, ops.test.ts, resume.test.ts,
            dispatcher.test.ts, expansion.test.ts, m5.test.ts, phase-b.test.ts,
-           design.test.ts, models.test.ts
+           design.test.ts, models.test.ts, home.test.ts, timeline.test.ts, push.test.ts
 docs/
   agent/   performance.md, m1.md, m2.md, m3.md, m4.md, m5.md, rules.md, advancement-a.md,
            advancement-b.md, advancement-c.md, models.md, review-fixes.md
