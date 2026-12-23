@@ -419,7 +419,7 @@ function goalControlsHtml(status, pending) {
     return '<button class="primary" data-control="resume" data-resume-to="auto">재개</button> ' + cancel;
   }
   if (status === 'failed' || status === 'waiting_human') {
-    return '<button class="primary" data-control="retry" data-resume-to="queued">재시도</button> ' + cancel;
+    return '<button class="primary" data-control="retry" data-resume-to="auto">재시도</button> ' + cancel;
   }
   if (status === 'limited') {
     return '<span class="muted">사용량 한도 회복을 기다리는 중입니다.</span> ' + cancel;

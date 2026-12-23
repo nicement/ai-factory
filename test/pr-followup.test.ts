@@ -8,6 +8,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { LATEST_SCHEMA_VERSION, runLoop } from '../app/daemon/main.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
+import { applyPendingControls } from '../app/daemon/core.ts';
 import { checkMergeReadyGoals } from '../app/daemon/loopops.ts';
 import { parsePrStatus, trimCheckLog } from '../app/daemon/prfollow.ts';
 import { answerRequest } from '../app/web/plans.ts';
@@ -278,6 +279,22 @@ test('사람 대기 중에 직접 merge해도 목표가 완료된다', async () 
     await checkMergeReadyGoals(s.db, s.deps);
     assert.equal(status(s), 'done');
     assert.deepEqual(openRequests(s), []);
+  } finally {
+    close(s);
+  }
+});
+
+test('재시도는 PR이 있으면 계획이 아니라 멈춘 단계부터 이어간다', () => {
+  const s = setup(() => {});
+  try {
+    s.db.exec(`UPDATE goals SET status = 'waiting_human';
+      INSERT INTO pr_checks (goal_id, head, state, fix_rounds) VALUES (1, 'x', 'failing', 2)`);
+    const app = fs.readFileSync(new URL('../app/web/public/app.js', import.meta.url), 'utf-8');
+    const resumeTo = /data-control="retry" data-resume-to="(\w+)">재시도/.exec(app)?.[1];
+    s.db.prepare(`INSERT INTO controls (goal_id, action, payload, requested_by) VALUES (1, 'retry', ?, 1)`).run(JSON.stringify({ resume_to: resumeTo }));
+    applyPendingControls(s.db, 1);
+    assert.equal(status(s), 'reviewing');
+    assert.equal((s.db.prepare(`SELECT fix_rounds FROM pr_checks`).get() as { fix_rounds: number }).fix_rounds, 0);
   } finally {
     close(s);
   }
