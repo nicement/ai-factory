@@ -7,6 +7,7 @@ import { openDatabase, applyPendingMigrations } from '../app/shared/db.ts';
 import { deriveGoalTitle } from '../app/web/goals.ts';
 import { listRepoIssues } from '../app/web/catalog.ts';
 import { createWebServer } from '../app/web/server.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const read = (name: string): string => fs.readFileSync(new URL(`../app/web/public/${name}`, import.meta.url), 'utf-8');
 const INDEX_HTML = read('index.html');
@@ -83,7 +84,7 @@ test('폰 화면: 하단 메뉴, 한 열 칸반, 홈 화면 추가 정보가 있
 
 test('이슈 목록: 작성자를 구분하고 실패하면 자세한 오류를 숨긴다', async () => {
   const db = openDatabase(':memory:');
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   db.prepare(`INSERT INTO repos (id, name, default_branch) VALUES (1, 'a/b', 'main'), (2, 'local', 'main')`).run();
   const calls: string[][] = [];
   const gh = async (args: string[]): Promise<string> => {
@@ -112,7 +113,7 @@ test('이슈 목록: 작성자를 구분하고 실패하면 자세한 오류를 
 
 test('정적 파일은 정해진 것만 열리고 이슈 조회는 로그인이 필요하다', async () => {
   const db = openDatabase(':memory:');
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   const server = createWebServer(db);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

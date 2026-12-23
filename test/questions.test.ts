@@ -15,6 +15,7 @@ import {
   judgeAssumptions,
   shouldRunBlockBatch,
 } from '../app/daemon/questions.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const MIGRATION = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -24,7 +25,7 @@ const MIGRATION = fs.readFileSync(
 function setup(): { db: DatabaseSync; dir: string; runId: number; taskId: number } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-questions-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name) VALUES (1, 'k', 'hk')`,

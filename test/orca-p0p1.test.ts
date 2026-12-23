@@ -12,11 +12,12 @@ import { classifyRunLiveness } from '../app/shared/liveness.ts';
 import { parseNumstatZ } from '../app/web/kanban.ts';
 import { scanCleanupCandidates } from '../app/daemon/cleanup.ts';
 import { runSession, isDeferredOutcome } from '../app/daemon/runsession.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 function setup(): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-orca-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(`INSERT INTO claude_accounts (id, account_key, display_name) VALUES (1, 'k', 'hk')`).run();
   db.prepare(`INSERT INTO factories (id, label, expected_account_id, daily_budget_usd) VALUES ('f1', 'f1', 1, 0)`).run();

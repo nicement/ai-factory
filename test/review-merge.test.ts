@@ -10,6 +10,7 @@ import type { LoopDeps } from '../app/daemon/main.ts';
 import { answerRequest } from '../app/web/plans.ts';
 import { ensureModuleBoundary } from '../app/daemon/git.ts';
 import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const GIT_ENV = {
   ...process.env,
@@ -74,7 +75,7 @@ function makeScenario(options: { conflict?: boolean; reviewVerdicts: string[] })
   git(path.join(dir, 'wt-ui'), 'commit', '-q', '-m', 'ui');
 
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name)

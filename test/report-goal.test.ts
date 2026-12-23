@@ -12,6 +12,7 @@ import {
 } from '../app/daemon/tools.ts';
 import type { LoopDeps } from '../app/daemon/main.ts';
 import type { QueryHandle, SdkQueryFactory } from '../app/daemon/sessions.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const GIT_ENV = {
   ...process.env,
@@ -109,7 +110,7 @@ async function runReportGoal(plan: unknown, observed: { synthesisFindings?: stri
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-report-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
-    applyPendingMigrations(db, 13);
+    applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
     db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
     db.prepare(
       `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name)

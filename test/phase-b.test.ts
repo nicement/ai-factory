@@ -523,14 +523,14 @@ test('B11: migrationPath pads versions and applyPendingMigrations reaches the la
   assert.ok(migrationPath(1).endsWith('001_init.sql'));
   assert.ok(migrationPath(10).endsWith('010_init.sql'));
   assert.ok(migrationPath(100).endsWith('100_init.sql'));
-  assert.equal(LATEST_SCHEMA_VERSION, 14);
+  assert.equal(LATEST_SCHEMA_VERSION, fs.readdirSync(new URL('../app/shared/schema/migrations/', import.meta.url)).length);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-b11-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
   try {
     const version = applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
-    assert.equal(version, 14);
-    assert.equal(getSchemaVersion(db), 14);
-    assert.equal(applyPendingMigrations(db, LATEST_SCHEMA_VERSION), 14);
+    assert.equal(version, LATEST_SCHEMA_VERSION);
+    assert.equal(getSchemaVersion(db), LATEST_SCHEMA_VERSION);
+    assert.equal(applyPendingMigrations(db, LATEST_SCHEMA_VERSION), LATEST_SCHEMA_VERSION);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabase, applyPendingMigrations, getSchemaVersion } from '../app/shared/db.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GIT_ENV = {
@@ -96,7 +97,7 @@ test('백업: WAL에만 있는 최근 데이터도 담는다', () => {
     const source = path.join(dir, 'factory.db');
     const target = path.join(dir, 'backups', 'copy.db');
     const db = openDatabase(source);
-    applyPendingMigrations(db, 13);
+    applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
     db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0;');
     db.prepare(`INSERT INTO operators (display_name, login) VALUES ('recent', 'recent')`).run();
     execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'backup.ts'), target], {

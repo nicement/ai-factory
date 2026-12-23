@@ -17,6 +17,7 @@ import type { LoopDeps } from '../app/daemon/main.ts';
 import { setGoalStatus } from '../app/daemon/core.ts';
 import { estimateProviderCost } from '../app/daemon/runsession.ts';
 import type { QueryRequest, SdkQueryFactory } from '../app/daemon/sessions.ts';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const CONTRACT = {
   spec: 's', acceptance: 'a', scope_in: ['src'], scope_out: ['x'], owned_paths: ['src/a.ts', 'src/b.ts'],
@@ -26,7 +27,7 @@ const CONTRACT = {
 function setup(status: string, budget: number | null = null): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-controls-test-'));
   const db = openDatabase(path.join(dir, 'test.db'));
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   db.prepare(`INSERT INTO operators (id, display_name, login) VALUES (1, 'owner', 'owner')`).run();
   db.prepare(
     `INSERT INTO claude_accounts (id, account_key, display_name, email, org_name) VALUES (1, 'k', 'owner', 'o@e', 'Org')`,

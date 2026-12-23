@@ -11,6 +11,7 @@ import { storeRunMessage } from '../app/daemon/run_messages.ts';
 import { getGoal, setGoalStatus } from '../app/daemon/main.ts';
 import { archiveRun } from '../app/daemon/archive.ts';
 import type { Server } from 'node:http';
+import { LATEST_SCHEMA_VERSION } from '../app/daemon/core.ts';
 
 const MIGRATION1 = fs.readFileSync(
   new URL('../app/shared/schema/migrations/001_init.sql', import.meta.url),
@@ -125,7 +126,7 @@ async function makeServer(): Promise<TestServer> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-m5-test-'));
   const dbPath = path.join(dir, 'test.db');
   const db = openDatabase(dbPath);
-  applyPendingMigrations(db, 13);
+  applyPendingMigrations(db, LATEST_SCHEMA_VERSION);
   seedBase(db);
   const transcriptsDir = path.join(dir, 'transcripts');
   const attachmentsDir = path.join(dir, 'attachments');
