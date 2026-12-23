@@ -161,6 +161,7 @@ function wireFiles(key, buttonId, listId, inputId, say) {
 function sendableFiles(key) {
   return (pickedFiles.get(key) || []).map(f => ({ name: f.name, content_base64: f.content_base64 }));
 }
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 function composerHtml(repos) {
   const recent = [...repos].filter(r => r.enabled !== 0).sort((x, y) => String(y.last_goal_at || '').localeCompare(String(x.last_goal_at || '')) || x.id - y.id);
   const options = recent.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
@@ -177,6 +178,10 @@ function composerHtml(repos) {
     '<label>제목 <input id="g-title" data-draft="new:title" aria-label="목표 제목" placeholder="비우면 첫 줄로 정합니다"></label>' +
     '<label>예산($) <input id="g-budget" data-draft="new:budget" aria-label="예산 달러" type="number" min="0" step="0.01" placeholder="비우면 제한 없음"></label>' +
     '<label>우선순위 <input id="g-priority" data-draft="new:priority" aria-label="우선순위" type="number" value="0"></label></div>' +
+    '<div class="composer-more"><label>반복 <select id="g-repeat" data-draft="new:repeat" aria-label="반복"><option value="">한 번만</option><option value="daily">매일</option><option value="weekdays">평일마다</option><option value="weekly">매주</option><option value="monthly">매달</option></select></label>' +
+    '<label id="g-day-box" hidden>요일 <select id="g-weekday" data-draft="new:weekday" aria-label="요일">' + WEEKDAYS.map((d, i) => '<option value="' + i + '"' + (i === 1 ? ' selected' : '') + '>' + d + '요일</option>').join('') + '</select></label>' +
+    '<label id="g-date-box" hidden>날짜 <input id="g-date" data-draft="new:date" aria-label="매달 날짜" type="number" min="1" max="31" value="1"></label>' +
+    '<label id="g-time-box" hidden>시각 <input id="g-time" data-draft="new:time" aria-label="시각" type="time" value="08:00"></label></div>' +
     '<label><input id="g-report" data-draft="new:report" aria-label="보고서만 받기" type="checkbox"> 코드를 바꾸지 말고 보고서만</label> ' +
     '<button id="g-example">예시 채우기</button></details></div>';
 }
@@ -193,6 +198,15 @@ function wireComposer(repos) {
     field(id).value = value;
     drafts.set(field(id).dataset.draft, value);
   };
+  const syncRepeat = () => {
+    const repeat = field('g-repeat').value;
+    field('g-day-box').hidden = repeat !== 'weekly';
+    field('g-date-box').hidden = repeat !== 'monthly';
+    field('g-time-box').hidden = !repeat;
+    field('g-create').textContent = repeat ? '예약하기' : '맡기기';
+  };
+  field('g-repeat').onchange = syncRepeat;
+  syncRepeat();
   field('g-repo').onchange = () => { syncRepo(); field('g-issue-list').innerHTML = ''; };
   syncRepo();
   field('g-example').onclick = () => {
@@ -237,7 +251,10 @@ function wireComposer(repos) {
           name: field('g-repo-name').value, mode: choice === 'new' ? 'create' : 'clone', visibility: field('g-repo-visibility').value }) });
         repoId = repo.repo_id;
       }
-      const created = await api('/api/goals', { method: 'POST', body: JSON.stringify({
+      const repeat = field('g-repeat').value;
+      if (repeat && sendableFiles('new').length) throw new Error('예약에는 사진이나 파일을 붙일 수 없습니다. 빼고 다시 눌러주세요.');
+      const created = await api(repeat ? '/api/schedules' : '/api/goals', { method: 'POST', body: JSON.stringify({
+        ...(repeat ? { repeat, time: field('g-time').value, day: Number(repeat === 'monthly' ? field('g-date').value : field('g-weekday').value) } : {}),
         title: field('g-title').value,
         body: field('g-report').checked ? text + '\n\n코드는 수정하지 마. PR 만들지 마. 결과는 보고서로 정리해줘.' : text,
         repo_id: repoId,
@@ -246,6 +263,11 @@ function wireComposer(repos) {
         budget_usd: field('g-budget').value ? Number(field('g-budget').value) : null }) });
       clearDrafts('new:');
       pickedFiles.delete('new');
+      if (repeat) {
+        if (document.activeElement) document.activeElement.blur();
+        location.hash = '#/schedules';
+        return;
+      }
       openDetails.delete('new-options');
       homeNotice = created;
       if (document.activeElement) document.activeElement.blur();
@@ -293,7 +315,7 @@ function overviewHtml(o, inbox, repos) {
 }
 function moreHtml() {
   const pages = [
-    ['kanban', '칸반', '단계별로 목표 보기'], ['usage', '사용량', '비용, 토큰, 계정 한도'], ['templates', '템플릿', '자주 맡기는 일 저장'],
+    ['kanban', '칸반', '단계별로 목표 보기'], ['usage', '사용량', '비용, 토큰, 계정 한도'], ['schedules', '예약', '정해둔 때마다 맡기기'], ['templates', '템플릿', '자주 맡기는 일 저장'],
     ['activity', '활동', '사람과 데몬이 한 일'], ['rules', '규칙·지식', '되풀이되는 결정과 배운 점'], ['ops', '운영', '백업, 정리, 공장 상태'], ['settings', '설정', '제공자, 모델, 승인 방식'],
   ];
   return '<section><h1>더보기</h1><div class="more-list">' + pages.map(([page, label, desc]) => '<a href="#/' + page + '">' + label + '<span>' + desc + '</span></a>').join('') + '</div></section>' + pushSectionHtml();
@@ -1074,6 +1096,23 @@ function opsHtml(o) {
     (heldRows ? '<details><summary>보류 ' + heldCandidates.length + '개 보기</summary>' + cleanupHead + heldRows + '</table></details>' : '') +
     '</section>';
 }
+function repeatText(s) {
+  const when = { daily: '매일', weekdays: '평일마다', weekly: '매주 ' + WEEKDAYS[s.day] + '요일', monthly: '매달 ' + s.day + '일' }[s.repeat];
+  return when + ' ' + s.time;
+}
+function schedulesHtml(data) {
+  const rows = data.schedules.map(s => {
+    const result = s.last_result === 'skipped' ? '지난 목표가 끝나지 않아 건너뜀' : s.last_goal_id ? '<a href="#/goals/' + esc(s.last_goal_id) + '">지난 목표</a>' + (s.last_goal_status ? ' · ' + esc(statusLabel(s.last_goal_status)) : '') : '아직 실행 안 함';
+    return '<div class="schedule"><div><b>' + esc(s.title) + '</b> <span class="muted">' + esc(s.repo_name) + '</span></div>' +
+      '<div>' + esc(repeatText(s)) + ' <span class="muted">· ' + (s.enabled ? '다음 ' + shortTs(s.next_run_at) : '꺼짐') + '</span></div>' +
+      '<div class="muted">' + result + '</div><details><summary class="muted">맡길 내용</summary><div class="pre-wrap">' + esc(s.body) + '</div></details>' +
+      '<div class="inbox-actions"><button data-schedule-run="' + s.id + '">지금 실행</button><button data-schedule-toggle="' + s.id + '" data-enabled="' + (s.enabled ? 'false' : 'true') + '">' + (s.enabled ? '끄기' : '켜기') + '</button><button class="danger" data-schedule-del="' + s.id + '">삭제</button></div></div>';
+  }).join('');
+  return '<section><div class="section-head"><h1>예약</h1><a class="btn" href="#/new">+ 맡기기</a></div>' +
+    '<p class="muted">정해둔 때에 계획까지 만들고 승인을 기다립니다. 자동 승인 설정과 관계없이 승인해야 실행합니다. 시각은 공장 컴퓨터 기준(' + esc(data.timezone) + ')입니다.</p>' +
+    '<div id="schedule-msg" class="muted" aria-live="polite"></div>' +
+    (rows || '<p class="muted">예약이 없습니다. 맡기기의 "더 정하기"에서 반복을 고르면 만들어집니다.</p>') + '</section>';
+}
 function templatesHtml(data, repos) {
   const rows = data.templates.map(tp =>
     '<tr><td>' + esc(tp.title) + '</td><td>' + esc(tp.body) + '</td><td>' + esc(tp.repo_name) + '</td><td>' + esc(tp.priority) + '</td><td>' +
@@ -1835,6 +1874,24 @@ async function render() {
           render();
         } catch (e) { document.getElementById('ops-msg').textContent = e.message; }
       };
+    } else if (parts[0] === 'schedules') {
+      app.innerHTML = schedulesHtml(await api('/api/schedules'));
+      const act = (selector, run) => app.querySelectorAll(selector).forEach(btn => {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try { await run(btn); } catch (e) {
+            btn.disabled = false;
+            document.getElementById('schedule-msg').textContent = e.message;
+          }
+        };
+      });
+      act('[data-schedule-run]', async btn => { location.hash = '#/goals/' + (await api('/api/schedules/' + btn.dataset.scheduleRun + '/run', { method: 'POST', body: '{}' })).goal_id; });
+      act('[data-schedule-toggle]', async btn => { await api('/api/schedules/' + btn.dataset.scheduleToggle, { method: 'PATCH', body: JSON.stringify({ enabled: btn.dataset.enabled === 'true' }) }); render(); });
+      act('[data-schedule-del]', async btn => {
+        if (!btn.dataset.sure) { btn.dataset.sure = '1'; btn.textContent = '정말 삭제할까요?'; btn.disabled = false; return; }
+        await api('/api/schedules/' + btn.dataset.scheduleDel, { method: 'DELETE' });
+        render();
+      });
     } else if (parts[0] === 'templates') {
       const data = await api('/api/templates');
       const repos = await api('/api/repos');
@@ -2008,7 +2065,7 @@ if ('serviceWorker' in navigator) {
 }
 const PALETTE_PAGES = [
   ['#/new', '맡기기', 'new 새 목표'], ['#/inbox', '개입함', 'inbox 할 일 승인'], ['#/', '홈', 'home'], ['#/goals', '목표', 'goals'], ['#/kanban', '칸반', 'kanban'],
-  ['#/usage', '사용량', 'usage 비용'], ['#/settings', '설정', 'settings 알림 모델'], ['#/templates', '템플릿', 'templates'], ['#/activity', '활동', 'activity'],
+  ['#/usage', '사용량', 'usage 비용'], ['#/settings', '설정', 'settings 알림 모델'], ['#/schedules', '예약', 'schedules 반복'], ['#/templates', '템플릿', 'templates'], ['#/activity', '활동', 'activity'],
   ['#/rules', '규칙·지식', 'rules'], ['#/ops', '운영', 'ops 백업'],
 ];
 const palette = document.getElementById('palette');

@@ -42,6 +42,7 @@ import {
   deriveRetryTarget,
 } from './core.ts';
 import type { ToolCall, GoalRow, DaemonOptions } from './core.ts';
+import { runDueSchedules } from './schedules.ts';
 import { runGoalStep, runTaskStage, buildPrPayload } from './stages.ts';
 import { runSession, isDeferredOutcome, GOAL_BUDGET_REASON } from './runsession.ts';
 import type { TaskStageResult } from './stages.ts';
@@ -284,6 +285,7 @@ async function runGoals(db: DatabaseSync, deps: LoopDeps, summary: LoopSummary):
     answered = false;
     applyPendingFactoryControls(db);
     applyIdleControls(db, summary, running);
+    runDueSchedules(db);
     const dispatched = dispatchQueuedGoals(db);
     summary.dispatched += dispatched.dispatched;
     summary.skipped += dispatched.skipped;

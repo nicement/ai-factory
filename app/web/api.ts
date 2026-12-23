@@ -539,6 +539,7 @@ export * from './usage.ts';
 export * from './catalog.ts';
 export * from './kanban.ts';
 export * from './ops.ts';
+export * from './schedules.ts';
 
 export function searchTranscripts(db: DatabaseSync, query: Record<string, string | undefined>): ApiResult {
   const q = (query['q'] ?? '').trim();

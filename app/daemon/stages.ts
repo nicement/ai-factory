@@ -124,6 +124,10 @@ function lowRiskPlan(db: DatabaseSync, deps: LoopDeps, goal: GoalRow, body: stri
   });
 }
 
+function isScheduledGoal(db: DatabaseSync, goalId: number): boolean {
+  return db.prepare(`SELECT 1 FROM goals WHERE id = ? AND schedule_id IS NOT NULL`).get(goalId) !== undefined;
+}
+
 function planGateMode(db: DatabaseSync): 'enforce' | 'observe' | 'off' {
   const mode = getSetting(db, 'rule_gate_mode');
   return mode === 'observe' || mode === 'off' ? mode : 'enforce';
@@ -441,7 +445,7 @@ export async function runGoalStep(
         const gateMode = planGateMode(db);
         const lowRisk = getSettingBoolean(db, 'rule_auto_approve_low_risk', true) && lowRiskPlan(db, deps, goal, plan.body);
         const current = getGoal(db, goalId);
-        if (current && (lowRisk || gateMode !== 'enforce')) {
+        if (current && !isScheduledGoal(db, goalId) && (lowRisk || gateMode !== 'enforce')) {
           const approved = approvePlan(db, plan.id, current.created_by, lowRisk ? '저위험 자동 승인' : '게이트 모드 자동 승인');
           if (approved.ok) {
             if (!lowRisk && gateMode === 'observe') {

@@ -391,6 +391,7 @@ function routeRead(
   if (segments[1] === 'usage' && segments.length === 2) return api.getUsage(db, query);
   if (segments[1] === 'ops' && segments.length === 2) return api.getOps(db, dirs);
   if (segments[1] === 'templates' && segments.length === 2) return api.listTemplates(db);
+  if (segments[1] === 'schedules' && segments.length === 2) return api.listSchedules(db);
   if (segments[1] === 'templates' && segments.length === 3) {
     const id = parseId(segments[2]);
     if (id === null) return { status: 400, body: { error: 'invalid template id' } };
@@ -526,6 +527,14 @@ async function routeWrite(
   }
   if (segments[1] === 'inbox' && method === 'POST' && segments.length === 3 && segments[2] === 'batch') {
     return api.batchInbox(db, body, operatorId);
+  }
+  if (segments[1] === 'schedules' && method === 'POST' && segments.length === 2) return api.createSchedule(db, body, operatorId);
+  if (segments[1] === 'schedules' && segments.length >= 3) {
+    const id = parseId(segments[2]);
+    if (id === null) return { status: 400, body: { error: 'invalid schedule id' } };
+    if (method === 'PATCH' && segments.length === 3) return api.patchSchedule(db, id, body, operatorId);
+    if (method === 'DELETE' && segments.length === 3) return api.deleteSchedule(db, id, operatorId);
+    if (method === 'POST' && segments.length === 4 && segments[3] === 'run') return api.runSchedule(db, id, operatorId);
   }
   if (segments[1] === 'templates' && method === 'POST' && segments.length === 2) {
     return api.createTemplate(db, body, operatorId);
