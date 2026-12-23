@@ -12,6 +12,7 @@ import { archiveEligibleRuns, readArchivedRun, transcriptQuota } from '../daemon
 import { backupDatabase, pruneBackups } from '../daemon/backup.ts';
 import {
   ATTACHMENT_MAX_BYTES,
+  ATTACHMENTS_PER_GOAL,
   attachmentPath,
   extractDiffEntries,
   hostStatus,
@@ -180,6 +181,64 @@ export function listAttachments(db: DatabaseSync, goalId: number): ApiResult {
   return ok({ attachments: rows });
 }
 
+export const ATTACHMENTS_PER_REQUEST = 5;
+
+interface AttachmentFile {
+  name: string;
+  bytes: Buffer;
+}
+
+function parseAttachment(value: unknown): AttachmentFile | string {
+  const record = asRecord(value);
+  if (!record) return 'attachment must be an object';
+  const name = typeof record['name'] === 'string' ? safeAttachmentName(record['name'] as string) : null;
+  if (!name) return 'a safe file name is required';
+  if (typeof record['content_base64'] !== 'string' || !(record['content_base64'] as string)) {
+    return 'content_base64 is required';
+  }
+  const bytes = Buffer.from(record['content_base64'] as string, 'base64');
+  if (bytes.length === 0) return 'content is empty';
+  if (bytes.length > ATTACHMENT_MAX_BYTES) return 'attachment is too large';
+  return { name, bytes };
+}
+
+export function parseAttachments(value: unknown): AttachmentFile[] | string {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return 'attachments must be a list';
+  if (value.length > ATTACHMENTS_PER_REQUEST) return `up to ${ATTACHMENTS_PER_REQUEST} attachments at once`;
+  const files: AttachmentFile[] = [];
+  for (const item of value) {
+    const file = parseAttachment(item);
+    if (typeof file === 'string') return file;
+    files.push(file);
+  }
+  return files;
+}
+
+export function saveAttachment(
+  db: DatabaseSync,
+  attachmentsDir: string,
+  goalId: number,
+  file: AttachmentFile,
+  operatorId: number,
+): { id: number; name: string } {
+  const extension = path.extname(file.name);
+  const stem = file.name.slice(0, file.name.length - extension.length);
+  let name = file.name;
+  for (let n = 2; fs.existsSync(attachmentPath(attachmentsDir, goalId, name)); n += 1) name = `${stem}-${n}${extension}`;
+  fs.mkdirSync(path.join(attachmentsDir, String(goalId)), { recursive: true });
+  fs.writeFileSync(attachmentPath(attachmentsDir, goalId, name), file.bytes, { mode: 0o600, flag: 'wx' });
+  const row = db
+    .prepare(`INSERT INTO goal_attachments (goal_id, name, size_bytes, created_by) VALUES (?, ?, ?, ?)`)
+    .run(goalId, name, file.bytes.length, operatorId);
+  humanEvent(db, operatorId, {
+    goalId,
+    kind: 'attachment_add',
+    message: `attachment ${name} added to goal ${goalId}`,
+  });
+  return { id: Number(row.lastInsertRowid), name };
+}
+
 export function createAttachment(
   db: DatabaseSync,
   goalId: number,
@@ -190,32 +249,12 @@ export function createAttachment(
   const goal = getGoal(db, goalId);
   if (!goal) return fail(404, 'goal not found');
   if (!attachmentsDir) return fail(400, 'attachments not configured');
-  const record = asRecord(body);
-  if (!record) return fail(400, 'body must be an object');
-  const name = typeof record['name'] === 'string' ? safeAttachmentName(record['name'] as string) : null;
-  if (!name) return fail(400, 'a safe file name is required');
-  if (typeof record['content_base64'] !== 'string' || !(record['content_base64'] as string)) {
-    return fail(400, 'content_base64 is required');
-  }
-  const bytes = Buffer.from(record['content_base64'] as string, 'base64');
-  if (bytes.length === 0) return fail(400, 'content is empty');
-  if (bytes.length > ATTACHMENT_MAX_BYTES) return fail(400, 'attachment is too large');
-  const dir = path.join(attachmentsDir, String(goalId));
-  const filePath = attachmentPath(attachmentsDir, goalId, name);
-  if (fs.existsSync(filePath)) return fail(400, 'attachment already exists');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(filePath, bytes, { mode: 0o600 });
-  const row = db
-    .prepare(
-      `INSERT INTO goal_attachments (goal_id, name, size_bytes, created_by) VALUES (?, ?, ?, ?)`,
-    )
-    .run(goalId, name, bytes.length, operatorId);
-  humanEvent(db, operatorId, {
-    goalId,
-    kind: 'attachment_add',
-    message: `attachment ${name} added to goal ${goalId}`,
-  });
-  return ok({ attachment_id: Number(row.lastInsertRowid), name, size_bytes: bytes.length }, 201);
+  const file = parseAttachment(body);
+  if (typeof file === 'string') return fail(400, file);
+  const { count } = db.prepare(`SELECT COUNT(*) AS count FROM goal_attachments WHERE goal_id = ?`).get(goalId) as { count: number };
+  if (count >= ATTACHMENTS_PER_GOAL) return fail(400, `up to ${ATTACHMENTS_PER_GOAL} attachments per goal`);
+  const saved = saveAttachment(db, attachmentsDir, goalId, file, operatorId);
+  return ok({ attachment_id: saved.id, name: saved.name, size_bytes: file.bytes.length }, 201);
 }
 
 export function containedAttachmentPath(

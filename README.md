@@ -297,7 +297,6 @@ docs/
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: daemon kill-resume verification and the iMac always-on install.
 - The remaining iMac checks (disk, macOS/Node versions, non-login launchd authentication, pmset) could not be confirmed. The launchd branch (A–D) is TBD and no branch is assumed. Installation happens once the branch is decided.
-- The dashboard cannot see the CI status of a real GitHub PR, so PR cards show "Check CI status on GitHub".
 
 ## Documentation
 

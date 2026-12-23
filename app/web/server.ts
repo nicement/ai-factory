@@ -118,6 +118,7 @@ export function parseQuery(raw: string): Record<string, string | undefined> {
 }
 
 export const BODY_LIMIT_BYTES = 1024 * 1024;
+export const ATTACHMENT_BODY_LIMIT_BYTES = 36 * 1024 * 1024;
 
 export function readBody(req: IncomingMessage, limit = BODY_LIMIT_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -268,7 +269,10 @@ async function handleRequest(
     return;
   }
   if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
-    const text = await readBody(req);
+    const takesFiles =
+      method === 'POST' && segments[1] === 'goals' && (segments.length === 2 || (segments.length === 4 && segments[3] === 'attachments'));
+    const signedIn = takesFiles && checkWriteAuth(db, req.headers as Record<string, string | string[] | undefined>).ok;
+    const text = await readBody(req, signedIn ? ATTACHMENT_BODY_LIMIT_BYTES : BODY_LIMIT_BYTES);
     if (text.trim()) {
       try {
         parsedBody = JSON.parse(text) as unknown;
@@ -540,7 +544,7 @@ async function routeWrite(
     return api.purgeTranscriptsRoute(db, body, operatorId, dirs.transcriptsDir);
   }
   if (segments[1] === 'goals' && method === 'POST' && segments.length === 2) {
-    return api.createGoal(db, body, operatorId);
+    return api.createGoal(db, body, operatorId, dirs.attachmentsDir);
   }
   if (segments[1] === 'goals' && method === 'PATCH' && segments.length === 3) {
     const id = parseId(segments[2]);

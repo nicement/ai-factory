@@ -71,6 +71,96 @@ function plainPreview(text) {
     return match[1];
   }
 }
+const FILE_MAX_BYTES = 5 * 1024 * 1024;
+const FILES_AT_ONCE = 5;
+const IMAGE_MAX_SIDE = 2000;
+const pickedFiles = new Map();
+function readBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(new Error('파일을 읽지 못했습니다.'));
+    reader.readAsDataURL(blob);
+  });
+}
+async function shrinkImage(file) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch (e) {
+    return null;
+  }
+  const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  if (scale === 1 && file.size <= 1024 * 1024 && /^image\/(png|jpeg|webp|gif)$/.test(file.type)) return file;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+}
+async function prepareFile(file) {
+  let blob = file;
+  let name = (file.name || '사진.png').replace(/[\\/\u0000-\u001f\u007f]/g, '_').slice(-100);
+  if (file.type.startsWith('image/') && file.type !== 'image/svg+xml') {
+    const small = await shrinkImage(file);
+    if (small && small !== file) {
+      blob = small;
+      name = name.replace(/\.[^.]*$/, '') + '.jpg';
+    }
+  }
+  if (blob.size === 0) throw new Error(name + ': 빈 파일입니다.');
+  if (blob.size > FILE_MAX_BYTES) throw new Error(name + ': 5MB보다 큽니다.');
+  const content = await readBase64(blob);
+  return { name, content_base64: content, size: blob.size, image: /^image\/(png|jpeg|webp|gif)$/.test(blob.type) ? 'data:' + blob.type + ';base64,' + content : '' };
+}
+async function addFiles(key, files, say) {
+  const list = pickedFiles.get(key) || [];
+  pickedFiles.set(key, list);
+  say('');
+  for (const file of files) {
+    if (list.length >= FILES_AT_ONCE) { say('한 번에 ' + FILES_AT_ONCE + '개까지 첨부할 수 있습니다.'); break; }
+    try {
+      const ready = await prepareFile(file);
+      if (list.length < FILES_AT_ONCE) list.push(ready);
+    } catch (e) {
+      say(e.message);
+    }
+  }
+}
+function fileListHtml(files) {
+  return files.map((f, i) => '<span class="file-chip">' + (f.image ? '<img alt="" src="' + esc(f.image) + '">' : '') + '<span>' + esc(shortText(f.name, 24)) + ' <span class="muted">' + esc(formatBytes(f.size)) + '</span></span>' +
+    '<button data-file-remove="' + i + '" aria-label="' + esc(f.name) + ' 빼기">×</button></span>').join('');
+}
+function wireFiles(key, buttonId, listId, inputId, say) {
+  const show = () => {
+    const box = document.getElementById(listId);
+    if (!box) return;
+    box.innerHTML = fileListHtml(pickedFiles.get(key) || []);
+    box.querySelectorAll('[data-file-remove]').forEach(btn => {
+      btn.onclick = () => { pickedFiles.get(key).splice(Number(btn.dataset.fileRemove), 1); show(); };
+    });
+  };
+  const take = async files => { await addFiles(key, files, say); show(); };
+  document.getElementById(buttonId).onclick = () => {
+    const picker = document.getElementById('file-picker');
+    picker.value = '';
+    picker.onchange = () => take([...picker.files]);
+    picker.click();
+  };
+  document.getElementById(inputId).addEventListener('paste', event => {
+    const files = [...(event.clipboardData ? event.clipboardData.files : [])];
+    if (!files.length) return;
+    event.preventDefault();
+    take(files);
+  });
+  show();
+}
+function sendableFiles(key) {
+  return (pickedFiles.get(key) || []).map(f => ({ name: f.name, content_base64: f.content_base64 }));
+}
 function composerHtml(repos) {
   const recent = [...repos].filter(r => r.enabled !== 0).sort((x, y) => String(y.last_goal_at || '').localeCompare(String(x.last_goal_at || '')) || x.id - y.id);
   const options = recent.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('') +
@@ -78,7 +168,8 @@ function composerHtml(repos) {
   return '<div class="composer">' +
     '<textarea id="g-body" data-draft="new:body" aria-label="맡길 일" rows="2" placeholder="무엇을 맡길까요? 예: 로그인 버튼이 두 번 눌리는 문제를 고쳐줘"></textarea>' +
     '<div class="composer-row"><select id="g-repo" data-draft="new:repo" aria-label="레포">' + options + '</select>' +
-    '<button id="g-issues">GitHub 이슈</button><button class="primary" id="g-create">맡기기</button></div>' +
+    '<button id="g-files">사진·파일</button><button id="g-issues">GitHub 이슈</button><button class="primary" id="g-create">맡기기</button></div>' +
+    '<div id="g-file-list" class="file-list"></div>' +
     '<div id="g-repo-new" class="composer-more" hidden><label>레포 이름 <input id="g-repo-name" data-draft="new:repo-name" aria-label="새 레포 이름" placeholder="owner/name 또는 이름"></label>' +
     '<label>새 레포 공개 범위 <select id="g-repo-visibility" aria-label="공개 범위"><option value="private">private</option><option value="public">public</option></select></label></div>' +
     '<div id="g-msg" class="muted" aria-live="polite"></div><div id="g-issue-list"></div>' +
@@ -91,7 +182,8 @@ function composerHtml(repos) {
 }
 function wireComposer(repos) {
   const field = id => document.getElementById(id);
-  const say = text => { field('g-msg').textContent = text; };
+  const say = text => { const msg = field('g-msg'); if (msg) msg.textContent = text; };
+  wireFiles('new', 'g-files', 'g-file-list', 'g-body', say);
   const syncRepo = () => {
     const adding = field('g-repo').value === 'new' || field('g-repo').value === 'clone';
     field('g-repo-new').hidden = !adding;
@@ -149,9 +241,11 @@ function wireComposer(repos) {
         title: field('g-title').value,
         body: field('g-report').checked ? text + '\n\n코드는 수정하지 마. PR 만들지 마. 결과는 보고서로 정리해줘.' : text,
         repo_id: repoId,
+        attachments: sendableFiles('new'),
         priority: Number(field('g-priority').value) || 0,
         budget_usd: field('g-budget').value ? Number(field('g-budget').value) : null }) });
       clearDrafts('new:');
+      pickedFiles.delete('new');
       openDetails.delete('new-options');
       homeNotice = created;
       if (document.activeElement) document.activeElement.blur();
@@ -411,6 +505,7 @@ function goalDetailHtml(d, todo) {
     goalControlsHtml(g.status, d.pending_controls) +
     (g.status === 'done' || g.status === 'cancelled' ? '' : '<details data-keep="goal-budget"><summary>예산 ' + (g.budget_usd === null ? '제한 없음' : fmtMoney(g.budget_usd)) + '</summary><label>예산($) <input id="goal-budget" aria-label="목표 예산 달러" type="number" min="0" step="0.01" placeholder="제한 없음" value="' + esc(g.budget_usd === null ? '' : g.budget_usd) + '"></label> <button id="goal-budget-save">예산 저장</button></details>') +
     prCheckHtml(d.pr_check) +
+    '<div id="goal-files" class="file-list"></div>' +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
     (todo && todo.length ? '<section class="todo"><h2>지금 할 일</h2>' + todo.map(item => inboxCardHtml(item, false)).join('') + '</section>' : '') +
     '<div class="tabs" role="tablist">' +
@@ -421,7 +516,7 @@ function goalDetailHtml(d, todo) {
     '<section data-tab="작업"><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
     '<section data-tab="대화"><div id="timeline" class="timeline" tabindex="0" role="log" aria-label="진행 대화"><p class="muted">불러오는 중…</p></div>' +
     '<div class="talk"><textarea id="comment-input" data-draft="comment:' + g.id + '" rows="2" aria-label="마스터에게 말하기" placeholder="마스터에게 묻거나 지시하세요"></textarea>' +
-    '<button id="comment-send" class="primary">보내기</button></div><div id="comment-msg" class="muted" aria-live="polite">' + esc(talkHint(g.status, d.active_runs)) + '</div></section>' +
+    '<button id="comment-files" aria-label="사진·파일 첨부">첨부</button><button id="comment-send" class="primary">보내기</button></div><div id="comment-file-list" class="file-list"></div><div id="comment-msg" class="muted" aria-live="polite">' + esc(talkHint(g.status, d.active_runs)) + '</div></section>' +
     reportSection +
     '<section data-tab="기록"><details><summary><h2 style="display:inline">산출물 (' + esc(d.artifacts.length) + ')</h2></summary><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
     '<section data-tab="기록"><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
@@ -1081,6 +1176,26 @@ function settingsHtml(settings, rules, repos, operators) {
 }
 let lastHash = null;
 let kanbanColumn = null;
+const fileImages = new Map();
+const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+async function showGoalFiles(goalId, files) {
+  const box = document.getElementById('goal-files');
+  if (!box) return;
+  box.innerHTML = files.map(f => '<span class="file-chip" data-file="' + f.id + '">' + (fileImages.has(f.id) ? '<img alt="" src="' + esc(fileImages.get(f.id)) + '">' : '') +
+    '<span>' + esc(shortText(f.name, 24)) + ' <span class="muted">' + esc(formatBytes(f.size_bytes)) + '</span></span></span>').join('');
+  for (const f of files.slice(0, 8)) {
+    const type = IMAGE_TYPES[(f.name.split('.').pop() || '').toLowerCase()];
+    if (!type || fileImages.has(f.id)) continue;
+    try {
+      const data = await api('/api/goals/' + goalId + '/attachments/' + f.id);
+      fileImages.set(f.id, 'data:' + type + ';base64,' + data.content_base64);
+      const chip = box.querySelector('[data-file="' + f.id + '"]');
+      if (chip) chip.insertAdjacentHTML('afterbegin', '<img alt="" src="' + esc(fileImages.get(f.id)) + '">');
+    } catch (e) {
+      continue;
+    }
+  }
+}
 async function render() {
   const hash = location.hash.slice(2) || '';
   const samePage = hash === lastHash;
@@ -1236,6 +1351,7 @@ async function render() {
           if (btn) btn.onclick = loadAttachments;
           return;
         }
+        showGoalFiles(parts[1], atts.attachments);
         el.innerHTML = atts.attachments.map(a =>
           '<div>' + esc(a.name) + ' (' + esc(formatBytes(a.size_bytes)) + ') <button data-att-dl="' + a.id + '">받기</button> <button data-att-del="' + a.id + '" class="danger">삭제</button></div>').join('') || '<p class="muted">첨부 없음</p>';
         el.querySelectorAll('[data-att-dl]').forEach(btn => {
@@ -1262,10 +1378,9 @@ async function render() {
         const input = document.getElementById('att-file');
         const file = input.files && input.files[0];
         if (!file) { document.getElementById('att-msg').textContent = '파일을 선택하세요.'; return; }
-        const buf = await file.arrayBuffer();
-        const base64 = btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array(buf))));
         try {
-          await api('/api/goals/' + parts[1] + '/attachments', { method: 'POST', body: JSON.stringify({ name: file.name, content_base64: base64 }) });
+          const ready = await prepareFile(file);
+          await api('/api/goals/' + parts[1] + '/attachments', { method: 'POST', body: JSON.stringify({ name: ready.name, content_base64: ready.content_base64 }) });
           document.getElementById('att-msg').textContent = '올렸습니다.';
           loadAttachments();
         } catch (e) { document.getElementById('att-msg').textContent = e.message; }
@@ -1278,15 +1393,30 @@ async function render() {
       });
       const commentSend = document.getElementById('comment-send');
       if (commentSend) {
+        const talkKey = 'goal:' + parts[1];
+        wireFiles(talkKey, 'comment-files', 'comment-file-list', 'comment-input', text => { document.getElementById('comment-msg').textContent = text || talkHint(d.goal.status, d.active_runs); });
         commentSend.onclick = async () => {
           const input = document.getElementById('comment-input');
           const msg = document.getElementById('comment-msg');
           const text = input.value.trim();
-          if (!text) { msg.textContent = '보낼 말을 적어주세요.'; input.focus(); return; }
+          const waiting = pickedFiles.get(talkKey) || [];
+          if (!text && !waiting.length) { msg.textContent = '보낼 말을 적어주세요.'; input.focus(); return; }
           if (commentSend.disabled) return;
           commentSend.disabled = true;
           try {
-            await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
+            const names = pickedFiles.get(talkKey + ':sent') || [];
+            pickedFiles.set(talkKey + ':sent', names);
+            while (waiting.length) {
+              msg.textContent = '첨부를 올리는 중…';
+              const saved = await api('/api/goals/' + parts[1] + '/attachments', { method: 'POST', body: JSON.stringify({ name: waiting[0].name, content_base64: waiting[0].content_base64 }) });
+              names.push(saved.name);
+              waiting.shift();
+            }
+            await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: [text || '첨부를 확인해주세요.', names.length ? '첨부: ' + names.join(', ') : ''].filter(Boolean).join('\n\n') }) });
+            pickedFiles.delete(talkKey);
+            pickedFiles.delete(talkKey + ':sent');
+            document.getElementById('comment-file-list').innerHTML = '';
+            loadAttachments();
             clearDrafts('comment:' + parts[1]);
             input.value = '';
             msg.textContent = talkHint(d.goal.status, d.active_runs);

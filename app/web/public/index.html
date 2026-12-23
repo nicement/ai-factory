@@ -250,6 +250,7 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
 .talk { display: flex; gap: 8px; align-items: flex-end; margin-top: 12px; }
 .talk textarea { flex: 1; min-width: 0; resize: vertical; margin: 0; }
 .talk button { flex: none; margin: 0; }
+#comment-msg { margin-top: 8px; }
 .device { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border-soft); }
 #open-palette { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 auto; padding: 4px 8px; background: transparent; color: var(--header-link); border: 1px solid var(--border); border-radius: 6px; }
 #open-palette svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -261,6 +262,11 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
 #palette-list a { display: flex; justify-content: space-between; gap: 12px; padding: 10px; border-radius: 6px; color: var(--text); text-decoration: none; }
 #palette-list a span { color: var(--muted); font-size: 12px; flex: none; }
 #palette-list a[aria-selected="true"], #palette-list a:hover { background: var(--surface-muted); }
+.file-list { display: flex; gap: 8px; flex-wrap: wrap; }
+.file-list:not(:empty) { margin: 8px 0; }
+.file-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.file-chip img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
+.file-chip button { margin: 0; padding: 0; min-width: 32px; min-height: 32px; border: 0; background: transparent; color: var(--muted); font-size: 18px; }
 .pr-check { margin: 8px 0; }
 .pr-check div { padding: 4px 0; }
 .pr-passing { color: var(--success); }
@@ -310,7 +316,9 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
   .kanban-col { flex: 0 0 100%; max-height: none; }
   .bubble { max-width: 94%; }
   .timeline { max-height: 56vh; }
-  .talk textarea { font-size: 16px; }
+  .talk { flex-wrap: wrap; }
+  .talk textarea { flex: 1 1 100%; font-size: 16px; }
+  .talk button { flex: 1 1 auto; }
   #open-palette kbd { display: none; }
   #open-palette { min-width: 44px; min-height: 36px; justify-content: center; }
   .wide-only { display: none; }
@@ -342,6 +350,7 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
 <a href="#/goals" data-nav="goals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>목표</a>
 <a href="#/more" data-nav="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>더보기</a>
 </nav>
+<input type="file" id="file-picker" multiple hidden aria-label="첨부할 사진이나 파일">
 <dialog id="palette" aria-label="찾기와 이동">
 <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-label="목표나 화면 찾기" placeholder="목표나 화면 찾기" autocomplete="off">
 <div id="palette-list" role="listbox"></div>

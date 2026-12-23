@@ -9,6 +9,7 @@ import {
 } from '../daemon/main.ts';
 import type { GoalStatus } from '../shared/types.ts';
 import type { ApiResult } from './helpers.ts';
+import { parseAttachments, saveAttachment } from './ops.ts';
 import { withRunLiveness } from '../shared/liveness.ts';
 import { validDateParam, ok, fail, asRecord, reqString, optNumber, optInt, queryInt, humanEvent } from './helpers.ts';
 
@@ -93,9 +94,13 @@ export function createGoal(
   db: DatabaseSync,
   body: unknown,
   operatorId: number,
+  attachmentsDir?: string,
 ): ApiResult {
   const record = asRecord(body);
   if (!record) return fail(400, 'body must be an object');
+  const files = parseAttachments(record['attachments']);
+  if (typeof files === 'string') return fail(400, files);
+  if (files.length > 0 && !attachmentsDir) return fail(400, 'attachments not configured');
   const goalBody = reqString(record, 'body');
   const title = reqString(record, 'title') ?? (goalBody ? deriveGoalTitle(goalBody) : null);
   const repoId = optInt(record, 'repo_id');
@@ -119,6 +124,7 @@ export function createGoal(
       )
       .run(factoryId, repoId, title, goalBody, priority, budget, operatorId);
     const id = Number(row.lastInsertRowid);
+    if (attachmentsDir) for (const file of files) saveAttachment(db, attachmentsDir, id, file, operatorId);
     const goal = getGoal(db, id);
     if (goal) setGoalStatus(db, goal, 'start');
     humanEvent(db, operatorId, {

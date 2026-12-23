@@ -81,6 +81,8 @@ export function createCodexParser(): (line: string) => unknown | null {
   };
 }
 
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+
 function mcpConfig(context: FactoryContext): string[] {
   const settings: Array<[string, string]> = [
     ['mcp_servers.factory.command', JSON.stringify(process.execPath)],
@@ -97,6 +99,9 @@ export function buildCodexArgs(request: QueryRequest): string[] {
   args.push('-c', `sandbox_mode="${request.readOnly ? 'read-only' : 'workspace-write'}"`, '-c', 'approval_policy="never"');
   if (request.factoryContext) args.push(...mcpConfig(request.factoryContext));
   if (request.model && !['opus', 'sonnet', 'haiku'].includes(request.model)) args.push('--model', request.model);
+  if (!request.sessionId) {
+    for (const file of request.attachmentFiles ?? []) if (IMAGE_FILE.test(file)) args.push('--image', file);
+  }
   args.push('--');
   if (request.sessionId) args.push(request.sessionId);
   args.push(request.prompt);
