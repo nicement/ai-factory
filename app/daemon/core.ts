@@ -105,7 +105,14 @@ export function scrubbedVerifyEnv(
 ): Record<string, string | undefined> {
   const out = { ...env };
   for (const key of Object.keys(out)) {
-    if (key.startsWith('CLAUDE_CODE_OAUTH_TOKEN') || key === 'GH_TOKEN' || key.startsWith('GH_TOKEN_')) {
+    if (
+      key.startsWith('CLAUDE_CODE_OAUTH_TOKEN') ||
+      key === 'GH_TOKEN' ||
+      key.startsWith('GH_TOKEN_') ||
+      key === 'GITHUB_TOKEN' ||
+      key === 'ANTHROPIC_API_KEY' ||
+      key === 'FACTORY_OPERATOR_TOKEN'
+    ) {
       delete out[key];
     }
   }

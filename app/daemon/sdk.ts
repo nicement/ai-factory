@@ -11,6 +11,8 @@ import type {
   ModelUsageLike,
 } from './sessions.ts';
 import { buildSdkToolGuard } from './sessions.ts';
+import { DENIED_READ_PATTERNS } from './redact.ts';
+import { buildGuardHooks, buildSessionSandbox, sessionEnv } from './guard.ts';
 import { defaultViewPr } from './merge.ts';
 
 export function flattenSdkModelUsage(record: Record<string, ModelUsage>): ModelUsageLike {
@@ -113,21 +115,24 @@ export function buildFactoryMcpServer(): ReturnType<typeof createSdkMcpServer> {
 export function createSdkQueryFactory(): SdkQueryFactory {
   return {
     query(request: QueryRequest): QueryHandle {
-      const guard = buildSdkToolGuard(request.cwd ?? process.cwd());
+      const cwd = request.cwd ?? process.cwd();
+      const guard = buildSdkToolGuard(cwd);
+      const canUseTool = request.canUseTool ?? guard.canUseTool;
       const sdkHandle = sdkQuery({
         prompt: request.prompt,
         options: {
-          cwd: request.cwd,
+          cwd,
+          env: sessionEnv(),
           resume: request.sessionId,
           ...(request.model ? { model: request.model } : {}),
           allowedTools: [...(request.allowedTools ?? guard.allowedTools)],
           mcpServers: { factory: buildFactoryMcpServer() },
           settingSources: ['project'],
           strictMcpConfig: true,
-          canUseTool: async (toolName, input) => {
-            const handler = request.canUseTool ?? guard.canUseTool;
-            return handler(toolName, input as unknown);
-          },
+          disallowedTools: DENIED_READ_PATTERNS.filter((pattern) => !pattern.startsWith('Read(/')),
+          hooks: buildGuardHooks(canUseTool),
+          sandbox: buildSessionSandbox(cwd),
+          canUseTool: async (toolName, input) => canUseTool(toolName, input as unknown),
         },
       });
       return {

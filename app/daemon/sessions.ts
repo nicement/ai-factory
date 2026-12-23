@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AccountInfo } from '../shared/account.ts';
@@ -75,29 +76,75 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
-function toolCallTarget(toolName: string, input: unknown): string | null {
-  if (typeof input !== 'object' || input === null) return null;
-  const record = input as Record<string, unknown>;
-  if (toolName === 'Bash') {
-    return typeof record['command'] === 'string' ? (record['command'] as string) : null;
-  }
-  for (const key of ['file_path', 'pattern', 'path']) {
-    if (typeof record[key] === 'string') return record[key] as string;
-  }
-  return null;
+const FILE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Write', 'Edit', 'Glob', 'Grep']);
+
+const DENIED_PATHS: readonly RegExp[] = DENIED_READ_PATTERNS.filter(
+  (pattern) => pattern.startsWith('Read(') && !pattern.startsWith('Read(/'),
+).map((pattern) => globToRegExp(pattern.slice('Read('.length, -1)));
+
+const ALWAYS_DENIED_WORD = /(?:^|\/)(?:\.env(?:\.[^/]*)?|id_rsa[^/]*|\.credentials\.json|[^/]+\.pem)$/;
+
+function isDeniedPath(target: string): boolean {
+  const normalized = target.split(path.sep).join('/');
+  return DENIED_PATHS.some((pattern) => pattern.test(normalized));
 }
 
-function deniedPatternMatches(pattern: string, toolName: string, target: string): boolean {
-  const open = pattern.indexOf('(');
-  const close = pattern.lastIndexOf(')');
-  if (open === -1 || close === -1) return false;
-  if (pattern.slice(0, open) !== toolName) return false;
-  const inner = pattern.slice(open + 1, close);
-  if (toolName === 'Bash') {
-    if (inner.endsWith(':*')) return target.startsWith(inner.slice(0, -2));
-    return target === inner;
+function realPath(target: string): string {
+  const missing: string[] = [];
+  let current = path.resolve(target);
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...missing);
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.join(current, ...missing);
+      missing.unshift(path.basename(current));
+      current = parent;
+    }
   }
-  return globToRegExp(inner).test(target);
+}
+
+function isDeniedFileTarget(target: string, worktree?: string): boolean {
+  if (!worktree) return isDeniedPath(target);
+  if (target.startsWith('~')) return true;
+  const base = realPath(worktree);
+  const resolved = path.resolve(worktree, target);
+  const relative = path.relative(base, realPath(resolved));
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return true;
+  return isDeniedPath(relative) || isDeniedPath(path.relative(path.resolve(worktree), resolved));
+}
+
+function shellSegments(command: string): string[][] {
+  const segments: string[][] = [];
+  for (const part of command.split(/[;|&\n(){}`]+/)) {
+    const words = part.split(/[\s"'<>=]+/).filter((word) => word.length > 0);
+    if (words.length > 0) segments.push(words);
+  }
+  return segments;
+}
+
+function isGitPush(words: string[]): boolean {
+  for (let i = 0; i < words.length; i++) {
+    if (path.basename(words[i] as string) !== 'git') continue;
+    let next = i + 1;
+    while (next < words.length && (words[next] as string).startsWith('-')) {
+      next += words[next] === '-C' || words[next] === '-c' ? 2 : 1;
+    }
+    if (words[next] === 'push') return true;
+  }
+  return false;
+}
+
+function isDeniedCommand(command: string, worktree?: string): boolean {
+  return shellSegments(command).some((words) => {
+    const head = path.basename(words[0] as string);
+    if (head === 'env' || head === 'printenv' || head === 'gh') return true;
+    if (isGitPush(words)) return true;
+    return words.some((word) => {
+      if (ALWAYS_DENIED_WORD.test(word)) return true;
+      return isDeniedPath(word) && fs.existsSync(path.resolve(worktree ?? '.', word));
+    });
+  });
 }
 
 export function isDeniedToolCall(
@@ -105,20 +152,25 @@ export function isDeniedToolCall(
   input: unknown,
   worktree?: string,
 ): boolean {
-  const target = toolCallTarget(toolName, input);
-  if (target !== null) {
-    for (const pattern of DENIED_READ_PATTERNS) {
-      if (deniedPatternMatches(pattern, toolName, target)) return true;
-    }
+  const record = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+  const text = (key: string): string | null =>
+    typeof record[key] === 'string' ? (record[key] as string) : null;
+  if (toolName === 'Bash') {
+    const command = text('command');
+    return command !== null && isDeniedCommand(command, worktree);
   }
-  if (worktree && target !== null && toolName !== 'Bash') {
-    if (path.isAbsolute(target)) {
-      const base = path.resolve(worktree);
-      const resolved = path.resolve(target);
-      if (resolved !== base && !resolved.startsWith(base + path.sep)) return true;
-    }
+  if (!FILE_TOOLS.has(toolName)) return false;
+  const root = text('path');
+  const targets = [text('file_path'), root];
+  if (toolName === 'Glob') {
+    const pattern = text('pattern');
+    targets.push(pattern === null ? null : path.resolve(worktree ?? '.', root ?? '.', pattern));
   }
-  return false;
+  if (toolName === 'Grep') {
+    const glob = text('glob');
+    if (glob !== null && isDeniedPath(glob)) return true;
+  }
+  return targets.some((target) => target !== null && isDeniedFileTarget(target, worktree));
 }
 
 export function buildSdkToolGuard(worktree?: string): SdkToolGuard {
