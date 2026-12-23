@@ -54,3 +54,49 @@ Not verified:
 - Web push on a real iPhone or Android phone. Category: blocked on real
   hardware. Encryption matches the RFC 8291 example, and showing a
   notification was checked in Chrome.
+
+## 2026-12-23: after the PR, and attachments
+
+Done:
+
+- The daemon follows an open PR (`app/daemon/prfollow.ts`). It waits for the
+  GitHub checks, fixes a failed check or a conflict on the same PR, reviews
+  again, and asks for the merge only after that. The owner changed the earlier
+  "CI status is out of scope" decision.
+- Limits: fixes count against `rule_max_fix_rounds` and stop there with a
+  question. Sessions still cannot push, merge, or call `gh`. Failure logs are
+  redacted, cut to the last 6000 characters, and marked as evidence, not
+  instructions. A commit with conflict markers is refused.
+- Attachments reach the agents. Before, files were stored but no session was
+  told about them, and photos over about 100KB failed in the browser. Each
+  session may read only the folder of its own goal.
+- Retry continues from the stopped stage. Before, it planned the goal again
+  even when a PR already existed.
+- A goal waiting for the owner is completed when the owner merges its PR.
+
+Not verified:
+
+- `gh pr view` and `gh run view` against a real failing PR. Category: blocked
+  on an external condition; GraphQL is not reachable from the development
+  environment. The flow runs in tests with real git repositories and recorded
+  field names.
+- Taking a photo on a real phone. Category: blocked on real hardware.
+
+## 2026-12-23: result screens, schedules, summary, share
+
+Done:
+
+- Result screens (`app/daemon/preview.ts`, `browser.ts`): both commits are
+  checked out into temporary worktrees, served, and captured over the DevTools
+  protocol with no added dependency. Screens of an older commit are dropped.
+- Schedules (`app/daemon/schedules.ts`): the plan rule against unattended
+  execution stays. A scheduled goal ignores automatic approval and gate modes.
+- Morning summary (`digestItem` in `app/web/push.ts`), once per device a day.
+- Share target in the manifest, handled in `sw.js`, and `/share?text=` for an
+  iPhone shortcut. Shared text is never submitted by itself.
+
+Not verified:
+
+- The Android share menu, the iPhone shortcut, and Chrome on macOS. Category:
+  blocked on real hardware. The share form, the service worker, and captures
+  were checked with Chrome on Linux.
