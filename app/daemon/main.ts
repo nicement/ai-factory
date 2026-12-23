@@ -111,16 +111,175 @@ async function advanceGoal(db: DatabaseSync, deps: LoopDeps, goalId: number, sum
   }
 }
 
+interface OwnerComment {
+  id: number;
+  goal_id: number;
+  body: string;
+  factory_id: string;
+  master_session_id: string | null;
+  title: string;
+  goal_body: string;
+  status: string;
+  local_path: string | null;
+}
+
+function pendingOwnerComments(db: DatabaseSync): OwnerComment[] {
+  return db
+    .prepare(
+      `SELECT c.id, c.goal_id, c.body, g.factory_id, g.master_session_id, g.title, g.body AS goal_body, g.status, r.local_path
+         FROM goal_comments c JOIN goals g ON g.id = c.goal_id JOIN repos r ON r.id = g.repo_id
+        WHERE c.author = 'human' AND c.answered_at IS NULL AND g.factory_id IS NOT NULL
+        ORDER BY c.id ASC LIMIT 5`,
+    )
+    .all() as unknown as OwnerComment[];
+}
+
+async function answerOwnerComment(db: DatabaseSync, deps: LoopDeps, comment: OwnerComment): Promise<boolean> {
+  const outcome = await runSession(db, deps, {
+    goalId: comment.goal_id,
+    taskId: null,
+    role: 'planner',
+    master: true,
+    factoryId: comment.factory_id,
+    trigger: 'resume_answer',
+    prompt: [
+      `You are the master session coordinating goal ${comment.goal_id}: ${comment.title}`,
+      comment.goal_body,
+      `Current goal status: ${comment.status}`,
+      '',
+      'The owner left a comment on the execution record:',
+      comment.body,
+      '',
+      'Reply to the owner in Korean, briefly. Do not implement anything yourself.',
+      'State explicitly how this feedback changes the next judgment or work, or why it does not. The owner must be able to see the reflection, not just an acknowledgement.',
+      'If the comment asks for a change to work that already exists (status reviewing, fixing, or ready_to_merge), you must also call master_decision with action "retry" and a concrete instruction for a fix task that includes the file and the requested change. The daemon creates the fix task and moves the goal back to fixing; your reply alone does not change anything.',
+      'If the comment is only a question or asks for no change, do not call master_decision. If the goal is already done or cancelled, say a new goal is needed instead of promising a fix.',
+      'If the goal status is plan_review and the comment asks to change the plan or its scope, you must call master_decision with action "retry" and an instruction describing the corrected plan. The daemon rejects the current plan and replans; your reply alone does not change the plan.',
+    ].join('\n'),
+    cwd: comment.local_path ?? deps.repoRoot,
+    sessionId: comment.master_session_id ?? undefined,
+  });
+  if (outcome.blockedUnit === 'goal_budget') {
+    withTransaction(db, () => {
+      db.prepare(
+        `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, NULL, datetime('now'))`,
+      ).run(comment.goal_id, `${GOAL_BUDGET_REASON}. 예산을 올린 뒤 코멘트를 다시 남겨주세요. 이번 코멘트는 처리하지 못했습니다.`);
+      db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
+    });
+    return false;
+  }
+  if (isDeferredOutcome(outcome) || outcome.limited) return false;
+  const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
+    | { action?: string; instruction?: string }
+    | undefined;
+  let reply = outcome.result?.result?.trim() || outcome.error || '답변을 만들지 못했습니다.';
+  withTransaction(db, () => {
+    if (outcome.sessionId) {
+      db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(
+        outcome.sessionId,
+        comment.goal_id,
+      );
+    }
+    if (decision?.action === 'retry' && decision.instruction?.trim() && comment.status === 'plan_review') {
+      const goal = getGoal(db, comment.goal_id);
+      if (goal) {
+        db.prepare(`UPDATE plans SET status = 'rejected' WHERE goal_id = ? AND status = 'proposed'`).run(comment.goal_id);
+        db.prepare(`UPDATE human_requests SET status = 'cancelled' WHERE goal_id = ? AND kind = 'plan_approval' AND status = 'open'`).run(comment.goal_id);
+        db.prepare(
+          `INSERT INTO human_requests (goal_id, kind, prompt, status, answer) VALUES (?, 'question', '소유자 댓글로 재계획', 'answered', ?)`,
+        ).run(comment.goal_id, decision.instruction.trim());
+        const moved = setGoalStatus(db, goal, 'reject');
+        if (moved.ok) reply += '\n\n기존 계획을 거절하고 댓글 지시대로 다시 계획합니다.';
+      }
+    } else if (decision?.action === 'retry' && decision.instruction?.trim()) {
+      const goal = getGoal(db, comment.goal_id);
+      const impl = db
+        .prepare(
+          `SELECT plan_id, contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`,
+        )
+        .get(comment.goal_id) as { plan_id: number | null; contract: string } | undefined;
+      if (goal && impl) {
+        const baseContract = parseJson<Record<string, unknown>>(impl.contract);
+        const fixContract = {
+          ...(baseContract.ok ? baseContract.value : {}),
+          spec:
+            'Apply the owner comment below in the existing implementation worktree, then commit.\n' +
+            `Owner comment: ${comment.body}\n` +
+            `Master instruction: ${decision.instruction.trim()}`,
+          acceptance: 'The owner comment is addressed and the verify command passes.',
+        };
+        const fixRows = db
+          .prepare(`SELECT key FROM tasks WHERE goal_id = ? AND kind = 'fix'`)
+          .all(comment.goal_id) as Array<{ key: string }>;
+        const taken = new Set(fixRows.map((row) => row.key));
+        let n = fixRows.length + 1;
+        while (taken.has(`FIXO${n}`)) n += 1;
+        const fixKey = `FIXO${n}`;
+        const moved = setGoalStatus(db, goal, 'owner_fix');
+        if (moved.ok) {
+          db.prepare(
+            `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
+             VALUES (?, ?, ?, 'fix', '소유자 코멘트 수정', ?, '[]', 'todo')`,
+          ).run(comment.goal_id, impl.plan_id, fixKey, JSON.stringify(fixContract));
+          insertEvent(db, {
+            actorType: 'daemon',
+            runId: outcome.runId,
+            factoryId: comment.factory_id,
+            goalId: comment.goal_id,
+            kind: 'owner_comment_fix',
+            message: `owner comment ${comment.id} created fix task ${fixKey}: ${decision.instruction.trim()}`,
+          });
+          reply += `\n\n수정 작업 ${fixKey}를 만들었고 목표를 수정 단계로 되돌렸습니다. 수정 후 리뷰를 다시 거쳐 PR에 반영됩니다.`;
+        } else {
+          reply += `\n\n다만 지금 상태(${goal.status})에서는 수정 작업을 만들 수 없어, 이번 코멘트로 코드가 바뀌지는 않습니다.`;
+        }
+      } else {
+        reply += '\n\n다만 구현 작업 기록이 없어 수정 작업을 만들지 못했습니다.';
+      }
+    }
+    db.prepare(
+      `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, ?, datetime('now'))`,
+    ).run(comment.goal_id, reply, outcome.runId);
+    db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
+  });
+  return true;
+}
+
 async function runGoals(db: DatabaseSync, deps: LoopDeps, summary: LoopSummary): Promise<void> {
   const openedAt = Date.now();
   const running = new Map<number, Promise<void>>();
   const startedAt = new Map<number, number>();
+  const commentTriedAt = new Map<number, number>();
+  let answered = false;
+  const answer = async (comment: OwnerComment): Promise<void> => {
+    try {
+      if (await answerOwnerComment(db, deps, comment)) {
+        answered = true;
+        startedAt.delete(comment.goal_id);
+      }
+    } catch (err) {
+      insertEvent(db, {
+        actorType: 'daemon',
+        goalId: comment.goal_id,
+        kind: 'error',
+        message: `comment ${comment.id} failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+      });
+    }
+  };
   const admit = (): void => {
+    answered = false;
     applyPendingFactoryControls(db);
     applyIdleControls(db, summary, running);
     const dispatched = dispatchQueuedGoals(db);
     summary.dispatched += dispatched.dispatched;
     summary.skipped += dispatched.skipped;
+    for (const comment of pendingOwnerComments(db)) {
+      if (running.has(comment.goal_id)) continue;
+      const tried = commentTriedAt.get(comment.id);
+      if (tried !== undefined && Date.now() - tried < GOAL_REVISIT_MS) continue;
+      commentTriedAt.set(comment.id, Date.now());
+      running.set(comment.goal_id, answer(comment).finally(() => running.delete(comment.goal_id)));
+    }
     const active = db
       .prepare(
         `SELECT id FROM goals WHERE status IN (${ACTIVE_GOAL_STATUS_SQL}) OR (status = 'queued' AND factory_id IS NOT NULL) ORDER BY priority DESC, id ASC`,
@@ -142,7 +301,7 @@ async function runGoals(db: DatabaseSync, deps: LoopDeps, summary: LoopSummary):
     });
     await Promise.race([...running.values(), tick]);
     clearTimeout(timer);
-    if (running.size > 0 && Date.now() - openedAt < GOAL_ADMIT_WINDOW_MS) admit();
+    if ((running.size > 0 || answered) && Date.now() - openedAt < GOAL_ADMIT_WINDOW_MS) admit();
   }
 }
 
@@ -191,133 +350,7 @@ export async function runLoop(db: DatabaseSync, deps: LoopDeps): Promise<LoopSum
       request.id,
     );
   }
-  const pendingComments = db
-    .prepare(
-      `SELECT c.id, c.goal_id, c.body, g.factory_id, g.master_session_id, g.title, g.body AS goal_body, g.status, r.local_path
-         FROM goal_comments c JOIN goals g ON g.id = c.goal_id JOIN repos r ON r.id = g.repo_id
-        WHERE c.author = 'human' AND c.answered_at IS NULL AND g.factory_id IS NOT NULL
-        ORDER BY c.id ASC LIMIT 5`,
-    )
-    .all() as Array<{
-    id: number;
-    goal_id: number;
-    body: string;
-    factory_id: string;
-    master_session_id: string | null;
-    title: string;
-    goal_body: string;
-    status: string;
-    local_path: string | null;
-  }>;
-  for (const comment of pendingComments) {
-    const outcome = await runSession(db, deps, {
-      goalId: comment.goal_id,
-      taskId: null,
-      role: 'planner',
-      master: true,
-      factoryId: comment.factory_id,
-      trigger: 'resume_answer',
-      prompt: [
-        `You are the master session coordinating goal ${comment.goal_id}: ${comment.title}`,
-        comment.goal_body,
-        `Current goal status: ${comment.status}`,
-        '',
-        'The owner left a comment on the execution record:',
-        comment.body,
-        '',
-        'Reply to the owner in Korean, briefly. Do not implement anything yourself.',
-        'State explicitly how this feedback changes the next judgment or work, or why it does not. The owner must be able to see the reflection, not just an acknowledgement.',
-        'If the comment asks for a change to work that already exists (status reviewing, fixing, or ready_to_merge), you must also call master_decision with action "retry" and a concrete instruction for a fix task that includes the file and the requested change. The daemon creates the fix task and moves the goal back to fixing; your reply alone does not change anything.',
-        'If the comment is only a question or asks for no change, do not call master_decision. If the goal is already done or cancelled, say a new goal is needed instead of promising a fix.',
-        'If the goal status is plan_review and the comment asks to change the plan or its scope, you must call master_decision with action "retry" and an instruction describing the corrected plan. The daemon rejects the current plan and replans; your reply alone does not change the plan.',
-      ].join('\n'),
-      cwd: comment.local_path ?? deps.repoRoot,
-      sessionId: comment.master_session_id ?? undefined,
-    });
-    if (outcome.blockedUnit === 'goal_budget') {
-      withTransaction(db, () => {
-        db.prepare(
-          `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, NULL, datetime('now'))`,
-        ).run(comment.goal_id, `${GOAL_BUDGET_REASON}. 예산을 올린 뒤 코멘트를 다시 남겨주세요. 이번 코멘트는 처리하지 못했습니다.`);
-        db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
-      });
-      continue;
-    }
-    if (isDeferredOutcome(outcome) || outcome.limited) continue;
-    const decision = outcome.toolCalls.find((c) => c.name === 'master_decision')?.input as
-      | { action?: string; instruction?: string }
-      | undefined;
-    let reply = outcome.result?.result?.trim() || outcome.error || '답변을 만들지 못했습니다.';
-    withTransaction(db, () => {
-      if (outcome.sessionId) {
-        db.prepare(`UPDATE goals SET master_session_id = ? WHERE id = ?`).run(
-          outcome.sessionId,
-          comment.goal_id,
-        );
-      }
-      if (decision?.action === 'retry' && decision.instruction?.trim() && comment.status === 'plan_review') {
-        const goal = getGoal(db, comment.goal_id);
-        if (goal) {
-          db.prepare(`UPDATE plans SET status = 'rejected' WHERE goal_id = ? AND status = 'proposed'`).run(comment.goal_id);
-          db.prepare(`UPDATE human_requests SET status = 'cancelled' WHERE goal_id = ? AND kind = 'plan_approval' AND status = 'open'`).run(comment.goal_id);
-          db.prepare(
-            `INSERT INTO human_requests (goal_id, kind, prompt, status, answer) VALUES (?, 'question', '소유자 댓글로 재계획', 'answered', ?)`,
-          ).run(comment.goal_id, decision.instruction.trim());
-          const moved = setGoalStatus(db, goal, 'reject');
-          if (moved.ok) reply += '\n\n기존 계획을 거절하고 댓글 지시대로 다시 계획합니다.';
-        }
-      } else if (decision?.action === 'retry' && decision.instruction?.trim()) {
-        const goal = getGoal(db, comment.goal_id);
-        const impl = db
-          .prepare(
-            `SELECT plan_id, contract FROM tasks WHERE goal_id = ? AND kind = 'implement' ORDER BY id LIMIT 1`,
-          )
-          .get(comment.goal_id) as { plan_id: number | null; contract: string } | undefined;
-        if (goal && impl) {
-          const baseContract = parseJson<Record<string, unknown>>(impl.contract);
-          const fixContract = {
-            ...(baseContract.ok ? baseContract.value : {}),
-            spec:
-              'Apply the owner comment below in the existing implementation worktree, then commit.\n' +
-              `Owner comment: ${comment.body}\n` +
-              `Master instruction: ${decision.instruction.trim()}`,
-            acceptance: 'The owner comment is addressed and the verify command passes.',
-          };
-          const fixRows = db
-            .prepare(`SELECT key FROM tasks WHERE goal_id = ? AND kind = 'fix'`)
-            .all(comment.goal_id) as Array<{ key: string }>;
-          const taken = new Set(fixRows.map((row) => row.key));
-          let n = fixRows.length + 1;
-          while (taken.has(`FIXO${n}`)) n += 1;
-          const fixKey = `FIXO${n}`;
-          const moved = setGoalStatus(db, goal, 'owner_fix');
-          if (moved.ok) {
-            db.prepare(
-              `INSERT INTO tasks (goal_id, plan_id, key, kind, title, contract, depends_on, status)
-               VALUES (?, ?, ?, 'fix', '소유자 코멘트 수정', ?, '[]', 'todo')`,
-            ).run(comment.goal_id, impl.plan_id, fixKey, JSON.stringify(fixContract));
-            insertEvent(db, {
-              actorType: 'daemon',
-              runId: outcome.runId,
-              factoryId: comment.factory_id,
-              goalId: comment.goal_id,
-              kind: 'owner_comment_fix',
-              message: `owner comment ${comment.id} created fix task ${fixKey}: ${decision.instruction.trim()}`,
-            });
-            reply += `\n\n수정 작업 ${fixKey}를 만들었고 목표를 수정 단계로 되돌렸습니다. 수정 후 리뷰를 다시 거쳐 PR에 반영됩니다.`;
-          } else {
-            reply += `\n\n다만 지금 상태(${goal.status})에서는 수정 작업을 만들 수 없어, 이번 코멘트로 코드가 바뀌지는 않습니다.`;
-          }
-        } else {
-          reply += '\n\n다만 구현 작업 기록이 없어 수정 작업을 만들지 못했습니다.';
-        }
-      }
-      db.prepare(
-        `INSERT INTO goal_comments (goal_id, author, body, run_id, answered_at) VALUES (?, 'master', ?, ?, datetime('now'))`,
-      ).run(comment.goal_id, reply, outcome.runId);
-      db.prepare(`UPDATE goal_comments SET answered_at = datetime('now') WHERE id = ?`).run(comment.id);
-    });
-  }
+  for (const comment of pendingOwnerComments(db)) await answerOwnerComment(db, deps, comment);
   const openBlocks = db
     .prepare(
       `SELECT b.id, b.task_id, b.goal_id, b.topic, b.detail, g.factory_id, g.master_session_id, g.title, g.body AS goal_body, r.local_path
@@ -515,6 +548,7 @@ export async function startDaemon(
     const maxLoops = loopOptions.maxLoops;
     let loops = 0;
     while (!shutdown && (maxLoops === undefined || loops < maxLoops)) {
+      const seenEvent = latestEventId(db);
       const summary = await runLoop(db, { ...deps, knownSecrets });
       loops += 1;
       console.log(
@@ -523,7 +557,7 @@ export async function startDaemon(
       );
       if (maxLoops !== undefined && loops >= maxLoops) break;
       if (shutdown) break;
-      await sleepInterruptible(pollMs, () => shutdown);
+      await sleepInterruptible(pollMs, () => shutdown || ownerActedSince(db, seenEvent));
     }
   } finally {
     process.off('SIGINT', onSignal);
@@ -553,11 +587,19 @@ export function resolvePollMs(
   return DEFAULT_DAEMON_POLL_MS;
 }
 
-function sleepInterruptible(ms: number, isShutdown: () => boolean): Promise<void> {
+function latestEventId(db: DatabaseSync): number {
+  return (db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM events`).get() as { id: number }).id;
+}
+
+export function ownerActedSince(db: DatabaseSync, eventId: number): boolean {
+  return db.prepare(`SELECT 1 FROM events WHERE id > ? AND actor_type = 'human' LIMIT 1`).get(eventId) !== undefined;
+}
+
+function sleepInterruptible(ms: number, shouldWake: () => boolean): Promise<void> {
   return new Promise((resolve) => {
     const started = Date.now();
     const tick = (): void => {
-      if (isShutdown() || Date.now() - started >= ms) resolve();
+      if (shouldWake() || Date.now() - started >= ms) resolve();
       else setTimeout(tick, Math.min(1000, ms));
     };
     setTimeout(tick, Math.min(1000, ms));

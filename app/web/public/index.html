@@ -239,11 +239,34 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
 .todo-answer { flex: 1 1 260px; min-width: 0; }
 .more-list a { display: block; padding: 12px 4px; border-bottom: 1px solid var(--border-soft); color: var(--text); text-decoration: none; }
 .more-list a span { display: block; color: var(--muted); font-size: 13px; }
+.timeline { max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.bubble.live { max-width: 100%; width: 100%; white-space: normal; border-color: var(--accent); }
+.live-head { margin-bottom: 6px; }
+.step-list { list-style: none; margin: 6px 0; padding: 0 0 0 10px; border-left: 2px solid var(--border); font-size: 13px; }
+.step-list li { padding: 2px 0; overflow-wrap: anywhere; color: var(--muted); }
+.step-list b { color: var(--text); font-weight: 600; }
+.step-list .failed, .step-list .failed b { color: var(--danger); }
+.bubble.user .muted, .bubble.user a { color: inherit; }
+.talk { display: flex; gap: 8px; align-items: flex-end; margin-top: 12px; }
+.talk textarea { flex: 1; min-width: 0; resize: vertical; margin: 0; }
+.talk button { flex: none; margin: 0; }
+.device { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border-soft); }
+#open-palette { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 auto; padding: 4px 8px; background: transparent; color: var(--header-link); border: 1px solid var(--border); border-radius: 6px; }
+#open-palette svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#open-palette kbd { font-family: var(--mono); font-size: 11px; }
+#palette { width: min(560px, calc(100vw - 24px)); margin: 12vh auto auto; padding: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; }
+#palette::backdrop { background: rgba(0, 0, 0, 0.55); }
+#palette input { width: 100%; margin: 0 0 8px; font-size: 16px; }
+#palette-list { max-height: 50vh; overflow-y: auto; }
+#palette-list a { display: flex; justify-content: space-between; gap: 12px; padding: 10px; border-radius: 6px; color: var(--text); text-decoration: none; }
+#palette-list a span { color: var(--muted); font-size: 12px; flex: none; }
+#palette-list a[aria-selected="true"], #palette-list a:hover { background: var(--surface-muted); }
 @media (max-width: 720px) {
   body { padding-bottom: calc(68px + env(safe-area-inset-bottom)); -webkit-text-size-adjust: 100%; }
   header { padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }
   header a { display: none; }
-  #login-state { margin-left: auto; }
+  #login-state { margin-left: 0; }
+  .agent-row { display: none; }
   main { padding: 14px 12px; }
   section { padding: 14px; margin-bottom: 12px; }
   input, select, textarea { font-size: 16px; max-width: 100%; }
@@ -282,6 +305,10 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
   .kanban-jump button { flex: none; margin: 0; padding: 6px 12px; white-space: nowrap; }
   .kanban-col { flex: 0 0 100%; max-height: none; }
   .bubble { max-width: 94%; }
+  .timeline { max-height: 56vh; }
+  .talk textarea { font-size: 16px; }
+  #open-palette kbd { display: none; }
+  #open-palette { min-width: 44px; min-height: 36px; justify-content: center; }
   .wide-only { display: none; }
   .cards .card { flex: 1 1 calc(50% - 6px); min-width: 0; }
   .card .num { font-size: 22px; overflow-wrap: anywhere; }
@@ -300,6 +327,7 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
 <a href="#/usage" data-nav="usage">사용량</a>
 <a href="#/ops" data-nav="ops">운영</a>
 <a href="#/settings" data-nav="settings">설정</a>
+<button id="open-palette" aria-label="찾기와 이동" title="찾기와 이동 (⌘K, Ctrl+K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l5 5"/></svg><kbd>⌘K</kbd></button>
 <span id="login-state" class="muted"></span>
 </header>
 <main id="app"><p>불러오는 중…</p></main>
@@ -310,6 +338,11 @@ header a[aria-current="page"] { color: var(--header-text); font-weight: 700; }
 <a href="#/goals" data-nav="goals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>목표</a>
 <a href="#/more" data-nav="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>더보기</a>
 </nav>
+<dialog id="palette" aria-label="찾기와 이동">
+<input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-label="목표나 화면 찾기" placeholder="목표나 화면 찾기" autocomplete="off">
+<div id="palette-list" role="listbox"></div>
+<p class="muted wide-only">↑↓ 고르기 · Enter 열기 · Esc 닫기 · 목록 밖에서 N 맡기기, I 개입함, G 목표, H 홈</p>
+</dialog>
 
 <script src="/app.js"></script>
 </body>

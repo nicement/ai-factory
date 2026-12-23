@@ -36,8 +36,21 @@ Done:
 - Version and GitHub account checks run in the background, so the home screen
   no longer waits for `git fetch`.
 
-Not done:
+- A goal opens on one conversation that joins agent messages, the owner's
+  messages, and live steps. Requests for that goal are handled above it.
+- The daemon wakes within a second of an owner action instead of waiting for
+  the poll interval, and answers messages while other goals run. A message to
+  a goal that is mid-step waits for that step, so two sessions never share one
+  master session.
+- `⌘K` finder and single-key shortcuts.
+- Web push per device. The owner changed the earlier "no external
+  notifications" decision (chapter 11.2a) on 2026-12-23. Slack, ntfy, and
+  email stay out.
+- Comments on a diff are sent; before, the request body was malformed and
+  every one failed.
 
-- Live progress as a conversation and keyboard shortcuts.
-- Notifications. The plan rules out external notifications (chapter 11.2a), so
-  this waits for the owner's decision.
+Not verified:
+
+- Web push on a real iPhone or Android phone. Category: blocked on real
+  hardware. Encryption matches the RFC 8291 example, and showing a
+  notification was checked in Chrome.

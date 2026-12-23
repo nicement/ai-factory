@@ -19,6 +19,7 @@ function loadScreens(): Screens {
   const context = vm.createContext({
     document: { getElementById: () => element, addEventListener() {}, querySelectorAll: () => [], cookie: '' },
     window: { addEventListener() {} },
+    navigator: {},
     location: { hash: '' },
     console,
     setTimeout,

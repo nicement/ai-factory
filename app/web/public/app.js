@@ -187,7 +187,102 @@ function moreHtml() {
     ['kanban', '칸반', '단계별로 목표 보기'], ['usage', '사용량', '비용, 토큰, 계정 한도'], ['templates', '템플릿', '자주 맡기는 일 저장'],
     ['activity', '활동', '사람과 데몬이 한 일'], ['rules', '규칙·지식', '되풀이되는 결정과 배운 점'], ['ops', '운영', '백업, 정리, 공장 상태'], ['settings', '설정', '제공자, 모델, 승인 방식'],
   ];
-  return '<section><h1>더보기</h1><div class="more-list">' + pages.map(([page, label, desc]) => '<a href="#/' + page + '">' + label + '<span>' + desc + '</span></a>').join('') + '</div></section>';
+  return '<section><h1>더보기</h1><div class="more-list">' + pages.map(([page, label, desc]) => '<a href="#/' + page + '">' + label + '<span>' + desc + '</span></a>').join('') + '</div></section>' + pushSectionHtml();
+}
+let pushNotice = '';
+function pushSectionHtml() {
+  return '<section id="push"><h2>알림</h2><p class="muted">승인, 질문, merge처럼 할 일이 생기면 이 기기로 알려드립니다.</p><div id="push-body"><span class="muted">확인하는 중…</span></div><div id="push-msg" class="muted" aria-live="polite">' + esc(pushNotice) + '</div></section>';
+}
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const device = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : '기기';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return [device, browser].filter(Boolean).join(' ');
+}
+function pushBlockedReason() {
+  if (!window.isSecureContext) return '알림은 HTTPS 주소에서만 켤 수 있습니다. Tailscale 주소(https://…ts.net)로 열어주세요.';
+  if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
+    return Notification.permission === 'denied' ? '이 브라우저에서 알림이 차단돼 있습니다. 브라우저나 기기 설정에서 허용한 뒤 다시 여세요.' : '';
+  }
+  if (/iPhone|iPad/.test(navigator.userAgent)) return '아이폰은 공유 버튼에서 "홈 화면에 추가"를 한 뒤, 홈 화면 아이콘으로 열어야 알림을 켤 수 있습니다.';
+  return '이 브라우저는 알림을 지원하지 않습니다.';
+}
+function keyBytes(text) {
+  const raw = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function wirePush() {
+  const body = document.getElementById('push-body');
+  if (!body) return;
+  const say = text => {
+    pushNotice = text;
+    const msg = document.getElementById('push-msg');
+    if (msg) msg.textContent = text;
+  };
+  try {
+    const data = await api('/api/push');
+    const blocked = pushBlockedReason();
+    const registration = blocked ? null : await navigator.serviceWorker.getRegistration('/');
+    const current = registration ? await registration.pushManager.getSubscription() : null;
+    if (!body.isConnected) return;
+    const here = current ? data.devices.find(d => d.endpoint === current.endpoint) : undefined;
+    body.innerHTML = (blocked ? '<p>' + esc(blocked) + '</p>' : here ? '' : '<p><button class="primary" id="push-on">이 기기에서 알림 켜기</button></p>') +
+      data.devices.map(d => '<div class="device"><span><b>' + esc(d.label) + '</b>' + (here && here.id === d.id ? ' (이 기기)' : '') +
+        '<span class="muted"> ' + (d.last_error ? '최근 전송 실패: ' + esc(d.last_error) : d.last_ok_at ? '최근 알림 ' + shortTs(d.last_ok_at) : '켜짐') + '</span></span>' +
+        '<span><button data-push-test="' + d.id + '">시험 알림</button> <button data-push-off="' + d.id + '">끄기</button></span></div>').join('');
+    const on = document.getElementById('push-on');
+    if (on) on.onclick = async () => {
+      on.disabled = true;
+      try {
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+          say('알림을 허용하지 않아 켜지 못했습니다.');
+          on.disabled = false;
+          return;
+        }
+        await navigator.serviceWorker.register('/sw.js');
+        const ready = await navigator.serviceWorker.ready;
+        const old = await ready.pushManager.getSubscription();
+        if (old) await old.unsubscribe();
+        const made = await ready.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(data.public_key) });
+        const saved = await api('/api/push', { method: 'POST', body: JSON.stringify({ ...made.toJSON(), label: deviceLabel() }) });
+        say('알림을 켰습니다. 시험 알림을 보냅니다…');
+        try {
+          await api('/api/push/' + saved.id + '/test', { method: 'POST', body: '{}' });
+          say('알림을 켰습니다. 시험 알림이 왔는지 확인해주세요.');
+        } catch (e) {
+          say('알림은 켰지만 시험 알림을 보내지 못했습니다. ' + e.message);
+        }
+        wirePush();
+      } catch (e) {
+        say('알림을 켜지 못했습니다. ' + e.message);
+        wirePush();
+      }
+    };
+    body.querySelectorAll('[data-push-test]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api('/api/push/' + btn.dataset.pushTest + '/test', { method: 'POST', body: '{}' });
+          say('시험 알림을 보냈습니다.');
+        } catch (e) { say('보내지 못했습니다. ' + e.message); }
+        wirePush();
+      };
+    });
+    body.querySelectorAll('[data-push-off]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api('/api/push/' + btn.dataset.pushOff, { method: 'DELETE' });
+          if (here && String(here.id) === btn.dataset.pushOff) await current.unsubscribe();
+          say('알림을 껐습니다.');
+        } catch (e) { say('끄지 못했습니다. ' + e.message); }
+        wirePush();
+      };
+    });
+  } catch (e) {
+    if (body.isConnected) body.innerHTML = '<span class="muted">알림 상태를 불러오지 못했습니다. ' + esc(e.message) + '</span>';
+  }
 }
 function goalsHtml(goals) {
   const rows = goals.map(g =>
@@ -234,7 +329,7 @@ function taskStatusLabel(s) {
 function parseJsonSafe(text) {
   try { return JSON.parse(text); } catch { return null; }
 }
-function goalDetailHtml(d) {
+function goalDetailHtml(d, todo) {
   const activeHtml = (d.active_runs && d.active_runs.length)
     ? '<div class="agent-row">' + d.active_runs.map(r => (r.liveness === 'live' ? '<span class="pulse"></span>' : '') + esc(roleLabel[r.role] || r.role) + ' ' + esc(livenessLabel(r)) + ' · ' + esc((r.provider ? r.provider + '/' : '') + (r.model || '-')) + ' · ' + elapsedText(r.started_at) + ' 경과').join(', ') + '</div>'
     : '';
@@ -301,22 +396,16 @@ function goalDetailHtml(d) {
     goalControlsHtml(g.status, d.pending_controls) +
     (g.status === 'done' || g.status === 'cancelled' ? '' : '<details data-keep="goal-budget"><summary>예산 ' + (g.budget_usd === null ? '제한 없음' : fmtMoney(g.budget_usd)) + '</summary><label>예산($) <input id="goal-budget" aria-label="목표 예산 달러" type="number" min="0" step="0.01" placeholder="제한 없음" value="' + esc(g.budget_usd === null ? '' : g.budget_usd) + '"></label> <button id="goal-budget-save">예산 저장</button></details>') +
     '<span id="ctl-msg" class="muted" aria-live="polite"></span></section>' +
+    (todo && todo.length ? '<section class="todo"><h2>지금 할 일</h2>' + todo.map(item => inboxCardHtml(item, false)).join('') + '</section>' : '') +
     '<div class="tabs" role="tablist">' +
-    [['작업', d.tasks.length], ['대화', (d.messages || []).length], ['계획', d.plans.length], ['기록', d.artifacts.length]].map(([label, count], i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + ' ' + count + '</button>').join('') +
+    [['대화', (d.messages || []).filter(m => m.kind !== 'report').length + (d.comments || []).length], ['작업', d.tasks.length], ['계획', d.plans.length], ['기록', d.artifacts.length]].map(([label, count], i) => '<button data-goal-tab="' + label + '"' + (i === 0 ? ' class="active"' : '') + '>' + label + ' ' + count + '</button>').join('') +
     '</div>' +
     '<section data-tab="계획"><details><summary><h2 style="display:inline">결정과 가정 (' + esc(d.decisions.length) + ')</h2></summary><table><tr><th>주제</th><th>선택</th><th>출처</th><th>상태</th><th></th></tr>' + (decRows || '<tr><td colspan="5" class="muted">결정과 가정이 없습니다. 계획이 승인되거나 세션이 가정을 기록하면 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
     '<section data-tab="계획"><h2>계획</h2>' + planSection + '</section>' +
     '<section data-tab="작업"><h2>작업</h2><table><tr><th>key</th><th>제목</th><th>상태</th><th>시도</th><th>브랜치</th></tr>' + (taskRows || '<tr><td colspan="5" class="muted">작업이 없습니다. 계획이 승인되면 작업이 만들어집니다.</td></tr>') + '</table></section>' +
-    '<section data-tab="대화"><h2>마스터와 에이전트 대화</h2><div id="goal-messages">' +
-    ((d.messages || []).filter(m => m.kind !== 'report').map(m => {
-      const labels = { master: '마스터', agent: '에이전트', human: '나', system: '시스템' };
-      const cls = m.author === 'human' ? ' right' : '';
-      const bubble = m.author === 'human' ? 'user' : (m.author === 'master' ? 'agent' : 'tool');
-      return '<div class="chat-row' + cls + '"><div class="bubble ' + bubble + '">' +
-        '<span class="kind">' + esc(labels[m.author] || m.author) + '</span>' + (m.body.length > 300 ? '<details><summary>' + esc(shortText(m.body, 200)) + '</summary>' + renderMarkdown(m.body) + '</details>' : renderMarkdown(m.body)) +
-        '<div class="muted">' + shortTs(m.created_at) + '</div></div></div>';
-    }).join('') || '<p class="muted">아직 대화가 없습니다. 계획 제출, 작업 완료, 리뷰, 마스터 판단이 여기에 기록됩니다.</p>') +
-    '</div></section>' +
+    '<section data-tab="대화"><div id="timeline" class="timeline" tabindex="0" role="log" aria-label="진행 대화"><p class="muted">불러오는 중…</p></div>' +
+    '<div class="talk"><textarea id="comment-input" data-draft="comment:' + g.id + '" rows="2" aria-label="마스터에게 말하기" placeholder="마스터에게 묻거나 지시하세요"></textarea>' +
+    '<button id="comment-send" class="primary">보내기</button></div><div id="comment-msg" class="muted" aria-live="polite">' + esc(talkHint(g.status, d.active_runs)) + '</div></section>' +
     reportSection +
     '<section data-tab="기록"><details><summary><h2 style="display:inline">산출물 (' + esc(d.artifacts.length) + ')</h2></summary><table><tr><th>종류</th><th>ref</th><th>비고</th><th>생성</th></tr>' + (artRows || '<tr><td colspan="4" class="muted">산출물이 없습니다. 작업이 끝나면 브랜치와 PR이 여기에 나타납니다.</td></tr>') + '</table></details></section>' +
     '<section data-tab="기록"><h2>PR</h2><div id="pr-card"><span class="muted">불러오는 중…</span></div></section>' +
@@ -325,15 +414,86 @@ function goalDetailHtml(d) {
     '<input type="file" id="att-file" aria-label="첨부 파일"> <button id="att-upload">올리기</button> <span id="att-msg" class="muted" aria-live="polite"></span></details></section>' +
     '<section data-tab="기록"><details><summary><h2 style="display:inline">요청 (' + esc(d.requests.length) + ')</h2></summary><table><tr><th>종류</th><th>내용</th><th>상태</th><th>답변</th></tr>' + (reqRows || '<tr><td colspan="4" class="muted">요청이 없습니다.</td></tr>') + '</table></details></section>' +
 
-    '<section data-tab="대화"><h2>마스터에게 댓글</h2><div id="comments">' +
-    ((d.comments || []).map(c =>
-      '<div class="chat-row' + (c.author === 'human' ? ' right' : '') + '"><div class="bubble ' + (c.author === 'human' ? 'user' : 'agent') + '">' +
-      '<span class="kind">' + (c.author === 'human' ? '나' : '마스터') + '</span>' + renderMarkdown(c.body) +
-      (c.author === 'human' && !c.answered_at ? '<div class="muted">마스터 답변 대기 중</div>' : '') +
-      '</div></div>').join('') || '<p class="muted">댓글이 없습니다. 마스터 세션에게 묻거나 지시할 내용을 적어주세요.</p>') +
-    '</div><div class="inbox-actions"><input id="comment-input" data-draft="comment:' + g.id + '" aria-label="마스터에게 댓글" placeholder="마스터에게 댓글" size="48">' +
-    '<button id="comment-send" class="primary">댓글 달기</button><span id="comment-msg" class="muted" aria-live="polite"></span></div></section>' +
     '<section><details><summary><h2 style="display:inline">run · 이벤트</h2></summary><h3 id="runs-heading">run</h3><div id="runs"></div><h3 id="events-heading">이벤트</h3><div id="events"></div></details></section>';
+}
+function talkHint(status, runs) {
+  if (status === 'done' || status === 'cancelled') return '끝난 목표입니다. 물어볼 수는 있지만 고치려면 새로 맡겨주세요.';
+  if (runs && runs.length) return '지금 하는 단계가 끝나면 마스터가 읽고 답합니다. 바로 멈추려면 일시정지를 누르세요.';
+  return '보내면 마스터가 읽고 답합니다.';
+}
+const RESULT_LABELS = { success: '끝남', error: '오류', interrupted: '중단', error_max_budget_usd: '예산 도달' };
+function stepsHtml(steps) {
+  let html = '';
+  let tools = [];
+  const flush = () => {
+    if (tools.length) html += '<ul class="step-list">' + tools.map(t =>
+      '<li' + (t.failed ? ' class="failed"' : '') + '><b>' + esc(t.text) + '</b>' + (t.detail ? ' <code>' + esc(t.detail) + '</code>' : '') + (t.failed ? ' 실패' : '') + '</li>').join('') + '</ul>';
+    tools = [];
+  };
+  for (const step of steps) {
+    if (step.kind === 'tool') { tools.push(step); continue; }
+    flush();
+    html += renderMarkdown(step.text);
+  }
+  flush();
+  return html;
+}
+function timelineItemHtml(item) {
+  if (item.type === 'run') {
+    const name = '<b>' + esc(roleLabel[item.role] || item.role) + '</b>';
+    if (!item.active) {
+      return '<div class="chat-divider">' + name + ' ' + esc(RESULT_LABELS[item.result_subtype] || '끝남') + ' · ' + fmtMoney(item.cost_usd) + ' · <a href="#/runs/' + esc(item.id) + '">기록 보기</a></div>';
+    }
+    return '<div class="chat-row"><div class="bubble agent live">' +
+      '<div class="live-head">' + (item.liveness === 'live' ? '<span class="pulse"></span>' : '') + name + ' <span class="muted">' + esc(livenessLabel(item)) + ' · ' + elapsedText(item.started_at) + '째 · <a href="#/runs/' + esc(item.id) + '">전체 기록</a></span></div>' +
+      (stepsHtml(item.steps) || '<div class="muted">시작하고 있습니다…</div>') + '</div></div>';
+  }
+  if (item.kind === 'report') return '<div class="chat-divider">보고서를 올렸습니다. 기록 탭에서 볼 수 있습니다.</div>';
+  const labels = { master: '마스터', agent: '에이전트', human: '나', system: '시스템' };
+  const mine = item.author === 'human';
+  const body = item.body.length > 600
+    ? '<details data-keep="talk:' + item.type + item.id + '"><summary>' + esc(shortText(item.body, 200)) + '</summary>' + renderMarkdown(item.body) + '</details>'
+    : renderMarkdown(item.body);
+  return '<div class="chat-row' + (mine ? ' right' : '') + '"><div class="bubble ' + (mine ? 'user' : 'agent') + '"><span class="kind">' + esc(labels[item.author] || item.author) + '</span>' + body +
+    '<div class="muted">' + shortTs(item.at) + (item.type === 'comment' && mine && !item.answered ? ' · 답변 대기 중' : '') + '</div></div></div>';
+}
+function timelineHtml(items) {
+  return items.map(timelineItemHtml).join('') || '<p class="muted">아직 대화가 없습니다. 목표가 시작되면 무엇을 하는지 여기에 바로 나타납니다.</p>';
+}
+const TIMELINE_POLL_MS = 2000;
+const goalTabs = new Map();
+let timeline = { goal: null, rev: '', items: [] };
+let timelineTimer = null;
+function showTimeline(follow) {
+  const box = document.getElementById('timeline');
+  if (!box) return;
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const top = box.scrollTop;
+  box.innerHTML = timelineHtml(timeline.items);
+  restoreDetails(box);
+  box.scrollTop = follow || atEnd ? box.scrollHeight : top;
+}
+async function loadTimeline(goalId, follow) {
+  if (timeline.goal !== goalId) timeline = { goal: goalId, rev: '', items: [] };
+  const known = timeline;
+  try {
+    const data = await api('/api/goals/' + goalId + '/timeline?rev=' + encodeURIComponent(known.rev));
+    if (timeline !== known || data.unchanged) return;
+    timeline = { goal: goalId, rev: data.rev, items: data.items };
+    showTimeline(follow);
+  } catch (e) {
+    const box = document.getElementById('timeline');
+    if (box && !known.rev) box.innerHTML = '<p class="muted">대화를 불러오지 못했습니다. ' + esc(e.message) + '</p>';
+  }
+}
+function followTimeline(goalId) {
+  clearInterval(timelineTimer);
+  timelineTimer = null;
+  if (goalId === null) return;
+  const fresh = timeline.goal !== goalId;
+  if (!fresh && timeline.rev) showTimeline(true);
+  loadTimeline(goalId, fresh);
+  timelineTimer = setInterval(() => { if (!document.hidden) loadTimeline(goalId, false); }, TIMELINE_POLL_MS);
 }
 function planHtml(p) {
   const parsed = p.plan.parsed || {};
@@ -892,7 +1052,7 @@ function settingsHtml(settings, rules, repos, operators) {
     '<p class="muted">제공자 사용 지침 (한 줄에 하나씩)</p>' +
     '<textarea data-setting-key="model_strengths" aria-label="제공자 사용 지침" rows="5" cols="80" style="width:100%" placeholder="예: 큰 코드베이스 리뷰는 Gemini, 빠른 수정은 Codex">' + esc(settings.settings.model_strengths || '') + '</textarea>' +
     '<p><button class="primary" data-setting-save="model_strengths">지침 저장</button></p>';
-  return '<section><h1>설정</h1>' + providerSection + globalRulesSection + modelSection +
+  return pushSectionHtml() + '<section><h1>설정</h1>' + providerSection + globalRulesSection + modelSection +
     '<h2>기타 설정</h2><table class="settings-table"><tr><th>설정</th><th>값</th><th></th><th></th></tr>' + (settingRows || '<tr><td colspan="4" class="muted">설정이 없습니다.</td></tr>') + '</table>' +
     '<h2>규칙 (켜기/끄기만)</h2><table><tr><th>주제</th><th>답변</th><th>상태</th><th></th></tr>' + (ruleRows || '<tr><td colspan="4" class="muted">규칙이 없습니다. 규칙 화면에서 만들 수 있습니다.</td></tr>') + '</table>' +
     '<h2>레포</h2><table><tr><th>이름</th><th>기본 브랜치</th><th>담당 공장</th><th>상태</th><th>로컬 경로</th></tr>' + (repoRows || '<tr><td colspan="5" class="muted">레포가 없습니다. 아래에서 만들거나 가져오세요.</td></tr>') + '</table>' +
@@ -908,20 +1068,31 @@ async function render() {
   const hash = location.hash.slice(2) || '';
   const samePage = hash === lastHash;
   lastHash = hash;
+  if (!samePage) pushNotice = '';
   const scrollY = samePage ? window.scrollY : 0;
   const parts = hash.split('?')[0].split('/');
   showCurrentMenu(parts[0]);
+  followTimeline(null);
   try {
     if (parts[0] === 'goals' && parts[1]) {
-      const d = await api('/api/goals/' + parts[1]);
-      app.innerHTML = goalDetailHtml(d);
+      const [d, inbox] = await Promise.all([api('/api/goals/' + parts[1]), api('/api/inbox')]);
+      if (hash !== lastHash) return;
+      app.innerHTML = goalDetailHtml(d, inbox.items.filter(item => item.goal_id === d.goal.id));
       restoreDrafts();
+      wireInboxActions();
       const applyTab = (label) => {
         document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== label; });
         document.querySelectorAll('[data-goal-tab]').forEach(el => el.classList.toggle('active', el.dataset.goalTab === label));
       };
-      document.querySelectorAll('[data-goal-tab]').forEach(el => { el.onclick = () => applyTab(el.dataset.goalTab); });
-      applyTab('작업');
+      document.querySelectorAll('[data-goal-tab]').forEach(el => {
+        el.onclick = () => {
+          goalTabs.set(parts[1], el.dataset.goalTab);
+          applyTab(el.dataset.goalTab);
+          if (el.dataset.goalTab === '대화') showTimeline(true);
+        };
+      });
+      applyTab(goalTabs.get(parts[1]) || '대화');
+      followTimeline(parts[1]);
       if (scrollY) window.scrollTo(0, scrollY);
       const loadRuns = async () => {
         const el = document.getElementById('runs');
@@ -1016,17 +1187,13 @@ async function render() {
                 const input = diffEl.querySelector('input[data-diff-file="' + CSS.escape(file) + '"]');
                 const text = input ? input.value.trim() : '';
                 if (!text) return;
-                await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: { body: '[diff 코멘트] ' + file + ': ' + text } });
-                if (input) input.value = '';
-                btn.textContent = '보냈습니다';
-                const commentsEl = document.getElementById('comments');
-                if (commentsEl) {
-                  const row = document.createElement('div');
-                  row.className = 'chat-row right';
-                  row.innerHTML = '<div class="bubble user"><span class="kind">나</span>' +
-                    esc('[diff 코멘트] ' + file + ': ' + text) +
-                    '<div class="muted">마스터 답변 대기 중. 수정이 필요하면 마스터가 수정 작업을 만듭니다.</div></div>';
-                  commentsEl.appendChild(row);
+                try {
+                  await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: '[diff 코멘트] ' + file + ': ' + text }) });
+                  input.value = '';
+                  btn.textContent = '보냈습니다. 답은 대화 탭에 옵니다';
+                  loadTimeline(parts[1], true);
+                } catch (e) {
+                  btn.textContent = '보내지 못했습니다. 다시 누르세요';
                 }
               });
             });
@@ -1096,11 +1263,21 @@ async function render() {
       if (commentSend) {
         commentSend.onclick = async () => {
           const input = document.getElementById('comment-input');
-          const text = input ? input.value.trim() : '';
-          if (!text) return;
-          await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
-          clearDrafts('comment:' + parts[1]);
-          render();
+          const msg = document.getElementById('comment-msg');
+          const text = input.value.trim();
+          if (!text) { msg.textContent = '보낼 말을 적어주세요.'; input.focus(); return; }
+          if (commentSend.disabled) return;
+          commentSend.disabled = true;
+          try {
+            await api('/api/goals/' + parts[1] + '/comments', { method: 'POST', body: JSON.stringify({ body: text }) });
+            clearDrafts('comment:' + parts[1]);
+            input.value = '';
+            msg.textContent = talkHint(d.goal.status, d.active_runs);
+            await loadTimeline(parts[1], true);
+          } catch (e) {
+            msg.textContent = '보내지 못했습니다. ' + e.message;
+          }
+          commentSend.disabled = false;
         };
       }
       const budgetSave = document.getElementById('goal-budget-save');
@@ -1158,6 +1335,7 @@ async function render() {
       if (!samePage) document.getElementById('g-body').focus();
     } else if (parts[0] === 'more') {
       app.innerHTML = moreHtml();
+      wirePush();
     } else if (parts[0] === 'plans' && parts[1]) {
       const p = await api('/api/plans/' + parts[1]);
       app.innerHTML = planHtml(p);
@@ -1287,6 +1465,7 @@ async function render() {
       const repos = await api('/api/repos');
       const operators = await api('/api/operators');
       app.innerHTML = settingsHtml(settings, rules.rules, repos.repos, operators.operators);
+      wirePush();
       const addRepo = async (mode) => {
         const msg = document.getElementById('repo-msg');
         try {
@@ -1622,6 +1801,89 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 window.addEventListener('hashchange', render);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const hash = event.data && event.data.open;
+    if (typeof hash !== 'string' || !hash.startsWith('#/')) return;
+    if (location.hash === hash) render(); else location.hash = hash;
+  });
+}
+const PALETTE_PAGES = [
+  ['#/new', '맡기기', 'new 새 목표'], ['#/inbox', '개입함', 'inbox 할 일 승인'], ['#/', '홈', 'home'], ['#/goals', '목표', 'goals'], ['#/kanban', '칸반', 'kanban'],
+  ['#/usage', '사용량', 'usage 비용'], ['#/settings', '설정', 'settings 알림 모델'], ['#/templates', '템플릿', 'templates'], ['#/activity', '활동', 'activity'],
+  ['#/rules', '규칙·지식', 'rules'], ['#/ops', '운영', 'ops 백업'],
+];
+const palette = document.getElementById('palette');
+const paletteInput = document.getElementById('palette-input');
+const paletteList = document.getElementById('palette-list');
+let paletteGoals = [];
+let palettePick = 0;
+function paletteMatches(query, goals) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = text => words.every(word => text.toLowerCase().includes(word));
+  const pages = PALETTE_PAGES.filter(([, label, extra]) => hit(label + ' ' + extra)).map(([href, label]) => ({ href, label, note: '' }));
+  const found = goals.filter(g => hit('#' + g.id + ' ' + g.title + ' ' + (g.repo_name || '') + ' ' + statusLabel(g.status)))
+    .map(g => ({ href: '#/goals/' + g.id, label: g.title, note: statusLabel(g.status) }));
+  return (words.length ? [...found.slice(0, 12), ...pages] : [...pages.slice(0, 5), ...found.slice(0, 8)]);
+}
+function showPalette() {
+  const matches = paletteMatches(paletteInput.value, paletteGoals);
+  palettePick = Math.max(0, Math.min(palettePick, matches.length - 1));
+  paletteList.innerHTML = matches.map((m, i) => '<a href="' + m.href + '" id="pick-' + i + '" role="option" aria-selected="' + (i === palettePick) + '">' + esc(m.label) + '<span>' + esc(m.note) + '</span></a>').join('') || '<p class="muted">찾는 것이 없습니다.</p>';
+  if (matches.length) paletteInput.setAttribute('aria-activedescendant', 'pick-' + palettePick);
+  else paletteInput.removeAttribute('aria-activedescendant');
+  const picked = document.getElementById('pick-' + palettePick);
+  if (picked) picked.scrollIntoView({ block: 'nearest' });
+}
+async function openPalette() {
+  if (!loggedIn || palette.open) return;
+  paletteInput.value = '';
+  palettePick = 0;
+  palette.showModal();
+  showPalette();
+  try {
+    paletteGoals = (await api('/api/goals')).goals;
+    if (palette.open) showPalette();
+  } catch (e) {
+    return;
+  }
+}
+document.getElementById('open-palette').addEventListener('click', openPalette);
+paletteInput.addEventListener('input', () => { palettePick = 0; showPalette(); });
+paletteInput.addEventListener('keydown', (event) => {
+  if (event.isComposing) return;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    palettePick += event.key === 'ArrowDown' ? 1 : -1;
+    showPalette();
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    const picked = document.getElementById('pick-' + palettePick);
+    if (picked) picked.click();
+  }
+});
+palette.addEventListener('click', (event) => {
+  if (event.target === palette || event.target.closest('a')) palette.close();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.isComposing) return;
+  const mod = event.metaKey || event.ctrlKey;
+  if (mod && !event.shiftKey && !event.altKey && event.code === 'KeyK') {
+    event.preventDefault();
+    if (palette.open) palette.close(); else openPalette();
+    return;
+  }
+  if (mod && event.key === 'Enter' && event.target.id === 'comment-input') {
+    event.preventDefault();
+    document.getElementById('comment-send').click();
+    return;
+  }
+  if (!loggedIn || mod || event.altKey || event.shiftKey || palette.open || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
+  const target = { KeyN: '#/new', KeyI: '#/inbox', KeyG: '#/goals', KeyH: '#/' }[event.code];
+  if (!target) return;
+  event.preventDefault();
+  location.hash = target;
+});
 async function init() {
   try {
     const status = await api('/api/auth/status');

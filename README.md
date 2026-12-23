@@ -3,7 +3,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/Node-%3E%3D24-brightgreen.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
-![Tests](https://img.shields.io/badge/tests-305%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-316%20passing-brightgreen.svg)
 
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
@@ -75,7 +75,7 @@ It does not do:
 - Merging (the owner does it directly on GitHub)
 - Deploying
 - Unattended continuous execution (a goal starts when the owner starts it and stops when it finishes)
-- External notifications such as Slack, email, or web push. Attention signals are only the dashboard badge, the count in the tab title, and the favicon dot
+- Slack, email, or other messenger integrations. Besides the dashboard badge, the count in the tab title, and the favicon dot, the only outside notification is web push to devices the owner turns on
 
 ## Quick start
 
@@ -194,7 +194,7 @@ npm install
 
 Run `npm install` on the iMac. The only runtime dependency is `@anthropic-ai/claude-agent-sdk` 0.3.337. There is no build step; TypeScript is used for type checking only.
 
-The database is created automatically on first run. Migrations live in `app/shared/schema/migrations/` and apply in order (001–004). If the schema version does not match, the daemon and dashboard refuse to start.
+The database is created automatically on first run. Migrations live in `app/shared/schema/migrations/` and apply in order (001–014). If the schema version does not match, the daemon and dashboard refuse to start.
 
 The iMac install paths follow the plan (`/Users/Shared/factory/app`, `data/factory.db`, and so on).
 
@@ -222,6 +222,9 @@ The dashboard binds to 127.0.0.1 only. To open it from outside the device, use `
 - **Home**: what needs you comes first. Approve a plan, answer a question, or open a PR on the card itself, hand over new work below it, then see running goals with their stage and latest message.
 - **Handing over work**: write what you want in one box. The title comes from the first sentence and the repo defaults to the one used last. Budget, priority, and report-only are under "더 정하기". "GitHub 이슈" fills the box from an open issue; read issues written by other people before handing them over.
 - **Phone**: below 720px the menu moves to the bottom, tables become lists, and the kanban shows one stage at a time. Add the dashboard to the home screen to open it like an app (over Tailscale, see Installation).
+- **Goal conversation**: a goal opens on one conversation: plans, results, your messages, and what the running agent is reading, changing, and running, updated every 2 seconds. Approvals and questions for that goal sit above it. A message is answered when the goal's current step ends, without waiting for other goals.
+- **Find and go**: `⌘K` or `Ctrl+K` (the magnifier on a phone) finds a goal or screen. Outside a text box, `N` hands over work, `I` opens the inbox, `G` goals, `H` home. `⌘Enter` sends.
+- **Notifications**: turn them on per device under 더보기 or 설정. You are notified when a plan needs approval, a question needs an answer, a PR can be merged, work stays blocked, or a report is ready. Questions the master can settle first are held for up to 10 minutes. HTTPS is required, so open the dashboard through Tailscale; on an iPhone, add it to the home screen first and open it from there. The text is encrypted for your device, but delivery goes through the browser's push service (Apple, Google, Mozilla, or Microsoft).
 - **Goal registration**: registering a goal moves it from draft to queued. Leave the factory blank and the daemon picks one by its rules; it can also be set manually.
 - **Plan review**: read the plan summary, task tree, `verify_cmd`, and validation results, then approve or reject it. Approving creates tasks and decisions and starts the goal. A plan can also be partially edited and then approved.
 - **Kanban**: view goals split into status columns. The ready_to_merge column shows a merge-ready badge.
@@ -256,7 +259,7 @@ Things changed in dashboard settings:
 | Language | TypeScript 5.9 (type checking only, no build step) |
 | Runtime | Node 24 LTS or later |
 | Agent SDK | `@anthropic-ai/claude-agent-sdk` 0.3.337 (the only runtime dependency) |
-| Database | SQLite via Node's built-in `node:sqlite`, migrations 001–004 |
+| Database | SQLite via Node's built-in `node:sqlite`, migrations 001–014 |
 | Version control | `git` and `gh` (work branch pushes and PR creation) |
 | Platform | macOS (Apple M4 iMac, 24GB memory recommended) |
 
@@ -265,7 +268,7 @@ Things changed in dashboard settings:
 ```text
 app/
   shared/  db.ts, account.ts, types.ts, settings.ts,
-           schema/migrations/001_init.sql, 002_init.sql, 003_init.sql, 004_init.sql
+           schema/migrations/001_init.sql … 014_init.sql
   daemon/  main.ts, core.ts, runsession.ts, stages.ts, loopops.ts, sdk.ts,
            machine.ts, dispatcher.ts, sessions.ts, tools.ts,
            git.ts, limits.ts, cleanup.ts, redact.ts, run_messages.ts,
@@ -274,7 +277,8 @@ app/
            factory-mcp-stdio.ts, providers/
   web/     server.ts, api.ts, helpers.ts, goals.ts, plans.ts, usage.ts,
            catalog.ts, kanban.ts, ops.ts, sse.ts, auth.ts,
-           public/index.html, public/app.js
+           timeline.ts, push.ts, public/index.html, public/util.js,
+           public/app.js, public/sw.js
 test/      machine, redact, migration, sessions, tools, limits, git, cleanup,
            run_messages, main, loop, dashboard, archive, merge, questions,
            ops, resume, dispatcher, expansion, m5, phase-b tests
@@ -287,8 +291,8 @@ docs/
 
 ## Status and roadmap
 
-- M0–M5 code is complete and 305 tests pass. Live runs on the owner's MacBook completed goals end to end, including parallel agents and real PRs.
-- Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–004.
+- M0–M5 code is complete and 316 tests pass. Live runs on the owner's MacBook completed goals end to end, including parallel agents and real PRs.
+- Security hardening (Phase A), refactoring (Phase B), and design/UX (Phase C) are complete — see docs/agent/advancement-a.md, advancement-b.md, and advancement-c.md. Schema migrations run 001–014.
 - Per-role Claude model selection is in: the daemon picks the model by role, with four profiles (balanced/quality/savings/custom) chosen at install time or changed later from the dashboard settings screen.
 - Not done yet: daemon kill-resume verification and the iMac always-on install.
 - The remaining iMac checks (disk, macOS/Node versions, non-login launchd authentication, pmset) could not be confirmed. The launchd branch (A–D) is TBD and no branch is assumed. Installation happens once the branch is decided.

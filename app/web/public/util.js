@@ -184,7 +184,10 @@ function restoreDrafts() {
     if (el.type === 'checkbox') el.checked = value;
     else if (el.tagName !== 'SELECT' || [...el.options].some((option) => option.value === value)) el.value = value;
   }
-  for (const el of app.querySelectorAll('details[data-keep]')) if (openDetails.has(el.dataset.keep)) el.open = true;
+  restoreDetails(app);
+}
+function restoreDetails(root) {
+  for (const el of root.querySelectorAll('details[data-keep]')) if (openDetails.has(el.dataset.keep)) el.open = true;
 }
 function clearDrafts(prefix) {
   for (const key of [...drafts.keys()]) if (key.startsWith(prefix)) drafts.delete(key);

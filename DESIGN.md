@@ -79,6 +79,11 @@ Light polarity keeps the same roles on a paper-white canvas with
 - Live updates must not lose typed text. Inputs that survive a re-render
   carry `data-draft`; open sections carry `data-keep`.
 
+- Goal detail: status and controls, open requests, then tabs with the
+  conversation first. The conversation scrolls in its own box, follows the
+  newest line only when already at the end, and keeps the input below it.
+- Finder: a modal list opened with `⌘K` or the header magnifier.
+
 ## Rules for agents
 
 - Use the CSS tokens; never hard-code colors in components.
