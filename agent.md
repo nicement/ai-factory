@@ -82,7 +82,7 @@ The MVP is M0–M3, about 2.5 weeks.
 Small is fast. The full 9 items are in [docs/agent/performance.md](docs/agent/performance.md).
 
 1. The daemon decides; the LLM only thinks
-2. One dependency only: the Agent SDK. No build, no framework
+2. Two dependencies only: the Agent SDK and zod. Do not add another without a strong reason. No build, no framework
 3. Narrow tools per role, small prompts
 4. Never ask the same question twice
 5. Store only each run's share of cost. Summing cumulative values doubles it
