@@ -28,6 +28,7 @@ function setup(): { dir: string; repo: string; oldHead: string; git: (cwd: strin
     fs.cpSync(path.join(ROOT, name), path.join(upstream, name), { recursive: true });
   }
   git(upstream, 'init', '-q', '-b', 'main');
+  git(upstream, 'config', 'maintenance.auto', 'false');
   git(upstream, 'add', '-A');
   git(upstream, 'commit', '-q', '-m', 'old');
   execFileSync('git', ['clone', '-q', upstream, repo]);
