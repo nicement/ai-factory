@@ -5,12 +5,39 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)
 ![Tests](https://img.shields.io/badge/tests-338%20passing-brightgreen.svg)
 
+## 한국어 소개
+
+목표를 등록하면 AI 에이전트가 계획, 구현, 리뷰를 거쳐 GitHub PR까지 만드는 개인용 시스템입니다. 계획을 승인하고 PR을 merge하는 일은 사람이 합니다. 대시보드(웹), 데몬, SQLite로 이루어져 있고 TypeScript로 작성했습니다.
+
+![홈 화면: 계획 승인, 질문 답변, 막힌 작업 처리를 한곳에서 하는 모습](docs/screenshots/home.png)
+
+![칸반 화면: 목표를 대기, 계획, 실행, 검토, 승인 대기, 종료로 나눠 보여 주는 모습](docs/screenshots/kanban.png)
+
+화면의 내용은 `npm run seed:demo`로 넣은 예시 데이터입니다.
+
+### AI에게 맡긴 것과 사람이 결정한 것
+
+| 담당 | 하는 일 |
+| --- | --- |
+| AI 에이전트 | 계획 작성, 구현, 리뷰와 수정, 회고. 스스로 풀 수 있는 질문과 막힘 처리 |
+| 데몬(정해진 규칙대로 움직이는 코드) | 상태 전이, 작업 배분, 예산과 사용 한도 처리, 계획 밖 파일 변경 검사, 검증 명령 실행, 작업 브랜치 push와 PR 생성 |
+| 사람 | 목표 등록, 계획 승인과 반려, 취향·비용·되돌릴 수 없는 선택에 대한 답, 규칙과 예산 설정, PR merge |
+
+- **흐름은 AI에게 맡기지 않았습니다.** 재시작 복구, 비용 상한, 승인 게이트를 보장하기 위해 진행 순서는 데몬이 정합니다([계획서](docs/ai-factory-plan.md) 1장).
+- **"다 했다"는 말만으로 넘어가지 않습니다.** 계획에 적힌 검증 명령(`verify_cmd`)과 리뷰를 통과해야 merge 준비 상태가 됩니다.
+- **승인에는 예외가 있습니다.** 기본 설정에서는 일반 파일 하나만 바꾸는 작업 하나짜리 저위험 계획이 자동으로 승인됩니다. 이 자동 승인은 설정에서 끌 수 있습니다. 반대로 승인 절차 없이 실행하도록 설정할 수도 있지만, 예약으로 등록된 목표는 항상 승인을 기다립니다.
+- **merge와 배포는 자동화하지 않았습니다.** merge는 사람이 GitHub에서 직접 하고, 배포는 이 시스템의 범위 밖입니다.
+
+## Overview
+
 A personal AI agent factory that runs on the owner's single Claude account. The owner registers a goal in the dashboard, the daemon plans it, and it only runs after the owner approves it. Pushing the work branch and creating a PR are automatic; merging is done by the owner directly on GitHub.
 
 It is a personal system built for the owner's own use, not a product for other people, and it does not deploy anything. It does not use an external orchestrator such as Orca.
 
 ## Contents
 
+- [한국어 소개](#한국어-소개)
+- [Overview](#overview)
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
