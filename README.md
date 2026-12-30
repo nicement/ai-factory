@@ -220,7 +220,7 @@ cd ai-factory
 npm install
 ```
 
-Run `npm install` on the iMac. The only runtime dependency is `@anthropic-ai/claude-agent-sdk` 0.3.337. There is no build step; TypeScript is used for type checking only.
+Run `npm install` on the iMac. The runtime dependencies are `@anthropic-ai/claude-agent-sdk` 0.3.337 and `zod` 4, which defines the factory tool input schemas. There is no build step; TypeScript is used for type checking only.
 
 The database is created automatically on first run. Migrations live in `app/shared/schema/migrations/` and apply in order (001–017). If the schema version does not match, the daemon and dashboard refuse to start.
 
@@ -294,7 +294,8 @@ Things changed in dashboard settings:
 | --- | --- |
 | Language | TypeScript 5.9 (type checking only, no build step) |
 | Runtime | Node 24 LTS or later |
-| Agent SDK | `@anthropic-ai/claude-agent-sdk` 0.3.337 (the only runtime dependency) |
+| Agent SDK | `@anthropic-ai/claude-agent-sdk` 0.3.337 |
+| Tool input schemas | `zod` 4 |
 | Database | SQLite via Node's built-in `node:sqlite`, migrations 001–017 |
 | Version control | `git` and `gh` (work branch pushes and PR creation) |
 | Platform | macOS (Apple M4 iMac, 24GB memory recommended) |

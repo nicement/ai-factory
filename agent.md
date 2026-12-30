@@ -32,7 +32,7 @@
 - Per-role model selection complete, pushed to GitHub (2026-12-11, commit 273ac03e8ec70c5cc297914a7bfcbbabd903bde2). The daemon picks the Claude model by role (planner/implement/review sonnet, fix/verify/retro haiku), overridable per role in settings (`model_<role>`, opus/sonnet/haiku only), recorded in `runs.model` and shown on the usage screen grouped by model. Four profiles (balanced/quality/savings/custom) chosen at install time (`--model-profile` or an interactive prompt; default balanced; custom prompts per role), applied by `scripts/seed-models.ts` without overwriting owner-set values; the settings screen shows the current profile (`matchProfile`: exact preset match, otherwise custom) and has a profile picker (preset radios apply all five keys at once; per-role selects edit one role; `model_*` rows removed from the generic table). Details: [docs/agent/models.md](docs/agent/models.md).
 - Review fixes (2026-12-23): current rules for report detection, budgets, controls, gates, scope checks, and providers. Details: [docs/agent/review-fixes.md](docs/agent/review-fixes.md).
 - The pilot starts with one factory. With 24GB (the 16GB+ branch), two factories and account-wide concurrency of 2 are possible, and factory 2 is enabled with the `factory2_enabled` setting.
-- Still to do: live SDK connection, a real PR, iMac install, Phase D.
+- Live SDK runs and real PRs are done on the owner's MacBook. Still to do: iMac install with the launchd branch decision, the real daemon kill-resume test, and the regression pass on the iMac (Phase D3–D5).
 
 ## Layout (plan 3.1)
 
