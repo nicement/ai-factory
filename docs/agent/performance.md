@@ -8,9 +8,9 @@ Small is fast. Below are the items taken from the plan that raise performance wi
 - Only this guarantees restart recovery, cost caps, and approval gates. If the LLM owned the flow, it would repeat work, exceed limits, and run without approval.
 - Implementation: `app/daemon/machine.ts` is pure functions. The transition table is pinned by tests. State changes go through this function only.
 
-## 2. One dependency only: the Agent SDK. No build, no framework
+## 2. Two dependencies only: the Agent SDK and zod. No build, no framework
 
-- The only runtime dependency is the Agent SDK. Everything else uses the `git` and `gh` already installed (plan chapters 1–2).
+- The only runtime dependencies are the Agent SDK and zod. Do not add another without a strong reason. Everything else uses the `git` and `gh` already installed (plan chapters 1–2).
 - The dashboard is the Node `http` module + one static HTML page (vanilla JS) + SSE. No framework, no build (M2).
 - Node's built-in type stripping runs `.ts` without a build. The conditions are [M0-13].
   - `"type": "module"` in `package.json`, `.ts` extensions on import paths, `import type` for type-only imports
